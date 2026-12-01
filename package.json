@@ -1,6 +1,10 @@
 {
   "name": "legiongo2companion",
   "version": "2.4.2",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Rayekkk/LegionGo2Companion.git"
+  },
   "description": "All-in-one Legion Go 2 hardware controls for Decky Loader",
   "license": "BSD-3-Clause",
   "type": "module",
