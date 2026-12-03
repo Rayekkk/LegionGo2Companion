@@ -81,6 +81,17 @@ that numerical hardware fact was used as a bounded calibration candidate, not
 as a manufacturer rating or copied implementation. The firmware's 10000 RPM
 clamp is not a rated maximum.
 
+Legion Go S (beta). 83N6: one owner's console (8APU1, BIOS S0CN27WW, EC 1.27, SteamOS 3.9.5, issue #11).
+Same I2EC protocol and registers as the Go 2: ERAM at 0xFE0B0300 (I2EC 0xC300), no ACPI code on 0x4E/0x4F;
+C300/C301 = EC version; C6C0 = measured RPM (matches the lenovo_wmi_other tachometer); C6C2 = effective target;
+C683 = mode command byte; C6C8/C6C9 = 0 in every native state. Bounded writes with independent tooling took
+effect within 1 s (2500, 1700, 1536 and 256 = stop) and release returned the firmware target within 1 s.
+Companion 2.4.2 with the 83N6 admitted: self-test passed; 1500 floor, stop and about 30 stop/speed
+transitions; 10 min load; all four power modes; 54 min suspend; hand-back. Targets above 3000 RPM were not
+tested on the Go S. 83L3 (8ARP1, QCCN26WW): not tested on hardware; its DSDT has the same ERAM/SMA2 fields as
+the 83N6's, and its EC firmware (QCEC26WW) belongs to the same code family as the 83N6's S0EC27WW (closer to it
+than either is to the Go 2's EC), so it is admitted as a beta behind the same self-test.
+
 Native zero override means firmware automatic. Custom zero RPM instead uses
 override 256, which independently analyzed EC code maps to effective zero;
 physical trials confirmed tach/effective zero and restart, then automatic

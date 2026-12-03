@@ -41,8 +41,8 @@ EVERYTHING = {"fan", "vibration", "display", "wifi", "rgb", "remap", "battery", 
 EXPECTED = {  # TDP reports its own applicability (tdp_backend).
     "Go 1, 2025 controller firmware": {"vibration", "wifi", "rgb", "battery", "controller"},
     "Go 1, older controller firmware": {"wifi", "battery"},
-    "Go S": {"vibration", "wifi", "rgb", "battery"},  # vibration: beta, hid-lenovo-go-s
-    "Go S without charge modes": {"vibration", "wifi", "rgb"},
+    "Go S": {"fan", "vibration", "wifi", "rgb", "battery"},  # fan and vibration: betas
+    "Go S without charge modes": {"fan", "vibration", "wifi", "rgb"},
     "Go 2 83N0": EVERYTHING,
     "Go 2 83N1": EVERYTHING,
     "Lenovo outside the family": {"wifi"},
@@ -136,10 +136,10 @@ class ApplicabilityTests(unittest.TestCase):
                 applicable, device = self.detect(*setup)
                 self.assertEqual({name for name, value in applicable.items() if value} - {"tdp"},
                                  EXPECTED[console])
-                # Fan and controller firmware keep their own Go 2 model gates; the power light
-                # is a beta on the Go 1 and Go S (each use still checks the console's DSDT).
+                # Fan (Go 2 and, as a beta, Go S) and controller firmware (Go 2) keep their own model gates;
+                # the power light is a beta on the Go 1 and Go S (each use still checks the console's DSDT).
                 go2 = console.startswith("Go 2")
-                self.assertEqual((applicable["fan"], device["firmware"]), (go2,) * 2)
+                self.assertEqual((applicable["fan"], device["firmware"]), (go2 or console.startswith("Go S"), go2))
                 self.assertIs(device["power_led"], console != "Lenovo outside the family")
                 self.assertIs(device["controller_driver"], setup[1], "tells the UI a Go 1 is on older controller firmware")
 
@@ -157,7 +157,7 @@ class ApplicabilityTests(unittest.TestCase):
                 self.assertTrue(fan_backend.Plugin.applicable())
                 put(product_name=b"\xff\xfe\n")  # Unreadable machine type: not surely another console.
                 self.assertTrue(fan_backend.Plugin.applicable())
-                for vendor, model in (("LENOVO", "83E1"), ("LENOVO", "83L3"), ("OTHER", "83N0")):
+                for vendor, model in (("LENOVO", "83E1"), ("LENOVO", "83Q2"), ("OTHER", "83N0")):
                     put(sys_vendor=vendor, product_name=model)
                     self.assertFalse(fan_backend.Plugin.applicable(), model)
             with patch.object(module_runtime, "DMI_ROOT", str(identity / "missing")):

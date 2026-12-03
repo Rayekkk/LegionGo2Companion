@@ -602,7 +602,7 @@ def _ec(context):
         return ["skipped: not a Legion Go console"]
     fan = facts.get("fan") or {}
     if fan.get("supported") and ((facts.get("modules") or {}).get("fan") or {}).get("enabled"):
-        # The Go 2's Fan module owns EC access: no read beside it, only what its own session already read.
+        # The Fan module owns EC access: no read beside it, only what its own session already read.
         telemetry = fan.get("telemetry") or {}
         readings = " ".join(f"{key}={telemetry[key]}" for key in FAN_TELEMETRY if key in telemetry)
         return ["skipped: the Fan module is on, so the report reads no EC memory beside it",

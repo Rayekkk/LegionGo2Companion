@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 """Independent EC implementation. Hardware protocol facts are attributed in SOURCE.md.
 
-    ONLY the Go 2 models in MODELS are admitted. BIOS/EC versions are not pinned:
+    ONLY the models in MODELS are admitted (Go 2; Go 2 Z2 and Go S as betas). BIOS/EC versions are not pinned:
     the guardian verifies the interface's behaviour instead (plausible(), self-test).
     No WMI fan controls, MMIO writes or arbitrary register API.
 """
@@ -61,20 +61,27 @@ MODELS = {  # DMI values each must match exactly; bios_version is a prefix.
     # unknown, so its BIOS line stands in. The self-test proves each new BIOS/EC pair before control.
     '83N1': {'sys_vendor': 'LENOVO', 'product_name': '83N1',
              'product_version': 'Legion Go 8AHP2', 'bios_version': 'RQCN'},
+    # Beta, Go S: the same ERAM fields as the Go 2 at another base, no ACPI code on 0x4E/0x4F; both Go S BIOSes
+    # have identical ERAM/SMA2 fields and one EC code family (S0EC/QCEC). The fan registers were confirmed on one
+    # 83N6 (issue #11, see SOURCE.md), not yet on an 83L3; the self-test proves each new BIOS/EC pair.
+    '83N6': {'sys_vendor': 'LENOVO', 'product_name': '83N6',
+             'product_version': 'Legion Go S 8APU1', 'bios_version': 'S0CN'},
+    '83L3': {'sys_vendor': 'LENOVO', 'product_name': '83L3',
+             'product_version': 'Legion Go S 8ARP1', 'bios_version': 'QCCN'},
 }
-BETA_MODELS = frozenset({'83N1'})
+BETA_MODELS = frozenset({'83N1', '83N6', '83L3'})
 
 
 def platform_check(root='/sys/class/dmi/id'):
     """Model identity only; returns it with the BIOS version that keys the guardian's self-test."""
     if platform.system() != 'Linux' or platform.machine() != 'x86_64':
-        raise RuntimeError('Fan Control requires the validated Legion Go 2 platform.')
+        raise RuntimeError('Fan Control requires a validated Legion Go 2 or Legion Go S platform.')
     read = lambda name: (pathlib.Path(root)/name).read_text().strip()
     expected = MODELS.get(read('product_name'), MODELS['83N0'])
     bios = read('bios_version')
     if any(read(name) != value for name, value in expected.items() if name != 'bios_version') \
             or not bios.startswith(expected.get('bios_version', '')):
-        raise RuntimeError('Fan Control supports only the Legion Go 2 (83N0 / 83N1).')
+        raise RuntimeError('Fan Control supports only the Legion Go 2 (83N0 / 83N1) and the Legion Go S (83L3 / 83N6).')
     return dict(expected, bios_version=bios)
 
 

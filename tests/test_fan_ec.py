@@ -199,6 +199,23 @@ class FanTransportTests(unittest.TestCase):
                     with self.assertRaises(RuntimeError): platform_check()
                     dmi[name]=original
 
+    def test_both_go_s_models_are_admitted_as_beta_on_their_own_bios_lines_only(self):
+        for model,version,bios in (('83N6','Legion Go S 8APU1','S0CN27WW'),('83L3','Legion Go S 8ARP1','QCCN26WW')):
+            dmi={'sys_vendor':'LENOVO','product_name':model,'product_version':version,'bios_version':bios,
+                 'board_name':'LNVNB161216'}  # Seen on an 83N6 (the 83N0's); not part of the Go S gate.
+            with self.subTest(model=model), patch('fan_ec.platform.system',return_value='Linux'), \
+                    patch('fan_ec.platform.machine',return_value='x86_64'), patch('fan_ec.pathlib.Path.read_text',lambda p:dmi[p.name]):
+                identity=platform_check()
+                self.assertEqual((identity['product_name'],identity['bios_version']),(model,bios))
+                self.assertIn(model,fan_ec.BETA_MODELS)
+                other_bios='QCCN26WW' if model=='83N6' else 'S0CN27WW'
+                for name,value in (('product_version','Legion Go 8ASP2'),('bios_version',other_bios),('bios_version','RRCN16WW'),
+                                   ('bios_version','X'+bios),('sys_vendor','OTHER'),('product_name','83Q2')):
+                    with self.subTest(name=name,value=value):
+                        original=dmi[name]; dmi[name]=value
+                        with self.assertRaises(RuntimeError): platform_check()
+                        dmi[name]=original
+
     def test_any_ec_version_reads_but_a_change_within_the_session_fails(self):
         p=ModelPorts();p.mem.update({0xC300:2,0xC301:3});e=EC(p)
         self.assertEqual(e.plausible()['ec_version'],'2.3')

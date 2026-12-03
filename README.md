@@ -61,7 +61,7 @@ left out on purpose.
 | TDP & CPU (Boost, EPP) | ✅ | ✅ ¹ | ✅ ¹ |
 | Allow up to 50 W | ✅ | ⚠️ ¹ ⁵ | ➖ |
 | Separate battery presets | ✅ | ✅ ¹ | ✅ ¹ |
-| Fan Control | ✅ / ⚠️ ³ | ❌ | ❌ |
+| Fan Control | ✅ / ⚠️ ³ | ❌ | ⚠️ ³ |
 | Vibration | ✅ | ✅ ² | ✅ ⁴ ⁶ |
 | Lighting (stick lights) | ✅ | ✅ ² | ✅ ⁶ |
 | Power-button light | ✅ | ✅ ⁴ | ✅ ⁴ |
@@ -83,8 +83,9 @@ Life charge mode for Battery, the MT7922 (`mt7921e`) Wi-Fi driver for the band p
 ² With the 2025 controller firmware. The Legion Go's controllers on older firmware have no Linux
 driver for these, so Companion hides them; update the controllers in Legion Space to unlock them.
 
-³ ✅ on the Legion Go 2 (83N0); ⚠️ on the Legion Go 2 Z2 (83N1), where it has not been tested yet (Fan Control
-runs its fan self-test first, see below).
+³ ✅ on the Legion Go 2 (83N0); ⚠️ on the Legion Go 2 Z2 (83N1) and the Legion Go S 83L3, where it has not
+been tested yet, and on the Legion Go S 83N6, tested on one owner's console (Fan Control runs its fan
+self-test first, see below).
 
 ⁴ Beta: not tested on this console yet.
 
@@ -93,8 +94,8 @@ runs its fan self-test first, see below).
 ⁶ When SteamOS has the Legion Go S controller driver (`hid-lenovo-go-s`); without it Companion hides
 the module.
 
-Not supported yet on the Legion Go and Legion Go S: Fan Control, which needs EC data that has only
-been verified on the Legion Go 2, and controller firmware updates; on the Legion Go S also vibration
+Not supported yet on the Legion Go and Legion Go S: controller firmware updates, and on the Legion Go
+Fan Control, which needs system changes there; on the Legion Go S also vibration
 modes, touchpad strength and the test buzz. Not needed there: Display (the other consoles use
 SteamOS's own display profiles); SteamOS
 handles the Legion Go's back buttons and the Legion Go S gyro natively; the Legion Go S needs no
@@ -110,17 +111,20 @@ when the expected Lenovo controller and the complete `hid-lenovo-go` lighting in
 present. An 8AHP2 owner confirmed RGB and sleep/wake recovery on SteamOS 3.9.1 Preview
 (build 20260914.100). This covers controller RGB; not every feature has been verified on 8AHP2.
 
-**Fan Control** and **controller firmware** require a Legion Go 2: **83N0 / Legion Go 8ASP2**
-or **83N1 / Legion Go 8AHP2** (Fan Control on the 83N1 is a beta: its BIOS describes the same EC
-fields, but the fan registers have not been tested on it, and it needs the 83N1's own RQCN BIOS
-line). The **power-button light** works on these and, as a beta, on the Legion Go (83E1) and the
-Legion Go S (83L3, 83N6). None of them depend on an exact BIOS or EC version:
+**Controller firmware** requires a Legion Go 2: **83N0 / Legion Go 8ASP2** or **83N1 / Legion Go
+8AHP2**. **Fan Control** runs on these and on the Legion Go S **83N6 / 8APU1** and **83L3 / 8ARP1**,
+each on its own BIOS line (RQCN, S0CN, QCCN). Outside the 83N0 it is a beta: the 83N1's BIOS describes
+the same EC fields, but the fan registers have not been tested on it; on the Legion Go S an 83N6 owner
+confirmed the same fan registers and the self-test, and the 83L3's BIOS has the same EC fields as the
+83N6, but it has not been tested. The **power-button light** works on the Legion Go 2 and, as a beta,
+on the Legion Go (83E1) and the Legion Go S (83L3, 83N6). None of them depend on an exact BIOS or EC
+version:
 
 - The power-button light checks that the BIOS's ACPI table still describes the light the same way
   (on each console the place its own BIOS uses), reads the light back after each change and puts it
   back if the change did not hold.
 - Fan Control checks the EC fan interface's readings at every start. On its first start with a
-  BIOS/EC version it has not seen (on an 83N1 always the first start) it also runs a one-time fan check: a short raise of the fan speed that Companion watches. If
+  BIOS/EC version it has not seen (outside the 83N0 always the first start) it also runs a one-time fan check: a short raise of the fan speed that Companion watches. If
   that check fails, Fan Control returns to firmware automatic, turns off and the page says
   why; turning it on again repeats the check.
 
@@ -348,7 +352,9 @@ Move the first seven points freely; the last stays at **100°C** and only its sp
 never below **2000 RPM**. At 100°C the fan runs at full speed whatever the curve says.
 Temperatures stay in order and speeds can only stay equal or rise with temperature; the
 editor stops a point from crossing its neighbours. Positive speeds below 1500 RPM are
-skipped; **0 RPM** requests a real stop.
+skipped; **0 RPM** requests a real stop. A fan that started from a stop keeps its lowest speed until
+it has run for a minute and the temperature is 5 °C below where it started, so it does not keep
+switching on and off.
 
 **Speed edit step** starts at 100 RPM. **Discard changes** returns to the saved curve. Unsaved
 drafts are kept while you switch curves or open the full-screen editor; save them before
@@ -695,8 +701,8 @@ the changes in each version.
 
 ### Reporting a problem on Legion Go / Go S (beta)
 
-Companion has not been tested on the Legion Go, the Legion Go S or the Legion Go 2 Z2 (83N1) yet,
-so reports from these consoles help most.
+Companion has not been tested on the Legion Go or the Legion Go 2 Z2 (83N1) yet, and on the Legion Go S
+only Fan Control on one 83N6, so reports from these consoles help most.
 
 1. In Decky open Companion → **About** → **Save device report** (Desktop app: **About → View logs
    → Save device report**). A file `LegionGoCompanion-device-report-<date>-<time>.txt` appears on
@@ -712,7 +718,7 @@ and errors Companion logged in the last 24 hours. It also holds read-only firmwa
 and EC readings, which help add Fan Control and the power-button light on more consoles: the BIOS's
 ACPI table (DSDT, compressed, with a one-line command to restore it), and on a Legion Go console
 the EC memory the DSDT describes, read as memory without sending the EC any command, with fields
-that can hold a serial number blanked. With the Fan module on (Legion Go 2) the report reads no EC
+that can hold a serial number blanked. With the Fan module on (Legion Go 2, Legion Go S) the report reads no EC
 memory and shows Fan Control's own last readings instead. It contains no serial numbers, MAC
 addresses, network names, user names or log text. Open it in a text editor to check it before you
 send it.
@@ -728,7 +734,7 @@ settings and verifies the interface it uses.
 | Area | System interface |
 |---|---|
 | TDP | Lenovo WMI in the firmware range; verified `ryzenadj` helper for Allow up to 50 W |
-| Fan Control | Restricted EC access on the 83N0 model, checked by behaviour; k10temp and amdgpu temperatures plus EC tachometer feedback |
+| Fan Control | Restricted EC access on the 83N0 model (83N1, 83N6 and 83L3 as betas), checked by behaviour; k10temp and amdgpu temperatures plus EC tachometer feedback |
 | CPU Boost / EPP | Kernel CPU policy controls under sysfs |
 | Package power | RAPL energy counters |
 | Haptics / joystick RGB | `hid-lenovo-go` sysfs controls |
@@ -783,7 +789,8 @@ development branches are not used as fallback downloads.
 <summary><b>EC access, temperature readings and recovery</b></summary>
 
 Fan Control uses an independently implemented, restricted EC register interface on
-[the validated hardware](#requirements). The positive target range is **1500–4800 RPM**;
+[the validated hardware](#requirements). The positive target range is **1500–4800 RPM**
+(on the Legion Go S only targets up to 3000 RPM have been tested);
 unsupported positive values below 1500 snap to stop or the running minimum. Custom zero uses a
 distinct EC stop request; a zero override releases control to firmware. Firmware automatic can
 also naturally stop a cool fan.
@@ -899,6 +906,7 @@ uninstalling. See
 ## Credits
 
 - Andrii Dmytrenko ([@Antti](https://github.com/Antti)) - 8AHP2 / 83N1 joystick RGB support and owner testing in [PR #2](https://github.com/Rayekkk/LegionGo2Companion/pull/2)
+- [@RefNull](https://github.com/RefNull) - Legion Go S 83N6 fan register checks and Fan Control testing in [issue #11](https://github.com/Rayekkk/LegionGo2Companion/issues/11)
 - Ally Vibe Control by [piyush-tyagi-13](https://github.com/piyush-tyagi-13/ally-vibe-control), with original per-game profile work by M4ttiA - inherited MIT-licensed vibration code
 - [HueSync](https://github.com/honjow/HueSync) by honjow and Steam Deck Homebrew - reference for the lighting interface and Go 2 sysfs controls
 - [Rodpad/LeGo2-Fan-Control](https://github.com/Rodpad/LeGo2-Fan-Control) - published fan protocol/register facts used by Companion's independent implementation; no reference implementation was copied or adapted

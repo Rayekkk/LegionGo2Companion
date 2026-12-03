@@ -387,7 +387,7 @@ class Plugin:
 
     @staticmethod
     def applicable() -> bool:
-        """Hidden (and the EC never opened) only where the machine type is surely not a Go 2 Fan model.
+        """Hidden (and the EC never opened) only where the machine type is surely not a Fan model.
         Any other DMI failure keeps Fan visible with the model gate's error from startup."""
         try:
             identity = [module_runtime.read_sysfs_text(os.path.join(module_runtime.DMI_ROOT, name), 128)

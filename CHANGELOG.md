@@ -2,6 +2,18 @@
 
 All notable changes to Legion Go 2 Companion, newest first.
 
+## [Unreleased]
+
+### ✨ Added
+
+- **Fan Control:** Legion Go S (83N6 and 83L3) as a beta, each on its own BIOS line. The fan self-test runs on
+  its first start.
+
+### 🐛 Fixed
+
+- **Fan Control:** on a curve with a stop, a fan that restarted no longer switches off and on every half
+  minute: it stops after running for a minute and cooling 5 °C below where it started.
+
 ## [2.4.2] - 2026-11-12
 
 ### ✨ Added
