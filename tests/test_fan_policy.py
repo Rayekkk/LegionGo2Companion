@@ -161,6 +161,21 @@ class FanPolicyTests(unittest.TestCase):
         self.assertTrue(all(a-b<=300 or b==0 for a,b in zip(targets,targets[1:])),targets)
         self.assertFalse(p.is_stalled(0,now+60),'a requested stop is not a stalled fan')
 
+    def test_a_restarted_fan_stops_only_after_a_minute_and_five_degrees_of_cooling(self):
+        c=TEMPLATES['silent']; p=CurveControl(0,30,c); now=0
+        self.assertEqual(p.target,0)
+        def run(temperature, seconds):
+            nonlocal now
+            for _ in range(int(seconds*4)): now+=0.25; p.step(c,temperature,now)
+            return p.target
+        self.assertEqual(run(36,1),MIN_RPM)  # Restart above the stop point.
+        self.assertEqual(run(33,30),MIN_RPM,'2 °C of cooling no longer stops it (issue #11 cycling)')
+        self.assertEqual(run(30,20),MIN_RPM,'5 °C of cooling, but not a minute of running yet')
+        self.assertEqual(run(30,15),0)
+        self.assertGreaterEqual(now,60)
+        run(36,1); self.assertEqual(run(32,120),MIN_RPM,'a console that idles warm keeps the lowest speed')
+        p.retarget(32,now); self.assertEqual(run(32,10),0,'a curve change still settles to a stop')
+
     def test_a_one_degree_dip_never_slows_the_fan(self):
         c=TEMPLATES['silent']; p=CurveControl(0,60,c); now=0
         def hold(temperature, expected, seconds=10):

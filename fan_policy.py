@@ -12,6 +12,9 @@ STOP_OVERRIDE = 256
 HARD_MAX_C = 100.0
 LEASE_S, SAMPLE_S = 3.0, 0.25
 TACH_GRACE_S = 12  # Spin-up time before a nonzero target with a slow tach counts as stalled (tests shorten it).
+# A fan restarted from a stop runs at least this long and stops only this far below its start temperature:
+# without it, a console that idles warmer than the curve's stop point restarts the fan every ~35 s (issue #11).
+STOP_MIN_RUN_S, STOP_HYSTERESIS_C = 60, 5
 # One-time active check of a new (BIOS, EC) pair: the tach must follow a raised target within this time.
 SELF_TEST_S, SELF_TEST_RPM = 15, 3000
 PRESETS = ('silent', 'balanced', 'performance', 'max', 'custom')
@@ -109,12 +112,15 @@ class CurveControl:
     """Rise ≤2 samples; descent needs 2°C hysteresis/5s dwell, then 300RPM/2s.
 
     Start at the requested curve speed; bounded tach verification detects failure.
-    Zero is a real stop. At 100°C full speed bypasses every ramp/dwell.
+    Zero is a real stop; after a restart it waits for STOP_MIN_RUN_S and STOP_HYSTERESIS_C.
+    At 100°C full speed bypasses every ramp/dwell.
     """
     def __init__(self, now, temperature, curve=DEFAULT_CURVE):
         self.started = now
         desired = target_for(curve, temperature)
         self.target = desired
+        # A fan already running at start was not restarted by us: only the temperature margin applies.
+        self.spun_at, self.spun_temperature = now-STOP_MIN_RUN_S, temperature
         self.peak = temperature
         self.cool_since = None
         self.last_down = now
@@ -141,6 +147,7 @@ class CurveControl:
         if self.target == 0:
             self.started = now
             self.history.clear()
+            self.spun_at, self.spun_temperature = now, temperature
         self.target = MAX_RPM
         self.peak = temperature
         self.cool_since = None
@@ -159,6 +166,7 @@ class CurveControl:
             self.settling = False
             self.history.clear()
             self.history.append((now, self.target))
+            self.spun_at, self.spun_temperature = now, temperature
         if desired > self.target:
             self.target = min(desired, self.target + 2000)
             self.peak = temperature
@@ -174,7 +182,9 @@ class CurveControl:
                     self.cool_since = now
                 if now-self.cool_since >= 5 and now-self.last_down >= 2:
                     next_target = max(desired, self.target-300)
-                    self.target = 0 if next_target < MIN_RPM else next_target
+                    may_stop = now-self.spun_at >= STOP_MIN_RUN_S and (
+                        self.settling or temperature <= self.spun_temperature-STOP_HYSTERESIS_C)
+                    self.target = (0 if may_stop else MIN_RPM) if next_target < MIN_RPM else next_target
                     self.last_down = now
                     if self.target == desired:
                         self.settling = False
