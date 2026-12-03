@@ -10,7 +10,8 @@ left, writes killed at every step; Legion: a symlinked folder refused for reads 
 reported instead of silently never refreshed, an empty file that is lost intent, a private existing copy), DeckyVibranceHDR/vibrance_settings.py (kept file mode, orphaned temp files, folder fsync
 never fails a write, symlinked settings of a user plugin, Decky's empty first file), DeckyEQ/deckyeq/storage.py
 (last-good fallback, validation hook, private folder), DeckyLS (first version), DeckyReshade (sha256_file for
-files too big to hold whole; writing into a folder the caller opened, for the shared updater's walk to Downloads).
+files too big to hold whole; writing into a folder the caller opened, for the shared updater's walk to Downloads),
+SpotiDeck/backend/storage.py (a store of secrets: owner check, an existing folder made private, no kept copies).
 
 Guarantees:
 - A write is atomic: temp file in the same folder (O_EXCL, never through a symlink), fsync, rename, fsync of the
@@ -50,6 +51,12 @@ Guarantees:
   they copy, so a private store never gains a readable copy. With `mode` given, an existing file and its existing
   last-good copy with another mode are set to it through their open descriptors (an old store made private on its
   first read; a FIFO never blocks).
+- secret=True (load_json, read_json, write_json, remove_json; a store of tokens or keys) forces mode 0o600, folder
+  0o700 and no_links, and on POSIX refuses (UnsafePath, before anything is touched) a folder, file or last-good copy
+  that belongs to another user than the process's (geteuid: root's secrets are root's); an existing folder is made
+  0o700 on every read and write. Damaged content is never kept as .corrupt-* (recovery overwrites it, a lost file
+  stays until the next write or remove_json), and remove_json also deletes temp files of killed writes and older
+  .corrupt-* copies, so nothing of the secret is left once it is removed.
 - Error messages (UnsafePath, Damaged, Loaded.detail) name a file or folder, never the folders above it.
 - load_json/read_json are for the plugin's own stores (they write .last-good and may repair the file); a file
   another program owns is read with parse_json(read_bytes(path)), which never writes.
@@ -424,6 +431,38 @@ def _copy_present(copy, no_links):
     return True
 
 
+def _private(path, create):
+    """A secret store (POSIX): its folder, file and last-good copy belong to this process's user; the folder is
+    made 0o700 (created so when create, else a missing folder means nothing is stored)."""
+    if not POSIX:
+        return
+    folder, leaf = os.path.split(os.path.abspath(path))
+    if create:
+        _make_folder(folder, True, 0o700)
+    try:
+        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return
+    except OSError as e:
+        if os.path.islink(folder):
+            raise UnsafePath(f"{_name(folder)} is a symbolic link") from e
+        raise
+    try:
+        uid, info = os.geteuid(), os.fstat(fd)
+        if info.st_uid != uid:
+            raise UnsafePath(f"{_name(folder)} belongs to another user")
+        for name in (leaf, leaf + LAST_GOOD):
+            try:
+                if os.stat(name, dir_fd=fd, follow_symlinks=False).st_uid != uid:
+                    raise UnsafePath(f"{name} belongs to another user")
+            except FileNotFoundError:
+                pass
+        if stat.S_IMODE(info.st_mode) != 0o700:
+            os.fchmod(fd, 0o700)
+    finally:
+        os.close(fd)
+
+
 def _good(path, limit, validate, no_links):
     """(raw, value) of a good file, None when it is missing; Damaged/OSError as they come."""
     try:
@@ -438,14 +477,18 @@ def _stamp():
 
 
 def load_json(path, default=None, limit=MAX_JSON_BYTES, *, validate=None, no_links=None, mode=None,
-              empty_is_missing=True):
+              empty_is_missing=True, secret=False):
     """Loaded(value, status, detail).
     "ok": the file. "missing": no file (or Decky's empty one) and no copy, value is default. "recovered": the
     file was damaged or missing and the last-good copy was put back. "lost": the file is damaged and there is no
     good copy, or it is missing and its copy is damaged; it stays where it is and value is default. OSError (EACCES,
     EIO, UnsafePath...) is raised and nothing is touched: the problem may pass, the content may be fine.
     mode: of the files this read makes, and of an existing file (see the module's guarantees).
-    empty_is_missing=False: an empty file is damaged (restored from the copy, else lost), not a first install."""
+    empty_is_missing=False: an empty file is damaged (restored from the copy, else lost), not a first install.
+    secret: a store of secrets (see the module's guarantees)."""
+    if secret:
+        mode, no_links = 0o600, True
+        _private(path, create=False)
     copy = path + LAST_GOOD
     try:
         raw = read_bytes(path, limit, no_links=no_links)
@@ -488,7 +531,7 @@ def load_json(path, default=None, limit=MAX_JSON_BYTES, *, validate=None, no_lin
     if good is None and problem == "missing":
         return Loaded(default, "lost", f"the file was missing; {copy_problem}")  # the damaged copy stays as it is
     # The damaged bytes are saved before anything else: the caller's next write replaces the file.
-    kept = _keep_damaged(path, raw, no_links) if raw is not None and raw.strip() else ""
+    kept = _keep_damaged(path, raw, no_links) if raw is not None and raw.strip() and not secret else ""
     note = f" (kept as {kept})" if kept else ""
     if good is None:
         return Loaded(default, "lost", f"{problem}; {copy_problem}{note}", kept)
@@ -518,14 +561,20 @@ def read_json(path, default=None, limit=MAX_JSON_BYTES, **options):
     return load_json(path, default, limit, **options).value
 
 
-def write_json(path, value, mode=0o600, *, limit=MAX_JSON_BYTES, validate=None, no_links=None, folder_mode=0o700):
+def write_json(path, value, mode=0o600, *, limit=MAX_JSON_BYTES, validate=None, no_links=None, folder_mode=0o700,
+               secret=False):
     """Write value as JSON (private by default), then its last-good copy. Refuses anything load_json would refuse.
-    True when the copy was refreshed too; UnsafePath, before any write, when the copy cannot be used as a file."""
+    True when the copy was refreshed too; UnsafePath, before any write, when the copy cannot be used as a file.
+    secret: a store of secrets (see the module's guarantees)."""
+    if secret:
+        mode, folder_mode, no_links = 0o600, 0o700, True
     _check_depth(value)  # before dumps, which would overflow the stack on absurd nesting
     data = (json.dumps(value, ensure_ascii=False, allow_nan=False, indent=1) + "\n").encode("utf-8")
     if len(data) > limit:
         raise ValueError(f"{os.path.basename(path)} would be larger than {limit} bytes")
     parse_json(data, validate)  # e.g. {1: .., "1": ..} becomes a duplicate key: never write what cannot be read
+    if secret:
+        _private(path, create=True)
     _copy_present(path + LAST_GOOD, no_links)
     write_atomic(path, data, mode, no_links=no_links, folder_mode=folder_mode)
     try:
@@ -535,11 +584,22 @@ def write_json(path, value, mode=0o600, *, limit=MAX_JSON_BYTES, validate=None, 
     return True
 
 
-def remove_json(path):
+def remove_json(path, *, secret=False):
     """Delete the file and its last-good copy (the copy first: a file missing beside a good copy means an
-    interrupted write or recovery, which load_json repairs). Moved-aside damaged copies stay."""
+    interrupted write or recovery, which load_json repairs). Moved-aside damaged copies stay, unless secret: then
+    they and temp files of killed writes go too."""
     for candidate in (path + LAST_GOOD, path):
         try:
             os.remove(candidate)
         except FileNotFoundError:
             pass
+    if secret:
+        folder, leaf = os.path.split(os.path.abspath(path))
+        try:
+            names = os.listdir(folder)
+        except FileNotFoundError:
+            return
+        for name in names:
+            if name.startswith(f"{leaf}.corrupt-") or name.startswith(f".{leaf}.") and name.endswith(".tmp"):
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(os.path.join(folder, name))

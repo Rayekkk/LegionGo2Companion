@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 import urllib.request
 from unittest import mock
 
@@ -244,6 +245,33 @@ class RealTlsTest(unittest.TestCase):
         code, body, status = self.child("other-ca.pem")
         self.assertEqual((code, body, status["kind"]), (1, b"", "network"))
         self.assertIn("CERTIFICATE_VERIFY_FAILED", status["reason"])
+        self.assertIs(status["tls"], True)
+
+    def test_an_untrusted_certificate_is_a_tls_net_error(self):
+        url = f"https://127.0.0.1:{self.server.server_address[1]}/file"
+        with open(os.path.join(TLS, "other-ca.pem"), encoding="ascii") as f:
+            other = f.read()
+        code = (f"import sys; sys.path.insert(0, {os.path.dirname(dk_net.__file__)!r}); import dk_net; "
+                "dk_net.check_url = lambda url, hosts=None: url; raise SystemExit(dk_net._fetch_main())")
+        run_helper = dk_process.run_helper  # the test's wrapper only relaxes the port rule in the child
+        with mock.patch.object(dk_net, "_anchors", return_value=other),                 mock.patch.object(dk_net, "check_url", lambda url, hosts=None: url),                 mock.patch.object(dk_process, "run_helper", lambda args, *rest, **kw: run_helper(["-c", code], *rest, **kw)):
+            with self.assertRaises(dk_net.NetError) as caught:
+                dk_net.get(url, 100, hosts=None, deadline=20)
+        self.assertTrue(caught.exception.tls)
+        self.assertIn("could not connect", str(caught.exception))
+
+    def test_is_certificate_error_reads_types_not_text(self):
+        verify = ssl.SSLCertVerificationError(1, "certificate verify failed")
+        plain = dk_net.NetError("could not connect (CERTIFICATE_VERIFY_FAILED)")
+        self.assertFalse(plain.tls)
+        self.assertFalse(dk_net.is_certificate_error(plain), "the text alone proves nothing")
+        tls = dk_net.NetError("x")
+        tls.tls = True
+        self.assertTrue(dk_net.is_certificate_error(tls))
+        self.assertTrue(dk_net.is_certificate_error(verify))
+        self.assertTrue(dk_net.is_certificate_error(urllib.error.URLError(verify)))
+        self.assertFalse(dk_net.is_certificate_error(urllib.error.URLError(ssl.SSLError("handshake failure"))))
+        self.assertFalse(dk_net.is_certificate_error(OSError("refused")))
 
 
 class ProcessTest(unittest.TestCase):

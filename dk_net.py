@@ -11,6 +11,9 @@ FSR4Injector/fsr4_dll.py (one part of a large file by an HTTP range, checked aga
 body handed over for decoding instead of kept; a deadline long enough for 45 MB on a slow link),
 Ayaneo3Companion/lego_updater.py (no fragments; redirects narrower than the first URL's hosts).
 The status of an HTTP refusal (NetError.status) is for the shared updater (404: no release yet).
+SpotiDeck/backend/network.py (is_certificate_error): a failed TLS certificate check is told apart from other network
+errors without parsing text (NetError.tls, is_certificate_error), so the plugin can point at the console's date and
+the system certificates.
 
 Guarantees:
 - Only https:// URLs on port 443, without user:password@, a #fragment or control characters. Every call names its
@@ -30,6 +33,8 @@ Guarantees:
   process, which trusts no caller.
 - Every failure is a NetError (also a fetch process that cannot start, and a full or read-only disk); a
   cancelled request starts no process. An answer other than HTTP 200 carries its code in NetError.status.
+- A server whose certificate fails verification is reported as a NetError with tls=True (same message as before);
+  is_certificate_error(error) says the same of any NetError, ssl or urllib error. Verification is never relaxed.
 - Requests carry a User-Agent (some CDNs refuse urllib's default).
 - With `sha256` given, other content is refused (Mismatch) and nothing is kept.
 - download() spools the body to an anonymous temp file in dest's folder (SteamOS's /tmp is RAM), checks size
@@ -69,8 +74,10 @@ _context = None
 
 class NetError(Exception):
     """A download that failed or was refused. The message says why, without the URL: the caller says what it
-    was downloading. status: the HTTP status when the server answered with anything but 200."""
+    was downloading. status: the HTTP status when the server answered with anything but 200. tls: the server's
+    certificate failed verification."""
     status = None
+    tls = False
 
 
 class TooLarge(NetError):
@@ -102,6 +109,15 @@ def tls_context():
                     break
         _context = context
     return _context
+
+
+def is_certificate_error(error):
+    """True when error is a failed TLS certificate check: a NetError from this module, an ssl error, or a URLError
+    wrapping one (a plugin's own urllib request on tls_context())."""
+    if isinstance(error, NetError):
+        return error.tls
+    reason = error.reason if isinstance(error, urllib.error.URLError) else error
+    return isinstance(reason, ssl.SSLCertVerificationError)
 
 
 def check_url(url, hosts=None):
@@ -209,7 +225,8 @@ def _fetch_main():
         result = {"kind": "refused", "reason": str(e)}
     except Exception as e:  # the reason without the URL: OS and TLS messages name at most the host
         reason = e.reason if isinstance(e, urllib.error.URLError) else e
-        result = {"kind": "network", "reason": (str(reason) or type(reason).__name__)[:200]}
+        result = {"kind": "network", "reason": (str(reason) or type(reason).__name__)[:200],
+                  "tls": isinstance(reason, ssl.SSLCertVerificationError)}
     sys.stderr.write(json.dumps(result))
     return 0 if result["kind"] == "ok" else 1
 
@@ -269,10 +286,12 @@ def _run(url, body, limit, headers, hosts, deadline, cancel, redirects, byte_ran
         error = NetError(f"HTTP {result.get('code')}")
         error.status = result.get("code") if type(result.get("code")) is int else None
         raise error
-    raise NetError({"short": "the connection dropped before the end",
+    error = NetError({"short": "the connection dropped before the end",
                     "range": "the server did not send the requested part of the file",
                     "deadline": "the server took too long", "refused": str(result.get("reason")),
                     }.get(kind, f"could not connect ({result.get('reason', 'network error')})"))
+    error.tls = kind == "network" and result.get("tls") is True
+    raise error
 
 
 def _disk(e):

@@ -586,6 +586,68 @@ class JsonStoreTest(unittest.TestCase):
             dk_fs.load_json(self.path, mode=0o600)
         self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o644, "a FIFO is never changed")
 
+    @unittest.skipUnless(POSIX, "owners are POSIX")
+    def test_a_secret_store_refuses_anything_another_user_owns(self):
+        dk_fs.write_json(self.path, {"token": "t"}, secret=True)
+        before = {n: read(os.path.join(self.dir, n)) for n in os.listdir(self.dir)}
+        real_stat, real_fstat, uid = os.stat, os.fstat, os.geteuid()
+
+        def other(info):  # ownership needs root to change for real
+            return os.stat_result(info[:4] + (uid + 1,) + info[5:])
+
+        def foreign(target):
+            def fake(name, *args, **kwargs):
+                info = real_stat(name, *args, **kwargs)
+                return other(info) if name == target else info
+            return fake
+        for target in ("settings.json", "settings.json" + dk_fs.LAST_GOOD):
+            for call in (lambda: dk_fs.load_json(self.path, secret=True),
+                         lambda: dk_fs.write_json(self.path, {"token": "x"}, secret=True)):
+                with mock.patch.object(dk_fs.os, "stat", side_effect=foreign(target)), \
+                        self.assertRaises(dk_fs.UnsafePath) as caught:
+                    call()
+                self.assertIn("another user", str(caught.exception))
+        folder_is_foreign = mock.patch.object(dk_fs.os, "fstat", side_effect=lambda fd: (lambda info: other(info) if
+                                              stat.S_ISDIR(info.st_mode) else info)(real_fstat(fd)))
+        for call in (lambda: dk_fs.load_json(self.path, secret=True),
+                     lambda: dk_fs.write_json(self.path, {"token": "x"}, secret=True)):
+            with folder_is_foreign, self.assertRaises(dk_fs.UnsafePath) as caught:
+                call()
+            self.assertIn(f"{os.path.basename(self.dir)} belongs to another user", str(caught.exception))
+        self.assertEqual({n: read(os.path.join(self.dir, n)) for n in os.listdir(self.dir)}, before)
+        if can_symlink(self.dir):  # secret implies no_links, even for a user plugin
+            os.symlink(self.path, os.path.join(self.dir, "link.json"))
+            with self.assertRaises(dk_fs.UnsafePath):
+                dk_fs.load_json(os.path.join(self.dir, "link.json"), secret=True)
+
+    @unittest.skipUnless(POSIX, "file modes are POSIX")
+    def test_a_secret_store_makes_its_existing_folder_private(self):
+        os.chmod(self.dir, 0o755)
+        self.damage(b'{"token": "t"}')
+        os.chmod(self.path, 0o644)
+        self.assertEqual(dk_fs.load_json(self.path, secret=True).status, "ok")
+        self.assertEqual(stat.S_IMODE(os.stat(self.dir).st_mode), 0o700, "on read")
+        for path in (self.path, self.path + dk_fs.LAST_GOOD):
+            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600, path)
+        os.chmod(self.dir, 0o755)
+        dk_fs.write_json(self.path, {"token": "u"}, 0o644, secret=True)
+        self.assertEqual(stat.S_IMODE(os.stat(self.dir).st_mode), 0o700, "on write")
+        self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600, "secret wins over mode")
+
+    def test_a_secret_is_never_left_in_copies(self):
+        self.damage(b'{"token": "old')  # no good copy: lost, never copied aside
+        loaded = dk_fs.load_json(self.path, {}, secret=True)
+        self.assertEqual((loaded.status, loaded.kept, self.aside()), ("lost", "", []))
+        dk_fs.write_json(self.path, {"token": "t"}, secret=True)
+        self.damage(b'{"token": "bad')  # a good copy: recovered, the damaged bytes overwritten
+        loaded = dk_fs.load_json(self.path, secret=True)
+        self.assertEqual((loaded.value, loaded.status, loaded.kept, self.aside()),
+                         ({"token": "t"}, "recovered", "", []))
+        write(os.path.join(self.dir, ".settings.json.1.ab.tmp"), b'{"token": "killed write"}')
+        write(self.path + ".corrupt-20260101T000000Z-abc", b'{"token": "older run"}')
+        dk_fs.remove_json(self.path, secret=True)
+        self.assertEqual(os.listdir(self.dir), [], "sign-out leaves nothing of the secret")
+
 
 # A writer killed at a step (os._exit: no cleanup, like a crash or SIGKILL); the next read must find a whole state.
 _KILLED = r"""

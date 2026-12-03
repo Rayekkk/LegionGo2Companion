@@ -6,12 +6,16 @@
 Sources: LegionGo2Companion/system_process.py (system_env, run, run_helper; Ayaneo3Companion has an older copy),
 DeckyEQ/deckyeq/worker.py (parent-death signal for long-lived children), DeckyLS (UTF-8 locale and decoding),
 DeckyVibranceHDR vibrance_host.py/vibrance_lutfile.py (the host's native programs when Decky runs emulated, no full
-fork of a large emulated process, the helper's error output).
+fork of a large emulated process, the helper's error output), SpotiDeck player.py:player_environment and
+flatpak_player.py:_run (no other user's session folder, the session D-Bus address), phone_auth.py:_openssl_environment
+(OpenSSL and Python paths of the frozen runtime).
 
 Guarantees:
 - Children get the system's libraries: LD_LIBRARY_PATH(_ORIG), LD_PRELOAD and LD_AUDIT of Decky's frozen bundle
-  are removed (they make system programs load the wrong OpenSSL or readline); everything else is passed on, and a
-  PATH exists even when Decky's has none. The plugin's own environment is never changed.
+  are removed (they make system programs load the wrong OpenSSL or readline), and so are OPENSSL_CONF,
+  OPENSSL_MODULES, PYTHONHOME and PYTHONPATH (a frozen runtime may point them at its own files, which the system's
+  openssl or python would then load); everything else is passed on, and a PATH exists even when Decky's has none.
+  The plugin's own environment is never changed.
 - run(): always a timeout (the child is killed and TimeoutExpired raised), stdin from /dev/null, never a shell
   (argv list only), LC_ALL=C.UTF-8 (English messages, UTF-8 names intact), output as str with undecodable bytes
   replaced (text=False or bytes input keep bytes, for callers moving from system_process.run), no console window
@@ -36,6 +40,9 @@ Guarantees:
 - session_env() (DeckyEQ runtime.py): for a user plugin talking to the user's session (PipeWire, PulseAudio,
   D-Bus), system_env() plus HOME of the running user and XDG_RUNTIME_DIR=/run/user/<uid>, set only when that folder
   is this user's own; a session that is not up yet leaves it unset, so the caller can build the env again later.
+  An inherited XDG_RUNTIME_DIR that is not a folder of this user (root's, from Decky's service) is removed, never
+  passed on. DBUS_SESSION_BUS_ADDRESS=unix:path=<runtime>/bus is set when that is a socket of this user; an
+  inherited address that is not a unix:path to this user's own socket is removed.
 
 Deliberately not here: shell pipelines, sudo (the plugin already runs with the rights it has), killing by name, an
 asyncio run() (DeckyEQ keeps its own: bounded output, kill and drain on cancel), restoring LD_LIBRARY_PATH_ORIG
@@ -57,7 +64,8 @@ import time
 
 PYTHON = sys.executable if os.name == "nt" else "/usr/bin/python3"  # Decky's frozen Python cannot run scripts
 NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
-_BLOCKED = {"LD_LIBRARY_PATH", "LD_LIBRARY_PATH_ORIG", "LD_PRELOAD", "LD_AUDIT"}
+_BLOCKED = {"LD_LIBRARY_PATH", "LD_LIBRARY_PATH_ORIG", "LD_PRELOAD", "LD_AUDIT", "OPENSSL_CONF", "OPENSSL_MODULES",
+            "PYTHONHOME", "PYTHONPATH"}
 PR_SET_PDEATHSIG = 1  # <linux/prctl.h>
 HOST_ROOT = "/proc/self/root"  # the host's own /, past an emulator's (FEX's) view of it
 _ELF_MACHINE = slice(18, 20)  # e_machine in an ELF header (little-endian)
@@ -93,27 +101,41 @@ def host_path(path):
 
 
 def system_env(**extra):
-    """os.environ without the loader variables of Decky's bundle, plus extra."""
+    """os.environ without the loader, OpenSSL and Python path variables of Decky's bundle, plus extra."""
     env = {key: value for key, value in os.environ.items() if key not in _BLOCKED}
     env.setdefault("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
     env.update(extra)
     return env
 
 
+def _owned(path, uid, kind):
+    """True when path is absolute and names a kind (stat.S_ISDIR, stat.S_ISSOCK) that belongs to uid."""
+    if not path.startswith("/"):
+        return False
+    try:
+        info = os.stat(path)
+    except (OSError, ValueError):  # missing, or a NUL in an inherited value
+        return False
+    return kind(info.st_mode) and info.st_uid == uid
+
+
 def session_env(**extra):
-    """system_env() with the running user's HOME and, when it is theirs, XDG_RUNTIME_DIR (POSIX), plus extra."""
+    """system_env() with the running user's HOME and, when they are theirs, XDG_RUNTIME_DIR and the session D-Bus
+    address (POSIX), plus extra."""
     env = system_env()
     if hasattr(os, "geteuid"):
         import pwd
         uid = os.geteuid()
         env["HOME"] = pwd.getpwuid(uid).pw_dir
-        runtime = f"/run/user/{uid}"
-        try:
-            info = os.stat(runtime)
-            if stat.S_ISDIR(info.st_mode) and info.st_uid == uid:
-                env["XDG_RUNTIME_DIR"] = runtime
-        except OSError:
-            pass  # the user's session is not up yet: no runtime folder to give
+        if _owned(f"/run/user/{uid}", uid, stat.S_ISDIR):
+            env["XDG_RUNTIME_DIR"] = f"/run/user/{uid}"
+        elif not _owned(env.get("XDG_RUNTIME_DIR", ""), uid, stat.S_ISDIR):
+            env.pop("XDG_RUNTIME_DIR", None)  # the session is not up yet, or the folder is another user's (root's)
+        runtime, bus = env.get("XDG_RUNTIME_DIR"), env.get("DBUS_SESSION_BUS_ADDRESS", "")
+        if runtime and _owned(runtime + "/bus", uid, stat.S_ISSOCK):
+            env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=" + runtime + "/bus"
+        elif not (bus.startswith("unix:path=") and _owned(bus[len("unix:path="):], uid, stat.S_ISSOCK)):
+            env.pop("DBUS_SESSION_BUS_ADDRESS", None)
     env.update(extra)
     return env
 

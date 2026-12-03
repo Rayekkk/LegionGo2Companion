@@ -177,6 +177,64 @@ class RpcTest(unittest.TestCase):
             if expected is None:
                 self.assertIn("could not be read", logs.output[1], "a failing state is logged, not raised")
 
+    def test_a_private_boundary_logs_no_message_cause_or_argument(self):
+        def broken_state(plugin):
+            raise KeyError("secret-state")
+
+        def broken_extra(error):
+            raise KeyError("secret-extra")
+
+        rpc = dk_rpc.boundary(LOG, shown=(RuntimeError,), state=broken_state, extra=broken_extra, private=True)
+
+        class Plugin:
+            @rpc
+            async def callback(self, url):
+                if url == "refusal":
+                    raise RuntimeError("Sign-in was cancelled.")
+                try:
+                    raise ValueError("secret-context")
+                except ValueError:
+                    raise KeyError("secret-message") from OSError("secret-cause")
+
+        with self.assertLogs(LOG, "ERROR") as logs:
+            result = asyncio.run(Plugin().callback("https://x/?code=secret-argument"))
+        self.assertEqual(result["error"], "Unexpected error (KeyError). Details are in the Decky log.")
+        self.assertNotIn("secret", "\n".join(logs.output))
+        self.assertIn("callback failed (KeyError", logs.output[0])
+        self.assertIn("in callback", logs.output[0], "the frames stay: where it failed is not private")
+        self.assertIsNone(logs.records[0].exc_info)
+        with self.assertLogs(LOG, "WARNING") as logs:
+            self.assertEqual(asyncio.run(Plugin().callback("refusal")),
+                             {"ok": False, "error": "Sign-in was cancelled."})
+        self.assertEqual([r.levelname for r in logs.records], ["WARNING", "ERROR", "ERROR"])
+        self.assertNotIn("secret", "\n".join(logs.output), "failing readers are private too")
+        self.assertTrue(all(r.exc_info is None for r in logs.records))
+
+    def test_a_refusal_carries_the_fields_of_extra_but_never_replaces_the_contract(self):
+        class SpotifyError(Exception):  # SpotiDeck backend/spotify.py
+            def __init__(self, message, code="spotify_error", retry_after=0):
+                super().__init__(message)
+                self.code, self.retry_after = code, retry_after
+
+        rpc = dk_rpc.boundary(LOG, shown=(SpotifyError, RuntimeError), state=lambda _: {"a": 1},
+                              extra=lambda e: {"code": e.code, "retry_after": e.retry_after,
+                                               "ok": True, "error": "x", "state": "y"})
+
+        class Plugin:
+            @rpc
+            async def snapshot(self, error):
+                raise error
+
+        with self.assertLogs(LOG, "WARNING") as logs:
+            self.assertEqual(asyncio.run(Plugin().snapshot(SpotifyError("Too many requests.", "rate_limit", 30))),
+                             {"ok": False, "error": "Too many requests.", "state": {"a": 1},
+                              "code": "rate_limit", "retry_after": 30})
+            self.assertEqual(asyncio.run(Plugin().snapshot(RuntimeError("Busy."))),
+                             {"ok": False, "error": "Busy.", "state": {"a": 1}}, "a failing extra: no fields")
+            self.assertNotIn("code", asyncio.run(Plugin().snapshot(KeyError("k"))), "only refusals carry them")
+        self.assertIn("fields for a refusal could not be read", logs.output[2])
+        self.assertIsNotNone(logs.records[2].exc_info, "not private: the traceback stays")
+
     def test_the_method_keeps_its_name_and_signature(self):
         rpc = dk_rpc.boundary(LOG)
 

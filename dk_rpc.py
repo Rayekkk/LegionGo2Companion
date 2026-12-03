@@ -18,7 +18,9 @@ and no exception ever reaches the frontend.
 Sources: FSR4Injector/DeckyReshade main.py (every RPC waits for _ready), DeckyEQ deckyeq/storage.py (errors shown
 to users name no path), DeckyLS (first version of the contract), Ayaneo3Companion quality_runtime.py (refusals
 raised as exceptions whose text is for the user; a polled call that keeps failing logs once, not every few
-seconds); the other plugins had three different error shapes, which D2 replaces.
+seconds), SpotiDeck main.py (dispatch: a private log that omits what an error says; a refusal's code and
+retry_after reach the panel, which pauses polling on a rate limit); the other plugins had three different error
+shapes, which D2 replaces.
 Guarantees: a decorated method runs only after `ready` is set, and answers fail() instead of hanging when it is not
 set within `wait` seconds; an unexpected exception is logged with its traceback and becomes fail() with a short
 message that carries only the exception's type (str(e) may hold a path, and so the user's name); an exception of
@@ -31,6 +33,13 @@ fail() the method returns itself is logged as a refusal too (one warning line), 
 that logs and answers (off by default: plugins that log their own refusals would log them twice); a method that keeps failing the same way logs it
 once until it succeeds again (the panel polls); fail() and ok() build the only two shapes; asyncio.CancelledError is not swallowed (Decky's unload must still cancel); the method
 keeps its name and signature for Decky's dispatch and for DeckyKit's overview.
+With private=True (a plugin whose errors may hold tokens or callbacks) an unexpected exception, or a failing
+`state`/`extra` reader, is logged with the method name, the exception's type and its frames only (file, line,
+function; no source line): never its message, the messages of its __cause__/__context__ or the call's arguments
+(a refusal still logs its text, which is written for users). With `extra` (a function of the refusal exception) a
+refusal carries the fields it returns beside the error, e.g. extra=lambda e: {"retry_after": e.retry_after}; it
+cannot replace ok, error or state, and a failing `extra` is logged and the refusal answered without them. A function rather than an attribute convention:
+the plugin's exception classes stay as they are and the call site shows what reaches the panel.
 Deliberately not here: argument validation (each method checks its own input), timeouts of the work itself (a
 method that can hang uses dk_process/dk_net deadlines).
 """
@@ -39,6 +48,7 @@ import asyncio
 import functools
 import inspect
 import sys
+import traceback
 
 WAIT = 60  # seconds a call waits for _main
 
@@ -60,20 +70,38 @@ def _refusal(error, shown):
                              and kind.__module__.partition(".")[0] not in sys.stdlib_module_names)
 
 
-def boundary(logger, ready=None, wait=WAIT, shown=(), state=None, log_fails=False):
+def boundary(logger, ready=None, wait=WAIT, shown=(), state=None, log_fails=False, private=False, extra=None):
     """Decorator for the public RPC methods: waits for ready (an asyncio.Event set at the end of _main), then turns
     an unexpected exception into fail() and logs it with its traceback. shown: exception types whose message is
     written for the user (answered as it is, logged without a traceback). state: state(plugin) for those refusals'
-    answers (may be async). log_fails: a returned fail() is logged as a refusal."""
+    answers (may be async). log_fails: a returned fail() is logged as a refusal. private: errors are logged without
+    their messages. extra: extra(e) gives more fields for a refusal's answer."""
     shown = tuple(shown)
+
+    def report(text, error):
+        """The log line and its arguments for an error: its traceback, or when private only its type and frames."""
+        if not private:
+            return text, {"exc_info": True}
+        # file, line and function only: a source line may hold a literal the plugin wants kept out of logs
+        frames = "".join(f"\n  {f.filename}:{f.lineno} in {f.name}" for f in traceback.extract_tb(error.__traceback__))
+        return f"{text} ({type(error).__name__}; private details omitted){frames}", {}
 
     async def current(plugin, name):
         try:
             value = state(plugin)
             return await value if inspect.isawaitable(value) else value
-        except Exception:  # the refusal still answers, without a state
-            logger.error(f"{name}: the state for a refusal could not be read", exc_info=True)
+        except Exception as e:  # the refusal still answers, without a state
+            text, details = report(f"{name}: the state for a refusal could not be read", e)
+            logger.error(text, **details)
             return None
+
+    def fields(error, name):
+        try:
+            return {k: v for k, v in extra(error).items() if k not in ("ok", "error", "state")}
+        except Exception as e:  # the refusal still answers, without them
+            text, details = report(f"{name}: the fields for a refusal could not be read", e)
+            logger.error(text, **details)
+            return {}
 
     def wrap(method):
         last = [None]  # the failure logged last: a method that keeps failing the same way logs it once
@@ -96,8 +124,10 @@ def boundary(logger, ready=None, wait=WAIT, shown=(), state=None, log_fails=Fals
             except Exception as e:  # the RPC boundary: logged with its traceback, never sent on to the panel
                 if _refusal(e, shown):
                     log(logger.warning, f"{method.__name__} refused: {e}", (type(e), str(e)))
-                    return fail(e, await current(self, method.__name__) if state is not None else None)
-                log(logger.error, f"{method.__name__} failed", (type(e), str(e)), exc_info=True)
+                    return fail(e, await current(self, method.__name__) if state is not None else None,
+                                **(fields(e, method.__name__) if extra is not None else {}))
+                text, details = report(f"{method.__name__} failed", e)
+                log(logger.error, text, (type(e), str(e)), **details)
                 return fail(f"Unexpected error ({type(e).__name__}). Details are in the Decky log.")
             if log_fails and isinstance(result, dict) and result.get("ok") is False:
                 log(logger.warning, f"{method.__name__} refused: {result.get('error')}", ("fail", result.get("error")))

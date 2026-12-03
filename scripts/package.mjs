@@ -12,7 +12,8 @@
  * verify-package.py / lego_updater.py (read the finished ZIP back the way the updater does, byte-for-byte with the
  * sources, secret-like names), DeckyVibranceHDR verify_package.py and build.yml (@decky/api version = lockfile,
  * empty and "." path parts, tag builds need a released CHANGELOG section), DeckyEQ scripts/package.py (no module
- * left out by accident, expected plugin flags), FSR4Injector/DeckyReshade (forbidden third-party files).
+ * left out by accident, expected plugin flags), FSR4Injector/DeckyReshade (forbidden third-party files), SpotiDeck
+ * scripts/package.py (licences of the npm packages bundled into dist/index.js).
  *
  * Guarantees:
  * - The ZIP holds one folder, package.json "decky.folder" (default: plugin.json's name) - the folder Decky and the
@@ -20,6 +21,9 @@
  *   matching something, never absolute, "..", or with backslashes) plus @decky/api's licence and source under
  *   third_party/decky-api/. __pycache__, .pyc/.pyo, .DS_Store and nested tests/ folders are left out of listed
  *   folders. A top-level .py file that no entry lists fails the build unless "decky.exclude" names it.
+ * - Every other npm package whose code dist/index.js.map shows (node_modules/<name>/ or node_modules/@scope/name/)
+ *   ships its licence files (LICENSE*, LICENCE*, COPYING*) under third_party/<name>/ (@scope/name: scope-name);
+ *   a bundled package without one fails the build, naming the package (MIT and most licences require the text).
  * - CHANGELOG style (STANDARD §7): inside each version only the headings "### ✨ Added", "### 🔧 Changed",
  *   "### 🐛 Fixed", "### 🗑️ Removed", in that order, each at most once; no other "###"/"####" headings; inside a
  *   category the entries of one area stand together.
@@ -341,6 +345,16 @@ function main(args) {
   const apiVersion = JSON.parse(readFileSync(join(apiDir, "package.json"), "utf8")).version;
   const lockedApi = lock.packages?.["node_modules/@decky/api"]?.version;
   if (apiVersion !== lockedApi) fail(`@decky/api ${apiVersion} installed, lockfile pins ${lockedApi}: run npm ci`);
+  const prefix = `decky://decky/plugin/${encodeURIComponent(manifest.name)}/`;  // check-build.mjs checked every source
+  const bundled = new Map();  // third_party/<name> -> the package's folder in the plugin
+  for (const source of JSON.parse(readFileSync(join(repoRoot, "dist", "index.js.map"), "utf8")).sources) {
+    const path = decodeURIComponent(source.slice(prefix.length));
+    const [, dir, pkgName] = /^(.*node_modules\/((?:@[^/]+\/)?[^/]+))\//.exec(path) ?? [];  // the innermost package
+    if (!dir || pkgName === "@decky/api") continue;
+    const name = pkgName.replace(/^@/, "").replace("/", "-");
+    if ((bundled.get(name) ?? dir) !== dir) fail(`two bundled packages would ship as third_party/${name}: ${bundled.get(name)}, ${dir}`);
+    bundled.set(name, dir);
+  }
 
   const stage = mkdtempSync(join(tmpdir(), "deckykit-package-"));
   try {
@@ -354,6 +368,12 @@ function main(args) {
     for (const entry of ["LICENSE", "package.json", "dist", "src", "README.md"]) {
       if (existsSync(join(apiDir, entry))) record(stageFrom(join(apiDir, entry), join(top, "third_party", "decky-api", entry)));
       else if (entry !== "README.md") fail(`@decky/api ${entry} is missing`);
+    }
+    for (const [name, dir] of bundled) {
+      const licences = existsSync(join(repoRoot, dir))
+        ? readdirSync(join(repoRoot, dir)).filter(file => /^(licen[cs]e|copying)/i.test(file)).sort() : [];
+      if (!licences.length) fail(`${dir.split("node_modules/").at(-1)} is in the bundle but ${dir} has no licence file to ship`);
+      for (const file of licences) record(stageFrom(join(repoRoot, dir, file), join(top, "third_party", name, file)));
     }
     const payload = listTree(stage, folder);
     for (const path of payload)

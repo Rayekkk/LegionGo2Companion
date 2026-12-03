@@ -36,12 +36,14 @@ class ProcessTest(unittest.TestCase):
 
     def test_children_get_system_libraries_and_everything_else(self):
         env = {**os.environ, "LD_LIBRARY_PATH": "/decky/lib", "LD_LIBRARY_PATH_ORIG": "x", "LD_PRELOAD": "x.so",
-               "LD_AUDIT": "a.so", "DK_KEPT": "1"}
+               "LD_AUDIT": "a.so", "OPENSSL_CONF": "/tmp/_MEI/openssl.cnf", "OPENSSL_MODULES": "/tmp/_MEI/ossl",
+               "PYTHONHOME": "/tmp/_MEI", "PYTHONPATH": "/tmp/_MEI/lib", "DK_KEPT": "1"}
         env.pop("PATH", None)
         with mock.patch.dict(os.environ, env, clear=True):
             names = dk_process.system_env()
             self.assertEqual(os.environ["LD_LIBRARY_PATH"], "/decky/lib", "the plugin's own environment stays")
-        for blocked in ("LD_LIBRARY_PATH", "LD_LIBRARY_PATH_ORIG", "LD_PRELOAD", "LD_AUDIT"):
+        for blocked in ("LD_LIBRARY_PATH", "LD_LIBRARY_PATH_ORIG", "LD_PRELOAD", "LD_AUDIT", "OPENSSL_CONF",
+                        "OPENSSL_MODULES", "PYTHONHOME", "PYTHONPATH"):
             self.assertNotIn(blocked, names)
         self.assertEqual(names["DK_KEPT"], "1")
         self.assertIn("/usr/bin", names["PATH"])
@@ -263,6 +265,52 @@ class ProcessTest(unittest.TestCase):
                 self.assertEqual(env["HOME"], pwd.getpwuid(uid).pw_dir)
                 self.assertEqual(env["LC_ALL"], "C.UTF-8")
                 self.assertNotIn("LD_PRELOAD", env, "system_env() rules still apply")
+
+    def session_env_with(self, inherited, owners):
+        """session_env() with os.environ = inherited and os.stat answering owners {path: (stat.S_IF*, uid)}."""
+        def fake(path, *args, **kwargs):
+            if path not in owners:
+                raise FileNotFoundError(path)
+            kind, owner = owners[path]
+            return os.stat_result((kind | 0o700, 0, 0, 0, owner, 0, 0, 0, 0, 0))
+        with mock.patch.dict(os.environ, inherited, clear=True), \
+                mock.patch.object(dk_process.os, "stat", side_effect=fake):
+            return dk_process.session_env()
+
+    @unittest.skipUnless(LINUX, "pwd and /run/user are Linux")
+    def test_session_env_never_passes_on_another_users_runtime_folder(self):
+        import stat
+        uid = os.geteuid()
+        own, other = f"/run/user/{uid}", "/run/user/root-session"
+        for owners, expected in (({}, None),  # the user's session is not up yet
+                                 ({own: (stat.S_IFDIR, uid + 1)}, None),
+                                 ({other: (stat.S_IFDIR, uid)}, other),  # an inherited folder of this user stays
+                                 ({own: (stat.S_IFDIR, uid), other: (stat.S_IFDIR, uid)}, own)):
+            with self.subTest(owners=owners):
+                owners = {other: (stat.S_IFDIR, uid + 1), **owners}
+                env = self.session_env_with({"XDG_RUNTIME_DIR": other}, owners)
+                self.assertEqual(env.get("XDG_RUNTIME_DIR"), expected)
+        self.assertNotIn("XDG_RUNTIME_DIR", self.session_env_with({"XDG_RUNTIME_DIR": "relative"}, {}))
+
+    @unittest.skipUnless(LINUX, "pwd and /run/user are Linux")
+    def test_session_env_gives_only_the_users_own_session_bus(self):
+        import stat
+        uid = os.geteuid()
+        runtime, foreign = f"/run/user/{uid}", "unix:path=/run/user/0/bus"
+        folder = {runtime: (stat.S_IFDIR, uid), "/run/user/0/bus": (stat.S_IFSOCK, uid + 1)}
+        for bus, inherited, expected in (((stat.S_IFSOCK, uid), foreign, f"unix:path={runtime}/bus"),
+                                         ((stat.S_IFSOCK, uid + 1), foreign, None),
+                                         ((stat.S_IFREG, uid), foreign, None),
+                                         (None, f"unix:path={runtime}/other", f"unix:path={runtime}/other"),
+                                         (None, "unix:abstract=/tmp/dbus-x", None)):
+            with self.subTest(bus=bus, inherited=inherited):
+                owners = {**folder, f"{runtime}/other": (stat.S_IFSOCK, uid)}
+                if bus:
+                    owners[f"{runtime}/bus"] = bus
+                env = self.session_env_with({"DBUS_SESSION_BUS_ADDRESS": inherited}, owners)
+                self.assertEqual(env.get("DBUS_SESSION_BUS_ADDRESS"), expected)
+        no_session = self.session_env_with({"DBUS_SESSION_BUS_ADDRESS": foreign}, {"/bus": (stat.S_IFSOCK, uid)})
+        self.assertNotIn("DBUS_SESSION_BUS_ADDRESS", no_session)
 
     @unittest.skipUnless(LINUX, "PR_SET_PDEATHSIG is Linux")
     def test_a_child_whose_plugin_is_already_gone_does_not_start(self):
