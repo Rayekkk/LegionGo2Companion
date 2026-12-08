@@ -287,26 +287,10 @@ def _rotate_logs(keep: int = 10) -> None:
 
 
 def _end_decky_listener_at_eof():
-    """Decky 3.2.x re-reads its RPC socket after the loader closes it on stop, and
-    at EOF that loop never yields: the event loop starves, _unload stalls at its
-    first await and Decky SIGKILLs the plugin. End that listener at EOF instead."""
-    for cell in getattr(getattr(decky, 'emit', None), '__closure__', None) or ():
-        try:
-            socket = getattr(cell.cell_contents, '_socket', None)  # SandboxedPlugin._socket
-        except ValueError:
-            continue
-        read = getattr(socket, '_read_single_line', None)
-        if read is None:
-            continue
-        async def read_line(reader, read=read):
-            line = await read(reader)
-            if not line:  # The loader closed the connection; nothing more can arrive.
-                raise asyncio.CancelledError
-            return line
-        socket._read_single_line = read_line
-        return
-    # A Decky update changed these internals: a stop may be SIGKILLed before hardware is restored.
-    diagnostics.event('plugin', 'decky_listener_unpatched', level='warning')
+    """Decky 3.3.1 may SIGKILL a stop whose RPC socket reached EOF first (DeckyKit dk_rpc.end_listener_at_eof)."""
+    if not dk_rpc.end_listener_at_eof(decky):
+        # A Decky update changed these internals: a stop may be SIGKILLed before hardware is restored.
+        diagnostics.event('plugin', 'decky_listener_unpatched', level='warning')
 
 
 def _guard_component_calls(cls):

@@ -136,3 +136,33 @@ def boundary(logger, ready=None, wait=WAIT, shown=(), state=None, log_fails=Fals
             return result
         return call
     return wrap
+
+
+def end_listener_at_eof(decky):
+    """Keep Decky from SIGKILLing the plugin on stop; call once at import of main.py: dk_rpc.end_listener_at_eof(decky).
+
+    Decky 3.3.1 stops a plugin with SIGTERM and closes its RPC socket a few ms later. If the closed socket is read
+    before the SIGTERM handler runs (any plugin, more often just after start), the plugin's listener
+    (localsocket._listen_for_method_call) re-reads "" at EOF in a loop that never yields: the main thread spins at
+    100% CPU, _unload never starts and Decky SIGKILLs the process at 5 s (decky-loader#975; measured on Legion Go 2
+    2026-12-08: 13 kills in 35 restarts without this, none in 140 stops with it). This ends the listener at EOF.
+    Returns False, after a warning, when Decky's internals changed and nothing was patched.
+    """
+    for cell in getattr(getattr(decky, "emit", None), "__closure__", None) or ():  # emit closes over SandboxedPlugin
+        try:
+            socket = getattr(cell.cell_contents, "_socket", None)
+        except ValueError:  # an empty cell
+            continue
+        read = getattr(socket, "_read_single_line", None)
+        if read is None:
+            continue
+
+        async def read_line(reader, read=read):
+            line = await read(reader)
+            if not line:  # only at EOF: every message ends with a newline
+                raise asyncio.CancelledError
+            return line
+        socket._read_single_line = read_line
+        return True
+    decky.logger.warning("Decky's RPC listener was not found: a stop may be SIGKILLed after 5 s")
+    return False
