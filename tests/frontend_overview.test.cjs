@@ -1,4 +1,5 @@
 const { assert, run, settle, find, harness, findSection, rgb, remap, display, wifi } = require('./legion_page_harness.cjs');
+const { UPDATE_WATCH_MS } = require('./legion_harness.cjs').mount('about.tsx').exports;
 run(async () => {
   const overviewFailures = [];
   const modules = Object.fromEntries(['tdp', 'fan', 'vibration', 'display', 'wifi', 'rgb', 'remap', 'battery', 'controller']
@@ -12,7 +13,7 @@ run(async () => {
     rgb_get_status: rgb, remap_get_status: remap,
     battery_get_status: { supported: true, managed: true, enabled: true, requested_enabled: true },
     battery_get_controller_levels: { available: true, left: 75, right: 82, connection_left: 'attached', connection_right: 'attached' },
-    controller_get_status: {} };
+    controller_get_status: {}, updates_check: { ok: false } };
   const answerOverview = (h, except = []) => {
     for (const request of [...h.calls]) if (!request.settled && !except.includes(request.name)) {
       assert.ok(request.name in overviewValues, `known overview read ${request.name}`);
@@ -169,7 +170,7 @@ run(async () => {
   await testOverview('hidden time never turns a pending read into a failure', async h => {
     answerOverview(h); await settle(); h.advance(10000); h.fire();
     answerOverview(h, ['get_settings']); await settle(); h.advance(10000);
-    const queuedTicks = [...h.timers.values()].filter(timer => timer.kind === 'interval').map(timer => timer.fn);
+    const queuedTicks = [...h.timers.values()].filter(timer => timer.kind === 'interval' && timer.delay !== UPDATE_WATCH_MS).map(timer => timer.fn);
     h.visible(false); const before = h.calls.length;
     h.advance(3600000); queuedTicks.forEach(tick => tick());
     assert.equal(h.calls.length, before, 'hidden age checks never start work');

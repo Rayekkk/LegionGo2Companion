@@ -10,7 +10,8 @@ const h = mount('index.tsx', {
     k.startsWith('get') ? async () => { rpcCalls.push(k); return {}; } : /^(start|stop)/.test(k) ? () => {} : k.endsWith('Summary') ? () => '' : k }) : undefined,
   onRender: tree => { if (refNode) find(tree, n => n.props?.ref).props.ref.current = refNode; },
 });
-const timers = { get size() { return h.intervals().length; } };
+const { UPDATE_WATCH_MS } = mount('about.tsx').exports;  // the updater's own timer is not the panel's
+const timers = { get size() { return h.intervals().filter(t => t.delay !== UPDATE_WATCH_MS).length; } };
 let plugin;
 function render() {
   // Decky 3.2.8 PluginView unmounts content on hide unless alwaysRender is set.

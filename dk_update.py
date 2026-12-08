@@ -4,7 +4,8 @@
 
 """The plugin's own update: GitHub's latest release, checked, and its ZIP saved to the user's Downloads folder.
 
-Nothing is installed or run: the user installs the ZIP (Decky -> Developer -> Install Plugin from ZIP).
+Nothing is installed or run here: the panel hands the saved ZIP to Decky's installer, which asks the user first
+(or the user picks it in Decky -> Developer -> Install Plugin from ZIP).
 
 Sources: LegionGo2Companion/companion_updates.py (stable X.Y.Z only, release and asset bound to the repository,
 size and GitHub's digest, the ZIP read entry by entry with real sizes and CRCs, manifests, XDG Downloads walked by
@@ -49,11 +50,13 @@ Guarantees:
   "download" (outcome saved/reused/failed, version, stage of a failure: release_check, network, verification,
   destination; duration_ms), with no path or error text in the fields; an exception in it is ignored.
 - Answers follow DeckyKit D2. check(): {"ok", "current_version", "update_available", "download_available",
-  "latest_version"?, "asset_name"?, "size"?, "no_release"?, "message"?, "error"?, "checked_at"}; download():
-  {"ok", "path", "version", "sha256"} or {"ok": False, "error"}.
+  "latest_version"?, "asset_name"?, "size"?, "url"?, "sha256"?, "plugin"?, "notes"?, "no_release"?, "message"?,
+  "error"?, "checked_at"}; download():
+  {"ok", "path", "version", "sha256", "plugin"} or {"ok": False, "error"}.
 
-Deliberately not here: installing (Decky does it when the user picks the ZIP), pre-releases, hosts other than
-GitHub, release notes, Windows as a real target (it works there for the plugins' test suites), streaming the ZIP
+Deliberately not here: installing (Decky does it, after its own confirmation), pre-releases, hosts other than
+GitHub, rendering release notes (check() gives a newer release's body as it is, whole lines up to NOTES_MAX
+characters; the panel shows it as text), Windows as a real target (it works there for the plugins' test suites), streaming the ZIP
 to disk (FSR4Injector's updater did: a release ZIP is at most max_download, 32 MiB by default and about 1 MiB in
 practice, so it is checked in memory).
 """
@@ -75,6 +78,7 @@ API_HOSTS = frozenset({"api.github.com"})
 ASSET_HOSTS = frozenset({"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"})
 REDIRECT_HOSTS = ASSET_HOSTS - {"github.com"}  # the release URL leads to GitHub's asset storage, never elsewhere
 MAX_METADATA = 1 << 20
+NOTES_MAX = 2000  # a release body, cut at a line: the panel shows a dozen lines of it
 METADATA_SECONDS = 20
 DOWNLOAD_SECONDS = 120
 CACHE_SECONDS, ERROR_CACHE_SECONDS, CLICK_CACHE_SECONDS = 60, 20, 2
@@ -186,6 +190,16 @@ class Updates:
             raise UpdateError("The release does not belong to this plugin's repository.")
         view = {"ok": True, "current_version": current, "latest_version": version, "update_available": available,
                 "download_available": False}
+        body = data.get("body")
+        if available and isinstance(body, str) and body.strip():
+            lines, size = [], 0
+            for line in body.strip().splitlines():
+                size += len(line) + 1
+                if size > NOTES_MAX + 1:
+                    break
+                lines.append(line)
+            if lines:
+                view["notes"] = "\n".join(lines)
         name = f"{self.folder}-{version}.zip"
         assets = data.get("assets")
         if not isinstance(assets, list):
@@ -207,9 +221,10 @@ class Updates:
             if available:
                 view["message"] = "The release ZIP was not uploaded by the release workflow."
             return view, None
-        view.update(asset_name=name, size=size, download_available=available)
-        return view, {"version": version, "name": name, "url": url, "size": size,
-                      "sha256": _DIGEST.fullmatch(digest).group(1).lower()}
+        sha256 = _DIGEST.fullmatch(digest).group(1).lower()
+        view.update(asset_name=name, size=size, download_available=available, url=url, sha256=sha256,
+                    plugin=self.plugin_name)  # for Decky's badge
+        return view, {"version": version, "name": name, "url": url, "size": size, "sha256": sha256}
 
     def _fetch_release(self):
         try:
@@ -464,7 +479,8 @@ class Updates:
                                   f"({e.strerror or type(e).__name__}).") from e
             self._log(f"{release['version']} saved to Downloads ({release['size']} bytes)")
             self._event("download", started, outcome="reused" if self.reused else "saved", version=release["version"])
-            return {"ok": True, "path": path, "version": release["version"], "sha256": release["sha256"]}
+            return {"ok": True, "path": path, "version": release["version"], "sha256": release["sha256"],
+                    "plugin": self.plugin_name}
         except UpdateError as e:
             self._log(str(e), warning=True)
             self._event("download", started, outcome="failed", stage=stage[0])

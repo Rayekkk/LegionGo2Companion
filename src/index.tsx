@@ -21,7 +21,7 @@ import { RemapPage, remapSummary } from "./remap";
 import { BatteryPage, batterySummary } from "./battery";
 import { ControllerPage, controllerSummary } from "./controller";
 import { DeviceReportSection } from "./report";
-import { AboutPage, UpdateController, type UpdateCheck, type UpdateDownload } from "./about";
+import { AboutPage, UpdateController, type UpdateCheck, type UpdateDownload, UpdateBanner } from "./about";
 import { FirmwarePanel } from "./firmware";
 import { errorText, rpc } from "./shared";
 import type { Result } from "./result";
@@ -231,6 +231,7 @@ const Controls: FC<{modules?: ModuleStates; device?: Device; home?: string}> = (
       onOpen={() => openSection(section)} {...text} />;
 
   if (!activeSection) return <PageShell rootRef={panelRef}>
+    {updates && <UpdateBanner controller={updates} onOpen={() => openSection("about")} />}
     <PanelSection title="Hardware controls">
       {betaNoticeTitle(device) && infoRow(betaNoticeTitle(device), betaNoticeText(device))}
       {Object.values(modules).some(state => state?.maintenance) && infoRow("Controller controls paused", "Firmware maintenance is in progress. Saved controller settings have not been changed.")}
@@ -341,6 +342,7 @@ const resetSession = (active: boolean) => {
 export default definePlugin(() => {
   updates?.dispose();
   updates = new UpdateController({ check: checkUpdates, download: downloadUpdate }, "legiongo2companion");
+  updates.watch();
   frontendActive = true;
   resetSession(true);
   const listener = addEventListener<[GuardStatus]>("companion_guard", updateGuard);

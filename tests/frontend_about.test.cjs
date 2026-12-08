@@ -25,12 +25,13 @@ run(async () => {
   // The updater asks the plugin's own RPCs and reads their D2 answers.
   const view = mount('about.tsx', { component: 'UpdateSection' });
   const section = () => view.render({ controller: about.props.updates, version: '0.6.2', home: '/home/deck' });
+  h.respond('updates_check', { ok: false }); await settle();  // the check at load
   button(section(), 'Check for updates').props.onClick();
   h.respond('updates_check', { ok: true, state: check() }); await settle();
   assert.ok(field(section(), 'Update available'));
-  button(section(), 'Download 0.6.3').props.onClick();
+  button(section(), 'Update to 0.6.3').props.onClick();
   assert.deepEqual([...h.pending('updates_download').args], ['0.6.3'], 'the download names the version the button showed');
-  h.respond('updates_download', { ok: true, state: { version: '0.6.3', path: '/home/deck/Downloads/LegionGo2Companion-0.6.3.zip' } }); await settle();
+  h.respond('updates_download', { ok: true, state: { version: '0.6.3', path: '/home/deck/Downloads/LegionGo2Companion-0.6.3.zip', sha256: 'ab', plugin: 'X' } }); await settle();
   assert.match(text(field(section(), '0.6.3 downloaded').props.description), /^Saved to ~\/Downloads\/LegionGo2Companion-0\.6\.3\.zip\./);
   button(section(), 'Check for updates').props.onClick();
   h.respond('updates_check', { ok: false, error: 'GitHub is unavailable.' }); await settle();

@@ -175,10 +175,11 @@ switch back in **Decky Settings → General → Store channel → Default**.
 ### Updating
 
 1. Open **About → Check for updates**.
-2. Choose **Download &lt;version&gt;** and wait until the page shows the file in your Downloads folder.
-3. Install that ZIP through **Decky Settings → Developer → Install Plugin from ZIP**.
+2. Choose **Update to &lt;version&gt;**. The ZIP is checked, saved to your Downloads folder and Decky's install
+   window opens.
+3. Confirm it. If you closed the window, **Install &lt;version&gt;** opens it again.
 
-Downloading does not install the update. Decky removes the old version first, so Companion
+Nothing is installed until you confirm. Decky removes the old version first, so Companion
 hands the hardware back for a moment; the new version applies your settings again when it
 starts, and an open Desktop app restarts in the new version. An update from 2.3.0 or older
 removes Companion's old display script by itself (see [Display](#display)). The update from 2.2.x or older still loses the gyro source,
@@ -187,7 +188,8 @@ battery protection, lighting control and Wi-Fi band policy once; set them again 
 <details>
 <summary><b>How updates are checked</b></summary>
 
-Opening About alone does not contact GitHub. Only stable releases with a plugin ZIP are
+The plugin asks GitHub for a new release when Decky starts, then once a day, and shows a green
+banner and Decky's update badge when there is one. Only stable releases with a plugin ZIP are
 offered. Companion verifies the ZIP's version, size, SHA-256 digest and contents before it
 offers the file; if checking or downloading fails, the page shows the reason and you can try
 again. A failed download never replaces an existing ZIP.

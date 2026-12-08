@@ -130,6 +130,17 @@ class ReleaseTest(Base):
         for tag in ("1.2.0-beta", "1.2", "1234567.0.0", "01.2.0"):
             self.assertFalse(self.check(release(tag=tag))["ok"], tag)
 
+    def test_a_newer_release_brings_its_notes_cut_at_a_whole_line(self):
+        body = "### Added\r\n\r\n- **Panel:** a button.\n"
+        self.assertEqual(self.check(release(body=body))["notes"], "### Added\n\n- **Panel:** a button.")
+        long = "\n".join(f"- line {n:04}" for n in range(1000))
+        notes = self.check(release(body=long))["notes"]
+        self.assertLessEqual(len(notes), dk_update.NOTES_MAX)
+        self.assertTrue(long.startswith(notes + "\n"), "whole lines only")
+        self.assertNotIn("notes", self.check(release(body="- x"), current="1.2.0"), "only a newer release")
+        for body in (None, 5, "  \n"):
+            self.assertNotIn("notes", self.check(release(body=body)))
+
     def test_release_and_asset_must_be_this_repositorys(self):
         view = self.check(release(html_url="https://github.com/Evil/DkPlugin/releases/tag/1.2.0"))
         self.assertIn("repository", view["error"])
@@ -258,6 +269,10 @@ class SaveTest(Base):
         self.assertTrue(result["ok"], result)
         self.assertEqual(result["path"], os.path.join(self.home, "Downloads", "DkPlugin-1.2.0.zip"))
         self.assertEqual(publish.call_args.args[2], 0o644)
+        self.assertTrue(result["plugin"] and result["sha256"])  # what Decky's installer is given
+        view = self.check(release(data=plugin_zip()))
+        self.assertEqual((view["sha256"], view["plugin"]), (result["sha256"], result["plugin"]))
+        self.assertTrue(view["url"].endswith("/DkPlugin-1.2.0.zip"))
         with open(result["path"], "rb") as f:
             self.assertEqual(f.read(), plugin_zip())
         if POSIX:
