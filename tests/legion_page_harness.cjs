@@ -42,6 +42,9 @@ function harness(file, component, initiallyVisible = true) {
 function findSection(node, title, action = 'onOpen') {
   if (!node || typeof node !== 'object') return;
   if (node.props?.title === title && node.props?.[action]) return node;
+  // A module page is named by the L1/R1 bar (tabs.tsx); its header, the first child, still goes back.
+  if (action === 'onBack' && node.props?.tabs?.some(tab => tab.id === node.props.active && tab.title === title))
+    return [].concat(node.props.children).find(child => child?.props?.onBack);
   for (const child of Array.isArray(node) ? node : [node.props?.children]) {
     const found = findSection(child, title, action); if (found) return found;
   }

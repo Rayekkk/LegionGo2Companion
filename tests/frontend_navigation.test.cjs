@@ -13,6 +13,9 @@ const h = mount('index.tsx', {
 const { UPDATE_WATCH_MS } = mount('about.tsx').exports;  // the updater's own timer is not the panel's
 const timers = { get size() { return h.intervals().filter(t => t.delay !== UPDATE_WATCH_MS).length; } };
 let plugin;
+// A module page is named by the L1/R1 bar, About and Manage modules by their header.
+const shows = (tree, title) => !!find(tree, n => n.props?.title === title && n.props?.onBack)
+  || !!find(tree, n => n.props?.tabs?.some(tab => tab.id === n.props.active && tab.title === title));
 function render() {
   // Decky 3.2.8 PluginView unmounts content on hide unless alwaysRender is set.
   // Merely changing useQuickAccessVisible in a mounted component misses this.
@@ -34,7 +37,7 @@ for (const title of ['TDP', 'Fan Control', 'Vibration', 'Lighting', 'Button mapp
   for (let cycle = 0; cycle < 3; cycle++) {
     visible = false; render(); visible = true;
     const page = render();
-    assert.ok(find(page, n => n.props?.title === title && n.props?.onBack),
+    assert.ok(shows(page, title),
       `${title} must stay open after overlay dismissal or QAM reopening`);
     assert.equal(timers.size, 0, 'overview must not poll while a section is open');
   }
@@ -77,7 +80,7 @@ modules=Object.assign({},modules,{controller:{enabled:true,ready:true}});
 assert.ok(find(render(),n=>n.type==='ControllerPage'));
 modules=Object.assign({},modules,{controller:{enabled:true,ready:false,maintenance:true}});
 firmwareOnly=render();
-assert.ok(find(firmwareOnly,n=>n.props?.title==='Controller firmware' && n.props?.onBack),
+assert.ok(shows(firmwareOnly,'Controller firmware'),
   'firmware maintenance preserves the open progress route');
 assert.ok(!find(firmwareOnly,n=>n.type==='ControllerPage'),'maintenance retires gyro polling');
 assert.equal(find(firmwareOnly,n=>n.type==='FirmwarePanel').props.allowUpdates,false,
@@ -161,6 +164,31 @@ assert.equal(focusCalls, 2, 'reopening QAM does not overwrite a page or dropdown
   const shown = modals.length; find(page, n => n.type?.name === 'PageHeader').props.onBack(); page = guarded.render(props);
   assert.equal(modals.length, shown, 'nothing unsaved: ‹ All Controls leaves at once');
   assert.equal(find(page, n => n.type === 'TdpPage'), undefined);
+}
+// L1/R1 (tabs.tsx) walk the module pages in menu order; unsaved edits ask first, as for B.
+{
+  const modals = [];
+  const pads = mount('index.tsx', { component: 'C', append: 'export { Controls as C };', deferAll: true,
+    ui: { staticClasses: {}, GamepadButton: { BUMPER_LEFT: 5, BUMPER_RIGHT: 6 }, showModal: node => { modals.push(node); } },
+    modules: name => name.startsWith('./') ? new Proxy({}, { get: (_, k) => /^(start|stop)/.test(k) ? () => {} : k.endsWith('Summary') ? () => '' : k.startsWith('get') ? () => new Promise(() => {}) : k }) : undefined });
+  pads.exports.default();
+  const off = Object.fromEntries(['vibration','rgb','remap','controller','battery','display'].map(k => [k, { enabled: false }]));
+  const props = { modules: off, device: { firmware: false } };
+  const tabs = () => find(pads.render(props), n => n.type?.name === 'BumperTabs');
+  const press = button => { const bar = tabs(); bar.type(bar.props).props.onButtonDown(
+    { detail: { button }, preventDefault() {}, stopPropagation() {} }); };
+  find(pads.render(props), n => n.props?.title === 'TDP' && n.props?.onOpen).props.onOpen();
+  assert.deepEqual(Array.from(tabs().props.tabs, tab => tab.id), ['tdp', 'fan', 'wifi'], 'disabled modules are skipped');
+  press(5); assert.equal(tabs().props.active, 'wifi', 'L1 wraps to the last module');
+  press(6); assert.equal(tabs().props.active, 'tdp');
+  find(pads.render(props), n => n.type === 'TdpPage').props.guardLeave(() => 'Lost.');
+  press(6); assert.equal(tabs().props.active, 'tdp', 'unsaved edits keep the page');
+  assert.equal(modals.at(-1).props.strTitle, 'Discard changes?');
+  find(pads.render(props), n => n.type === 'TdpPage').props.guardLeave(null);
+  modals.at(-1).props.onOK(); assert.equal(tabs().props.active, 'fan', 'Discard goes where the bumper pointed');
+  find(pads.render(props), n => n.type?.name === 'PageHeader').props.onBack();
+  assert.equal(find(pads.render(props), n => n.props?.title === 'Fan Control' && n.props?.onOpen).props.focus, true,
+    'back lands on the row of the module reached with R1');
 }
 console.log('Ten sections retain navigation; disabled modules are hidden; explicit Back restores native focus.');
 });

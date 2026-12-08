@@ -26,6 +26,7 @@ import { FirmwarePanel } from "./firmware";
 import { errorText, rpc } from "./shared";
 import type { Result } from "./result";
 import { confirmAction, infoRow, notify as toast, PageHeader, PageShell, SectionLink } from "./ui";
+import { BumperTabs } from "./tabs";
 import { configureOverviewModules, currentOverview, displaySummary, EMPTY_MODULES, guardOverview, invalidateOverviewReads,
   moduleEnabled, type ModuleKey, type ModuleStates, type Overview, overviewDescription, overviewNote, pauseOverview,
   PLUGIN_VERSION, pollOverview, resetOverview, tdpSummary, vibrationSummary, watchOverview } from "./overview";
@@ -255,19 +256,26 @@ const Controls: FC<{modules?: ModuleStates; device?: Device; home?: string}> = (
     </PanelSection>
   </PageShell>;
 
-  const title = activeSection === "modules" ? "Manage modules"
-    : activeSection === "about" ? "About"
-    : activeSection === "controller" && !moduleEnabled(modules, "controller") ? "Controller firmware"
-    : moduleLabels[activeSection];
+  const pageTitle = (section: SectionKey) => section === "modules" ? "Manage modules"
+    : section === "about" ? "About"
+    : section === "controller" && !moduleEnabled(modules, "controller") ? "Controller firmware"
+    : moduleLabels[section];
+  // L1/R1 walk the module pages the menu links to, in its order.
+  const ring = (Object.keys(moduleLabels) as ModuleKey[])
+    .filter(key => moduleEnabled(modules, key) || (key === "controller" && device.firmware !== false))
+    .map(id => ({ id, title: pageTitle(id), icon: sectionIcons[id] }));
+  const named = ring.length > 1 && ring.some(tab => tab.id === activeSection);
 
-  // B and ‹ All Controls: unsaved edits are dropped only after "Discard changes?"; Cancel stays on the page.
-  const back = () => {
+  // B, ‹ All Controls and L1/R1: unsaved edits are dropped only after "Discard changes?"; Cancel stays on the page.
+  const leave = (target: SectionKey | null) => {
+    const go = () => target ? openSection(target) : setActiveSection(null);
     const lost = unsaved.current?.();
-    if (!lost) { setActiveSection(null); return; }
-    confirmAction("Discard changes?", lost, "Discard", () => setActiveSection(null), { destructive: true });
+    if (!lost) { go(); return; }
+    confirmAction("Discard changes?", lost, "Discard", go, { destructive: true });
   };
-  return <PageShell rootRef={panelRef} onBack={back}>
-    <PageHeader title={title} back="All Controls" onBack={back} focus={visible} />
+  const back = () => leave(null);
+  return <PageShell rootRef={panelRef} onBack={back}><BumperTabs tabs={ring} active={activeSection} onSelect={id => leave(id)}>
+    <PageHeader key={activeSection} title={named ? undefined : pageTitle(activeSection)} back="All Controls" onBack={back} focus={visible} />
     {activeSection === "modules" && <ModulesPage modules={modules} device={device} />}
     {activeSection === "tdp" && <TdpPage visible={onScreen} guardLeave={guardLeave} />}
     {activeSection === "fan" && <FanPage viewVisible={onScreen} isViewVisible={panelOnScreen} guardLeave={guardLeave} />}
@@ -284,7 +292,7 @@ const Controls: FC<{modules?: ModuleStates; device?: Device; home?: string}> = (
       notes="Copyright (c) 2026 Rayek. Vibration portions also retain their MIT notice." updates={updates ?? undefined} home={home}>
       <DeviceReportSection home={home} />
     </AboutPage>}
-  </PageShell>;
+  </BumperTabs></PageShell>;
 };
 
 const Content: FC = () => {

@@ -8,6 +8,8 @@ All notable changes to Legion Go 2 Companion, newest first.
 
 - **Fan Control:** Legion Go S (83N6 and 83L3) as a beta, each on its own BIOS line. The fan self-test runs on
   its first start.
+- **Navigation:** L1 and R1 switch between module pages, with a bar naming the current module and its neighbours.
+  The menu and **B** work as before.
 - **Updates:** a new version is found by itself (when Decky starts, then once a day) and shown in a green banner at
   the top of the plugin.
 - **Updates:** Decky's own update badge and **Update** button appear for the plugin, whichever store is selected.

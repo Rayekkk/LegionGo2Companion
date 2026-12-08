@@ -11,7 +11,7 @@
 // Guarantees: infoRow is focusable, so the D-pad reaches read-only rows; ActionButton fills its row; SectionLink shows
 // icon, title, a one-line summary (and a note under it) and a chevron, and takes the focus only when it mounts with
 // `focus`, never on a later render (a poll, the QAM opening again); PageHeader is the page's first row, `‹ <back>` in a
-// section titled with the page, and focuses its button only on entry with `focus`; PageShell keeps a page inside
+// section titled with the page (no title when a bar above already names it, tabs.tsx), and focuses its button only on entry with `focus`; PageShell keeps a page inside
 // the QAM's width and, with `onBack`, makes B go back one page (UI.md §2) instead of closing the menu; statusPlaceholder is never empty: a spinner while loading,
 // then the label, the error and "Try again"; detailsRows puts the actions above the facts, so the last row is an
 // always-enabled focusable field; confirmAction always has "Cancel" as its second button, a destructive action gets
@@ -69,7 +69,7 @@ export function SectionLink({ title, description, note, icon, focus = false, onO
 }
 
 /** A page's first rows: its title and `‹ <back>`, which takes the focus on entry when `focus` (the panel is visible). */
-export function PageHeader({ title, back, onBack, focus = false }: { title: string; back: string; onBack(): void; focus?: boolean }) {
+export function PageHeader({ title, back, onBack, focus = false }: { title?: string; back: string; onBack(): void; focus?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   // One focus handoff on page entry, never on a poll or a dropdown dismissal.
   useEffect(() => { if (focus) ref.current?.querySelector<HTMLButtonElement>("button")?.focus(); }, []);
