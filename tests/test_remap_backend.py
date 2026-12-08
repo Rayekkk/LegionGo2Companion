@@ -506,6 +506,30 @@ mapping:
             [("keyboard", "KeyHome")],
         )
 
+    def test_left_click_uses_inputplumber_mouse_event(self):
+        self.assertEqual(
+            remap_backend._action_events("page", "left_click"),
+            [("mouse", "Left")],
+        )
+        rendered = remap_backend._render_mapping("desktop", "left_click")
+        self.assertIn("  - mouse:\n      button: Left\n", rendered)
+        self.assertEqual(
+            remap_backend._events_for_block(rendered),
+            [("mouse", "Left")],
+        )
+
+    def test_right_click_uses_inputplumber_mouse_event(self):
+        self.assertEqual(
+            remap_backend._action_events("desktop", "right_click"),
+            [("mouse", "Right")],
+        )
+        rendered = remap_backend._render_mapping("page", "right_click")
+        self.assertIn("  - mouse:\n      button: Right\n", rendered)
+        self.assertEqual(
+            remap_backend._events_for_block(rendered),
+            [("mouse", "Right")],
+        )
+
     def test_successful_repair_captures_process_but_status_and_failed_repair_do_not(self):
         state = remap_backend._sanitize_state({"enabled": True, "baseline_profile": BASE_PROFILE})
         with patch.object(remap_backend, "settings", MemorySettings(state)), \
