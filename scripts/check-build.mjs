@@ -95,7 +95,13 @@ const rejected = [];
 process.on("unhandledRejection", reason => rejected.push(reason));
 Object.assign(globalThis, host);
 try {
-  const bundle = await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
+  let bundle;
+  try {
+    bundle = await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
+  } catch (error) {
+    // Uncaught, Node prints the whole data: URL first; on Linux a big bundle cuts the output before the error itself.
+    assert.fail(`The bundle threw while loading: ${String(error?.stack ?? error).split("\n")[0]}`);
+  }
   const plugin = typeof bundle.default === "function" ? bundle.default() : bundle.default;
   assert.equal(plugin?.name, manifest.name, "The plugin's name must be plugin.json's name");
   assert.ok(plugin.content, "The plugin must have a content element");
