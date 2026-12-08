@@ -26,7 +26,7 @@ https://github.com/Rayekkk/LegionGo2Companion. Its public standalone source base
 are available at https://github.com/Rayekkk/LeGoTDP,
 https://github.com/Rayekkk/LeGo-Vibe-Control and
 https://github.com/Rayekkk/LeGo2BrightnessFix. The Wi-Fi module also incorporates
-Rayekkk's unpublished WiFi Optimizer Go 2 work; its source is included here.
+Rayek's unpublished WiFi Optimizer Go 2 work; its source is included here.
 
 The RGB page and Go 2 lighting interface were developed with reference to
 HueSync 3.9.0 at commit `575fba4acd054f00629e5998eafef30169ee2005`:

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# Copyright (c) 2026 Rayekkk
+# Copyright (c) 2026 Rayek
 """Decky entry point: lifecycle ordering and one guarded RPC surface over the hardware backends."""
 
 from __future__ import annotations

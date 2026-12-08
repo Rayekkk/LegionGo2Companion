@@ -1,5 +1,5 @@
 Legion Go 2 Companion
-Copyright (c) 2026 Rayekkk
+Copyright (c) 2026 Rayek
 
 This product is licensed under the BSD 3-Clause License. See LICENSE for the
 full text. Parts of the vibration module are inherited from an earlier
@@ -10,7 +10,7 @@ Provenance
 ================================================================================
 
 This plugin combines code from LeGoTDP, LeGo Vibe Control,
-LeGo2BrightnessFix and WiFi Optimizer Go 2 by Rayekkk. The WiFi module is based
+LeGo2BrightnessFix and WiFi Optimizer Go 2 by Rayek. The WiFi module is based
 on Arcada Labs' WiFi Optimizer under the same BSD-3-Clause terms. LeGo Vibe
 Control began as Ally Vibe Control by
 piyush-tyagi-13 (https://github.com/piyush-tyagi-13/ally-vibe-control, MIT), and

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# Copyright (c) 2026 Rayekkk
+# Copyright (c) 2026 Rayek
 """Safe remapping for the Legion Go 2 Desktop and Page buttons.
 
 The controller is already exclusively owned by SteamOS' InputPlumber service.

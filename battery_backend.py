@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# Copyright (c) 2026 Rayekkk
+# Copyright (c) 2026 Rayek
 """Battery conservation through the existing Linux power-supply interface.
 
 Only the kernel's advertised Standard/Fast/Long_Life modes are used. No EC,

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# Copyright (c) 2026 Rayekkk
+# Copyright (c) 2026 Rayek
 """Checked Legion Go controller sysfs access: the IMU bypass and the pads' sleep timer.
 
 This module has no settings, worker, or startup writes. The caller must prepare

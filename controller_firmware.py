@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# Copyright (c) 2026 Rayekkk
+# Copyright (c) 2026 Rayek
 """Controller firmware updates: Lenovo feed, image authentication and fwupd install.
 
 The live model-specific Lenovo feed selects releases; the pinned vendor key and

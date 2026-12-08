@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# Copyright (c) 2026 Rayekkk
+# Copyright (c) 2026 Rayek
 """Legion Go controller diagnostics and reversible InputPlumber IMU selection.
 
 The packet decoders below are independent implementations of protocol layouts

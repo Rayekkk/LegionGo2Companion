@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Copyright (c) 2026 Rayekkk
+// Copyright (c) 2026 Rayek
 
 // The main page's summaries: one read per module, kept across QAM remounts, polled only while the list is shown.
 import { overviewSummary, type RunningLimits } from "../desktop/native/tdp.mjs";

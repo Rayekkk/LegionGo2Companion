@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Copyright (c) 2026 Rayekkk
+// Copyright (c) 2026 Rayek
 
 import { addEventListener, callable, removeEventListener, definePlugin, useQuickAccessVisible } from "@decky/api";
 import {
@@ -280,7 +280,7 @@ const Controls: FC<{modules?: ModuleStates; device?: Device; home?: string}> = (
     {activeSection === "battery" && <BatteryPage visible={onScreen} controllers={controllerBatteries} />}
     {activeSection === "about" && <AboutPage name="Legion Go 2 Companion" version={overview.version}
       description="All-in-one hardware controls for Decky Loader." license="BSD-3-Clause" source="github.com/Rayekkk/LegionGo2Companion"
-      notes="Copyright (c) 2026 Rayekkk. Vibration portions also retain their MIT notice." updates={updates ?? undefined} home={home}>
+      notes="Copyright (c) 2026 Rayek. Vibration portions also retain their MIT notice." updates={updates ?? undefined} home={home}>
       <DeviceReportSection home={home} />
     </AboutPage>}
   </PageShell>;

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# Copyright (c) 2026 Rayekkk
+# Copyright (c) 2026 Rayek
 """Device report: a read-only text file of this console's hardware and firmware details for a bug report.
 
 Only the allowlisted fields below are collected, then the whole text passes a privacy filter. Nothing is
