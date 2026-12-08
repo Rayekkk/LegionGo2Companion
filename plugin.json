@@ -7,5 +7,12 @@
   "api_version": 1,
   "main": "main.py",
   "bin": "dist/index.js",
-  "version": "2.4.2"
+  "version": "2.4.2",
+  "publish": {
+    "tags": [
+      "utilities",
+      "hardware"
+    ],
+    "description": "TDP, fan curves, vibration, lighting, button mapping, gyro, controller firmware, battery and HDR fixes for Legion Go 2, plus a Desktop Mode app. Beta on Legion Go and Go S."
+  }
 }
