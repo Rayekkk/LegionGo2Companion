@@ -6,6 +6,7 @@
     "url": "git+https://github.com/Rayekkk/LegionGo2Companion.git"
   },
   "description": "TDP, fan curves, vibration, lighting, button mapping, gyro, controller firmware, battery and HDR fixes for Legion Go 2, plus a Desktop Mode app. Beta on Legion Go and Go S.",
+  "author": "Rayek",
   "license": "BSD-3-Clause",
   "type": "module",
   "scripts": {
