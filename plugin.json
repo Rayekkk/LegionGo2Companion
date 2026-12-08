@@ -10,9 +10,18 @@
   "version": "2.4.2",
   "publish": {
     "tags": [
-      "utilities",
-      "hardware"
+      "root",
+      "hardware",
+      "lenovo",
+      "rgb",
+      "remap",
+      "haptics",
+      "touchpad",
+      "wifi",
+      "power",
+      "cpu"
     ],
-    "description": "TDP, fan curves, vibration, lighting, button mapping, gyro, controller firmware, battery and HDR fixes for Legion Go 2, plus a Desktop Mode app. Beta on Legion Go and Go S."
+    "description": "TDP, fan curves, vibration, lighting, button mapping, gyro, controller firmware, battery and HDR fixes for Legion Go 2, plus a Desktop Mode app. Beta on Legion Go and Go S.",
+    "image": "https://raw.githubusercontent.com/Rayekkk/LegionGo2Companion/main/docs/logo.png"
   }
 }
