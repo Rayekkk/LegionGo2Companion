@@ -458,8 +458,8 @@ available. The power-button light needs the BIOS to describe the light as explai
 
 Turn on **Enable button mapping**, then choose actions for the left controller's
 **Desktop button** (upper extra button) and **Page button** (lower extra button): Steam menus,
-the on-screen keyboard, screenshots, Steam zoom (Steam + LB), window switching, navigation keys, left or right mouse clicks, F1–F12 or
-**Disabled**.
+the on-screen keyboard, screenshots, Steam zoom (Steam + LB), window switching, navigation keys, left or right
+mouse clicks, F1–F12 or **Disabled**.
 
 <a href="docs/screenshots/button-remapper.png"><img src="docs/screenshots/button-remapper.png" alt="Separate Desktop and Page button mappings" width="360"></a>
 
@@ -908,6 +908,7 @@ uninstalling. See
 ## Credits
 
 - Andrii Dmytrenko ([@Antti](https://github.com/Antti)) - 8AHP2 / 83N1 joystick RGB support and owner testing in [PR #2](https://github.com/Rayekkk/LegionGo2Companion/pull/2)
+- Cory Albert ([@coryalbert](https://github.com/coryalbert)) - left and right mouse click button actions in [PR #17](https://github.com/Rayekkk/LegionGo2Companion/pull/17)
 - [@RefNull](https://github.com/RefNull) - Legion Go S 83N6 fan register checks and Fan Control testing in [issue #11](https://github.com/Rayekkk/LegionGo2Companion/issues/11)
 - Ally Vibe Control by [piyush-tyagi-13](https://github.com/piyush-tyagi-13/ally-vibe-control), with original per-game profile work by M4ttiA - inherited MIT-licensed vibration code
 - [HueSync](https://github.com/honjow/HueSync) by honjow and Steam Deck Homebrew - reference for the lighting interface and Go 2 sysfs controls
