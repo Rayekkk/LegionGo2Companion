@@ -64,6 +64,8 @@ ACTION_LABELS = {
     "insert": "Insert",
     "home": "Home",
     "end": "End",
+    "left_click": "Left mouse click",
+    "right_click": "Right mouse click",
     "f1": "F1",
     "f2": "F2",
     "f3": "F3",
@@ -283,6 +285,8 @@ def _action_events(button: str, action: str) -> list[tuple[str, str]]:
         "insert": [("keyboard", "KeyInsert")],
         "home": [("keyboard", "KeyHome")],
         "end": [("keyboard", "KeyEnd")],
+        "left_click": [("mouse", "Left")],
+        "right_click": [("mouse", "Right")],
         "disabled": [],
     }
     return events[action]
@@ -301,6 +305,8 @@ def _render_mapping(button: str, action: str) -> str:
     for kind, value in _action_events(button, action):
         if kind == "gamepad":
             lines.extend(("  - gamepad:\n", f"      button: {value}\n"))
+        elif kind == "mouse":
+            lines.extend(("  - mouse:\n", f"      button: {value}\n"))
         else:
             lines.append(f"  - keyboard: {value}\n")
     return "".join(lines)
@@ -316,7 +322,7 @@ def _events_for_block(block: str) -> list[tuple[str, str]] | None:
     index = 0
     while index < len(lines):
         line = lines[index]
-        gamepad = re.fullmatch(r"  - gamepad:\s*", line)
+        gamepad = re.fullmatch(r"  - (gamepad|mouse):\s*", line)
         keyboard = re.fullmatch(r"  - keyboard:\s*(\S+)\s*", line)
         if gamepad:
             if index + 1 >= len(lines):
@@ -324,7 +330,7 @@ def _events_for_block(block: str) -> list[tuple[str, str]] | None:
             button = re.fullmatch(r"      button:\s*(\S+)\s*", lines[index + 1])
             if not button:
                 return None
-            events.append(("gamepad", button.group(1)))
+            events.append((gamepad.group(1), button.group(1)))
             index += 2
             continue
         if keyboard:
