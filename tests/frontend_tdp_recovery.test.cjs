@@ -11,6 +11,7 @@ function mount(options = {}) {
   const toasts = [], modals = [];
   const router = { MainRunningApp: options.game ? { appid: options.game, display_name: `Game ${options.game}` } : null };
   const h = load('tdp.tsx', { component: 'TdpPage', append: 'export { AppWatcher };', visible: options.visible,
+    ...('clock' in options ? { clock: options.clock } : {}),
     globals: { console: { ...console, error() {}, warn() {} } },
     ui: { Router: router, findModuleExport() {}, showModal: node => { modals.push(node); } }, api: { toaster: { toast: value => toasts.push(value) } },
     responses: { is_ready: { ready: true, error: '' },
@@ -20,7 +21,7 @@ function mount(options = {}) {
       ...options.responses } });
   h.exports.AppWatcher.start();
   return { calls: h.calls, timers: h.timers, toasts, modals, responses: h.responses, render: () => h.render(), renderWith: props => h.render(props), get writes() { return h.writes; },
-    defer: h.defer, pending: h.pending,
+    defer: h.defer, pending: h.pending, advance: h.advance,
     resolve(call, value) { h.settle(call, value); },
     reject(call, message = 'old game request failed') { h.settle(call, new Error(message), true); },
     async game(id) { router.MainRunningApp = id ? { appid: id, display_name: `Game ${id}` } : null;
@@ -53,6 +54,14 @@ run(async () => {
     assert.equal(cpu(h.render()).props.appId,'');
     assert.equal(count(h,'apply_tdp'),0,'neither the switch nor the stale old-game handler writes limits');
     assert.deepEqual(h.calls.filter(c=>c.name==='set_active_app').map(c=>c.args[0]),['111','222','']);
+    h.unmount();
+  });
+  await test('a set_active_app that never answers does not stop later game reports', async () => {
+    const h = mount({ clock: 1000 }); await ready(h); h.defer('set_active_app');
+    void h.game(111); await settle(); await h.game(222);
+    assert.equal(h.calls.filter(c => c.name === 'set_active_app').length, 1, 'waits for the call in flight');
+    h.advance(20000); await h.game(222);
+    assert.deepEqual(h.calls.filter(c => c.name === 'set_active_app').map(c => c.args[0]), ['111', '222']);
     h.unmount();
   });
   await test('capability changes cannot complete an unadopted global read', async () => {

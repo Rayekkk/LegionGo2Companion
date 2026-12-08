@@ -870,8 +870,12 @@ async def _monitor_hotplug() -> None:
     # pool worker in a blocking poll() for the lifetime of the plugin.
     # start() put the fd in non-blocking mode, so poll(0) drains and returns.
     def _on_readable() -> None:
-        for device in iter(lambda: monitor.poll(0), None):
-            queue.put_nowait((device.action, device.sys_path))
+        try:
+            for device in iter(lambda: monitor.poll(0), None):
+                queue.put_nowait((device.action, device.sys_path))
+        except Exception as exc:  # A lost or unreadable event may have been the pad's bind: look for it again.
+            event('vibration', 'hotplug_read_failed', level='warning', error=exc, repeat=60)
+            queue.put_nowait(('rescan', None))
 
     loop.add_reader(monitor.fileno(), _on_readable)
     try:
@@ -881,8 +885,12 @@ async def _monitor_hotplug() -> None:
                 _go_s_seen = None  # a rebind on the same path runs the driver's setup again: wait it out again
             if module_runtime.is_paused('vibration'):
                 continue
-            if action in _HOTPLUG_ACTIONS:
+            if action in _HOTPLUG_ACTIONS or action == 'rescan':
                 try:
+                    if action == 'rescan':
+                        sys_path, action = await _offload(_get_device_path), 'bind'
+                        if sys_path is None:
+                            continue
                     await _handle_device_added(sys_path, action)
                 except module_runtime.ControllerPaused:
                     continue

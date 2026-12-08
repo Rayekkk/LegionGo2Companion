@@ -451,7 +451,10 @@ class Plugin:
                     process.communicate(timeout=1)
                 except subprocess.TimeoutExpired:
                     process.kill()
-                    process.communicate(timeout=1)
+                    try:
+                        process.communicate(timeout=1)
+                    except subprocess.TimeoutExpired:  # Stuck in the driver: keep this answer, Popen reaps it later.
+                        diagnostic_event('wifi', 'discovery_scan_failed', level='warning', repeat=60, stage='kill')
 
     def _reselect_discovered_high_band(self, link: dict, stop: threading.Event) -> dict:
         fallback = {"success": True, "frequency": link["frequency"], "reselected": False}

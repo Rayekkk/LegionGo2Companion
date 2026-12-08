@@ -89,7 +89,7 @@ run(async () => {
     watcher.start(); let received = 0; watcher.listen(() => received++);
     request.settled = true; request.resolve({ settings: {}, app_id: '111' }); await settle();
     assert.equal(received, 0, `${file} ignores a response from the previous lifecycle`);
-    assert.equal(watcher.busy, true, `${file} old request cannot clear the new in-flight guard`);
+    assert.ok(watcher.busySince > 0, `${file} old request cannot clear the new in-flight guard`);
     h.respond(file === 'tdp.tsx' ? 'set_active_app' : 'vibe_set_active_app', { settings: {}, app_id: '111' }); await settle();
     watcher.stop();
   }

@@ -809,14 +809,19 @@ class VibrationStartupTests(unittest.IsolatedAsyncioTestCase):
 class HotplugMonitorTests(unittest.IsolatedAsyncioTestCase):
     async def monitor(self, events, handle):
         """Run _monitor_hotplug over `events` ((action, sys_path) pairs) with a fake netlink monitor."""
-        pending, readers = [types.SimpleNamespace(action=a, sys_path=p) for a, p in events], []
+        pending = [e if isinstance(e, Exception) else types.SimpleNamespace(action=e[0], sys_path=e[1]) for e in events]
+        readers = []
         class Monitor:
             @classmethod
             def from_netlink(cls, _ctx): return cls()
             def filter_by(self, **_): pass
             def start(self): pass
             def fileno(self): return 99
-            def poll(self, _timeout): return pending.pop(0) if pending else None
+            def poll(self, _timeout):
+                if not pending: return None
+                item = pending.pop(0)
+                if isinstance(item, Exception): raise item
+                return item
         class Loop:  # Only the reader registration is replaced; the queue runs on the real loop.
             def add_reader(self, _fd, callback): readers.append(callback)
             def remove_reader(self, _fd): readers.clear()
@@ -835,6 +840,13 @@ class HotplugMonitorTests(unittest.IsolatedAsyncioTestCase):
             if len(handled) == 1: raise OSError('settings read failed')
         await self.monitor([('change', '/a'), ('change', '/b')], handle)
         self.assertEqual(handled, ['/a', '/b'])
+
+    async def test_an_unreadable_event_looks_for_the_pad_again(self):
+        handled = []
+        async def handle(path, action): handled.append((path, action))
+        with patch.object(vibe, '_get_device_path', return_value='/pad'):
+            await self.monitor([('change', '/a'), OSError('netlink overrun')], handle)
+        self.assertEqual(handled, [('/a', 'change'), ('/pad', 'bind')])
 
     async def test_a_go_s_driver_rebind_on_the_same_path_restarts_its_setup_window(self):
         for action in ('remove', 'unbind'):

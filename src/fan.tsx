@@ -205,7 +205,7 @@ export const FanPage: FC<{viewVisible?: boolean; isViewVisible?: () => boolean; 
     if (!visible) return;
     setReadingNow(Date.now());
     // Expire numbers even if an RPC is stuck; this timer performs no I/O.
-    const timer = setInterval(() => setReadingNow(Date.now()), 250);
+    const timer = setInterval(() => setReadingNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [visible]);
   useEffect(() => {

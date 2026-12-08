@@ -75,7 +75,7 @@ export const DisplayPage: FC<{ visible?: boolean }> = ({ visible: tabShown = tru
     if (!visible) return;
     if (readInFlight.current) refreshAfterRead.current = true;
     void refresh();
-    const id = setInterval(refresh, 1000);
+    const id = setInterval(refresh, 2000);  // The backend re-checks the EDID every 2 s; polling faster shows nothing new.
     return () => { clearInterval(id); readRevision.current += 1; };
   }, [visible, refresh]);
 

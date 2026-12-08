@@ -376,6 +376,17 @@ class InterruptibleScanTests(unittest.TestCase):
             child.terminate.assert_called_once()
             child.kill.assert_not_called()
 
+    def test_a_scan_that_survives_kill_still_answers(self):
+        child = Mock()
+        child.poll.return_value = None
+        child.communicate.side_effect = subprocess.TimeoutExpired("iw", 1)
+        clock = iter(range(0, 10**6, 100))  # Each read is 100 s later: the 8 s scan deadline passes at once.
+        with patch.object(wifi.subprocess, "Popen", return_value=child), \
+                patch.object(wifi.time, "monotonic", side_effect=lambda: next(clock)):
+            self.assertEqual(wifi.Plugin()._run_discovery_scan("wlan0", "ssid", threading.Event()), {"success": False})
+        child.terminate.assert_called_once()
+        child.kill.assert_called_once()
+
     def test_missing_scan_tool_does_not_kill_monitor(self):
         with patch.object(wifi.subprocess, "Popen", side_effect=FileNotFoundError):
             self.assertFalse(wifi.Plugin()._run_discovery_scan("wlan0", "ssid", threading.Event())["success"])

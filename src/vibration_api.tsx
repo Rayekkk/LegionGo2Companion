@@ -6,7 +6,7 @@
 
 import { callable } from "@decky/api";
 import { useCallback, useEffect, useRef } from "react";
-import { errorText, rpc, runningApp, watchRunningApp, type RunningApp } from "./shared";
+import { errorText, rpc, runningApp, watchRunningApp, CALL_LIMIT_MS, type RunningApp } from "./shared";
 import { notify as toast } from "./ui";
 import { settle, type Result } from "./result";
 import { failureText } from "../desktop/native/vibration.mjs";
@@ -118,7 +118,7 @@ export class AppWatcher {
   private static currentId = DEFAULT_APP;
   private static unwatch: (() => void) | undefined;
   private static started = false;
-  private static busy = false;
+  private static busySince = 0;  // When the call in flight started; 0 when none. One that hangs is given up.
   private static lastPush = 0;
   private static reportFailed = false;
   private static generation = 0;
@@ -148,7 +148,7 @@ export class AppWatcher {
     this.unwatch = undefined;
     this.started = false;
     this.generation += 1;
-    this.busy = false;
+    this.busySince = 0;
     this.listeners = [];
     this.currentId = DEFAULT_APP;
     this.lastPush = 0;
@@ -167,13 +167,13 @@ export class AppWatcher {
   }
 
   static async check(app = runningApp()) {
-    if (!this.started || this.busy) return;
+    if (!this.started || (this.busySince && Date.now() - this.busySince < CALL_LIMIT_MS)) return;
     const generation = this.generation;
     const id = appIdOf(app);
     const changed = id !== this.currentId;
     const now = Date.now();
     if (!changed && now - this.lastPush < APP_HEARTBEAT_MS) return;
-    this.busy = true;
+    const since = this.busySince = now;
     const readEpoch = vibeReads.epoch;
     try {
       const res = await setActiveApp(id);
@@ -194,8 +194,8 @@ export class AppWatcher {
         console.warn("[legiongo2companion] vibration.foreground_reporting_unavailable");
       }
     } finally {
-      if (generation === this.generation) {
-        this.busy = false;
+      if (generation === this.generation && this.busySince === since) {
+        this.busySince = 0;
         // A game changed while the previous RPC was busy. Deliver its profile
         // immediately instead of waiting for the next two-second timer tick.
         if (this.started && appIdOf(runningApp()) !== id) void this.check();

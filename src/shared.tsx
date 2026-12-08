@@ -17,6 +17,10 @@ export const rpc = <A extends unknown[], T>(name: string) => {
   });
 };
 
+/** Longer than a module start (MODULE_START_LIMIT_S, 15 s), the longest an RPC waits before the backend answers:
+ * a caller that sends one call at a time stops waiting for an older one after this. */
+export const CALL_LIMIT_MS = 20000;
+
 /** An Error's message; anything else as the fallback, or as text when there is none. */
 export const errorText = (error: unknown, fallback?: string) =>
   error instanceof Error ? error.message : fallback ?? String(error);

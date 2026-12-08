@@ -268,6 +268,17 @@ class WriterTests(unittest.TestCase):
         self.assertEqual([r['event'] for r in events[-2:]],['guard','startup'])
         self.assertEqual(len(events),65)  # bounded: the oldest early records give way
 
+    def test_close_writes_what_is_queued_and_ends_the_thread(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory=Path(temporary)/'logs'
+            self.assertTrue(diag.configure(directory,Mock()))
+            writer=diag._writer
+            for index in range(5):diag.event('plugin','queued',index=index)
+            diag.close()
+            self.assertFalse(writer.thread.is_alive())
+            events=[json.loads(line) for line in (directory/'events.jsonl').read_text().splitlines()]
+        self.assertEqual(sum(r['event']=='queued' for r in events),5)
+
     def test_rotation_close_enospc_allows_later_records_after_space_returns(self):
         class FullDisk(io.RawIOBase):
             def __init__(self, path):

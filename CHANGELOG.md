@@ -18,11 +18,17 @@ All notable changes to Legion Go 2 Companion, newest first.
 
 - **Updates:** **Update to <version>** downloads the release and opens Decky's install window; no more installing
   the ZIP by hand.
+- **Battery life:** less background work: the TDP charger check reads the firmware only after a plug or unplug,
+  the diagnostic log no longer wakes ten times a second, and the open Fan and Display pages redraw less often.
 
 ### 🐛 Fixed
 
 - **Fan Control:** on a curve with a stop, a fan that restarted no longer switches off and on every half
   minute: it stops after running for a minute and cooling 5 °C below where it started.
+- **TDP / Vibration:** one call to the backend that never answered no longer stops per-game profiles until the
+  plugin is reloaded.
+- **Vibration:** an unreadable hotplug event no longer loses a controller that was just connected.
+- **Wi-Fi:** a 6 GHz search scan stuck in the driver no longer breaks the band monitor.
 
 ## [2.4.2] - 2026-11-12
 

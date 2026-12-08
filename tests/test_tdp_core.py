@@ -145,6 +145,7 @@ class TdpCoreTests(unittest.TestCase):
             self.stack.enter_context(patch.object(tdp, name, copy.copy(value)))
         for name, callback in {
             '_get_running_appid': lambda: self.app, '_get_ac_online': lambda: self.ac,
+            '_watch_power_supply': lambda _loop: None,  # pyudev would spawn ldconfig through the fake Popen
             '_write_profile': write_profile,
             '_device': lambda: (tdp.module_runtime.LEGION_GO_MODELS.get(self.machine), self.machine),
         }.items():
@@ -1557,6 +1558,44 @@ class TdpCoreTests(unittest.TestCase):
         self.assertTrue(self.rpc('apply_tdp', 15000, 20000, 25000)['ok'])
         self.release()
         self.assertEqual(self.profile.read_text(), 'balanced')
+
+
+class ChargerStateTests(unittest.TestCase):
+    def setUp(self):
+        tdp._forget_ac_state()
+        self.addCleanup(tdp._forget_ac_state)
+        self.reads = []
+        def read():
+            self.reads.append(1)
+            return self.online
+        self.online = True
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch.object(tdp, '_read_ac_online', side_effect=read))
+        self.clock = stack.enter_context(patch.object(tdp.time, 'monotonic', return_value=100.0))
+
+    def test_a_watched_charger_is_read_once_until_an_event(self):
+        with patch.object(tdp, '_ac_watched', True):
+            self.assertTrue(tdp._get_ac_online()); self.assertTrue(tdp._get_ac_online())
+            self.assertEqual(len(self.reads), 1, 'kept while nothing changed')
+            self.online = False
+            tdp._forget_ac_state()  # a power_supply event or a wake
+            self.assertFalse(tdp._get_ac_online())
+            self.clock.return_value = 100.0 + tdp.AC_CACHE_S
+            tdp._get_ac_online()
+            self.assertEqual(len(self.reads), 3, 'a missed event heals within the age limit')
+
+    def test_an_event_during_a_read_is_not_lost(self):
+        def read():
+            tdp._forget_ac_state()  # the charger changed while ACPI answered
+            return True
+        with patch.object(tdp, '_ac_watched', True), patch.object(tdp, '_read_ac_online', side_effect=read) as reader:
+            tdp._get_ac_online(); tdp._get_ac_online()
+        self.assertEqual(reader.call_count, 2)
+
+    def test_without_a_watch_every_call_reads(self):
+        tdp._get_ac_online(); tdp._get_ac_online()
+        self.assertEqual(len(self.reads), 2)
 
 
 if __name__ == '__main__':

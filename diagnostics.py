@@ -337,7 +337,6 @@ class _Writer:
         self.handler = _PrivateHandler(directory/'events.jsonl', maxBytes=MAX_BYTES, backupCount=BACKUPS, encoding='utf-8')
         self.handler.setFormatter(logging.Formatter('%(message)s'))
         self.queue = queue.Queue(QUEUE_SIZE)
-        self.stop = threading.Event()
         self.dropped = 0
         self.thread = threading.Thread(target=self.run, name='CompanionDiagnosticLog', daemon=True)
         self.thread.start()
@@ -351,11 +350,12 @@ class _Writer:
     def run(self):
         failed = False
         try:
-            while not self.stop.is_set() or not self.queue.empty():
-                try:
-                    text, level = self.queue.get(timeout=.1)
-                except queue.Empty:
-                    continue
+            while True:
+                item = self.queue.get()  # Sleeps until an event or close()'s None: no timed wakeups.
+                if item is None:
+                    self.queue.task_done()
+                    break
+                text, level = item
                 try:
                     if self.dropped:
                         count, self.dropped = self.dropped, 0
@@ -377,7 +377,10 @@ class _Writer:
             self.handler.close()
 
     def close(self):
-        self.stop.set()
+        try:
+            self.queue.put(None, timeout=1)  # After the events already queued, which are still written.
+        except queue.Full:
+            pass  # The writer is stuck on the file; the join below still gives up after its second.
         self.thread.join(timeout=1)
 
 

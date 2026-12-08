@@ -331,7 +331,67 @@ def _read_profile(path: str) -> str:
         return _read_sysfs(path)
 
 
+# Reading the charger state runs ACPI methods. While a udev watch drops it on every power_supply event the last
+# answer is kept; the age limit heals a missed event (monotonic time stops in suspend: a wake drops it too).
+AC_CACHE_S = 60.0
+_ac_cache: tuple[float, bool] | None = None
+_ac_token = object()  # Replaced on every drop: a read that started before it is not kept.
+_ac_watched = False
+
+
+def _forget_ac_state() -> None:
+    global _ac_cache, _ac_token
+    _ac_token, _ac_cache = object(), None
+
+
 def _get_ac_online() -> bool:
+    global _ac_cache
+    cached = _ac_cache
+    if cached is not None and time.monotonic() - cached[0] < AC_CACHE_S:
+        return cached[1]
+    token = _ac_token
+    online = _read_ac_online()
+    if _ac_watched and token is _ac_token:
+        _ac_cache = (time.monotonic(), online)
+    return online
+
+
+def _watch_power_supply(loop):
+    """A netlink socket of power_supply events, read by the event loop; None (no cache) without one."""
+    global _ac_watched
+    try:
+        import pyudev
+        monitor = pyudev.Monitor.from_netlink(pyudev.Context())
+        monitor.filter_by("power_supply")
+        monitor.start()
+
+        def drain() -> None:
+            try:
+                while monitor.poll(0) is not None:
+                    pass
+            except Exception:
+                pass  # An unreadable event may have been the charger's: dropping the state covers it.
+            _forget_ac_state()
+        loop.add_reader(monitor.fileno(), drain)
+    except Exception as exc:
+        event('tdp', 'power_watch_unavailable', level='warning', error=exc)
+        return None
+    _ac_watched = True
+    return monitor
+
+
+def _unwatch_power_supply(loop, monitor) -> None:
+    global _ac_watched
+    _ac_watched = False
+    _forget_ac_state()
+    if monitor is not None:
+        try:
+            loop.remove_reader(monitor.fileno())
+        except Exception:
+            pass  # The socket is already gone; nothing left to remove.
+
+
+def _read_ac_online() -> bool:
     """True when an external charger is present.
 
     Only Mains-type supplies count. The Legion Go 2 also exposes USB-C PD source
@@ -1448,6 +1508,7 @@ def _check_and_enforce_locked() -> dict:
     if resumed:
         _transition_key = None
         _invalidate_limits_cache()
+        _forget_ac_state()
         # Force the normal game/global transition branch below even if the same
         # title is still running after wake.
         _current_game_id = "\x00"
@@ -2407,6 +2468,7 @@ class Plugin:
         # Extras taps and helper retries run in tap order, so the last choice wins.
         self._extras_lock = asyncio.Lock()
         self._helper_error = ""
+        self._power_watch = None
 
     _ready: bool = False
     # Surfaced through is_ready() so a failed start shows up in the panel
@@ -3025,6 +3087,7 @@ class Plugin:
             # Resolve the trust store now so the log states up front whether downloads
             # and update checks will be able to verify certificates.
             await _offload(dk_net.tls_context)
+            self._power_watch = _watch_power_supply(asyncio.get_running_loop())
             # Seed this so the first enforce pass does not report a phantom AC change.
             _current_ac_online = await _offload(_get_ac_online)
             # Establish the suspend-clock baseline before the workers start, so
@@ -3110,6 +3173,8 @@ class Plugin:
         if self._tasks:
             await asyncio.wait(self._tasks, timeout=1.0)
         self._tasks = []
+        _unwatch_power_supply(asyncio.get_running_loop(), self._power_watch)
+        self._power_watch = None
         decky.logger.info("[legotdp] unloaded")
 
     async def _uninstall(self):
