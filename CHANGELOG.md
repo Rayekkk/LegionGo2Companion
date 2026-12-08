@@ -2,21 +2,28 @@
 
 All notable changes to Legion Go 2 Companion, newest first.
 
-## [Unreleased]
+## [2.5.0] - 2026-12-08
 
 ### ✨ Added
 
-- **Fan Control:** Legion Go S (83N6 and 83L3) as a beta, each on its own BIOS line. The fan self-test runs on
-  its first start.
-- **Navigation:** L1 and R1 switch between module pages, with a bar naming the current module and its neighbours.
-  The menu and **B** work as before.
-- **Updates:** a new version is found by itself (when Decky starts, then once a day) and shown in a green banner at
-  the top of the plugin.
-- **Updates:** Decky's own update badge and **Update** button appear for the plugin, whichever store is selected.
+**Fan Control**
+- Legion Go S (83N6 and 83L3) as a beta, each on its own BIOS line. The fan self-test runs on its first start.
+
+**Button mapping**
+- **Left mouse click** and **Right mouse click** for the Desktop and Page buttons.
+
+**Navigation**
+- L1 and R1 switch between module pages, with a bar naming the current module and its neighbours. The menu and
+  **B** work as before.
+
+**Updates**
+- A new version is found by itself (when Decky starts, then once a day) and shown in a green banner at the top of
+  the plugin.
+- Decky's own update badge and **Update** button appear for the plugin, whichever store is selected.
 
 ### 🔧 Changed
 
-- **Updates:** **Update to <version>** downloads the release and opens Decky's install window; no more installing
+- **Updates:** **Update to &lt;version&gt;** downloads the release and opens Decky's install window; no more installing
   the ZIP by hand.
 - **Battery life:** less background work: the TDP charger check reads the firmware only after a plug or unplug,
   the diagnostic log no longer wakes ten times a second, and the open Fan and Display pages redraw less often.
