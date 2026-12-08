@@ -6,7 +6,6 @@ import {
   ButtonItem,
   DropdownItem,
   DropdownOption,
-  gamepadSliderClasses,
   PanelSection,
   PanelSectionRow,
   SliderField,
@@ -15,6 +14,7 @@ import {
 import { FC, useCallback, useEffect, useRef, useState } from "react";
 import type { Result } from "./result";
 import { mutationQueue, rpc } from "./shared";
+import { SLIDER_TRACK } from "./steamInternals";
 import { infoRow, notify as toast, statusPlaceholder } from "./ui";
 import { controlNote, effectsEditable, POWER_LED_BETA_TEXT, powerChecked as powerShown, powerNote, RESTORE_NOTE, ringsNote, SPEEDS, speedStep,
   usesColor as colorEffect, usesSpeed as speedEffect } from "../desktop/native/rgb.mjs";
@@ -131,7 +131,7 @@ const RGBSliderStyles: FC<{ hue: number; saturation: number }> = ({
   saturation,
 }) => (
   <style>{`
-    .LegionGo2RgbHue .${gamepadSliderClasses.SliderTrack} {
+    .LegionGo2RgbHue .${SLIDER_TRACK} {
       background: linear-gradient(to right,
         hsl(0,100%,50%), hsl(60,100%,50%), hsl(120,100%,50%),
         hsl(180,100%,50%), hsl(240,100%,50%), hsl(300,100%,50%),
@@ -139,12 +139,12 @@ const RGBSliderStyles: FC<{ hue: number; saturation: number }> = ({
       --left-track-color: transparent !important;
       --colored-toggles-main-color: transparent !important;
     }
-    .LegionGo2RgbSaturation .${gamepadSliderClasses.SliderTrack} {
+    .LegionGo2RgbSaturation .${SLIDER_TRACK} {
       background: linear-gradient(to right, white, hsl(${hue},100%,50%)) !important;
       --left-track-color: transparent !important;
       --colored-toggles-main-color: transparent !important;
     }
-    .LegionGo2RgbBrightness .${gamepadSliderClasses.SliderTrack} {
+    .LegionGo2RgbBrightness .${SLIDER_TRACK} {
       background: linear-gradient(to right, black, hsl(${hue},${saturation}%,50%)) !important;
       --left-track-color: transparent !important;
       --colored-toggles-main-color: transparent !important;
