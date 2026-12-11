@@ -237,7 +237,7 @@ All notable changes to Legion Go 2 Companion, newest first.
 - **About → Save device report** (the **Logs** page in the Desktop app) writes a read-only text
   file to your Desktop with hardware and firmware details, firmware tables (DSDT) and EC readings.
 - It contains no serial numbers, network names or user names; attach it to a
-  [Beta report](README.md#reporting-a-problem-on-legion-go--go-s-beta) from a Legion Go, Legion Go S or new model.
+  [Beta report](docs/GUIDE.md#reporting-a-problem-on-legion-go--go-s-beta) from a Legion Go, Legion Go S or new model.
 
 ### 🔧 Changed
 
