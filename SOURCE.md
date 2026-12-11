@@ -57,8 +57,7 @@ The Fan Control Python and TypeScript implementation is original BSD-3-Clause
 code. Published hardware protocol/register facts were used from
 [Rodpad/LeGo2-Fan-Control, revision de1a45e](https://github.com/Rodpad/LeGo2-Fan-Control/blob/de1a45e06c129afe7a7752224b077c3044d2d69d/main.py).
 No GPL implementation was copied, adapted or transliterated into Companion.
-The user separately authorized installation of the unmodified official Rodpad
-plugin on their device; that installation is not a Companion dependency.
+I also installed the unmodified official Rodpad plugin on my own device; that installation is not a Companion dependency.
 Armada Control was inspected only as a UX reference, from its public repository
 and an authorized read-only copy. This editor is an independent design
 and implementation; no Armada implementation was copied or executed here.
@@ -97,8 +96,8 @@ override 256, which independently analyzed EC code maps to effective zero;
 physical trials confirmed tach/effective zero and restart, then automatic
 release after controller death. Positive 100–1400 RPM cannot be promised and
 are skipped by the editor. Stop follows the saved curve; a positive target
-restarts directly at the requested speed without a fixed spin-up boost. The old software stop-temperature clamp was
-removed at the user's explicit request. This does not modify native thermal protections.
+restarts directly at the requested speed without a fixed spin-up boost. I removed the old software
+stop-temperature clamp on purpose. This does not modify native thermal protections.
 
 Two-byte transitions choose a bounded byte order. Boundary pairs such as
 1500↔4800 require a three-write bridge through an interior high byte; every
