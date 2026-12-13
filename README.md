@@ -11,7 +11,7 @@
 
 **Hardware controls for the Legion Go 2, in the Steam overlay.** Nine modules for power, cooling, controllers, battery, HDR and Wi-Fi. Use the ones you need and hide the rest. Saved settings keep working while the menu is closed.
 
-[Features](#features) · [Requirements](#requirements) · [Installation](#installation) · [Quick start](#quick-start) · [Common problems](#common-problems) · **[Full guide](docs/GUIDE.md)**
+[Features](#features) · [Compatibility](#compatibility) · [Installation](#installation) · [Quick start](#quick-start) · [Common problems](#common-problems) · [Documentation](#documentation)
 
 </div>
 
@@ -43,18 +43,24 @@ The same controls in the Desktop Mode app:
 
 ## Features
 
-- **[TDP](docs/GUIDE.md#tdp):** power presets or your own limits, CPU Boost and energy preference, per game and per charger.
-- **[Fan Control](docs/GUIDE.md#fan-control):** your own 8-point fan curve, with the measured speed and temperature.
-- **[Vibration](docs/GUIDE.md#vibration):** handle vibration and touchpad feedback, also per game.
-- **[Lighting](docs/GUIDE.md#lighting):** effect, colour, brightness and speed of the stick lights, and the power-button light.
-- **[Button mapping](docs/GUIDE.md#button-mapping):** your own actions for the two extra buttons on the left controller.
-- **[Gyro & touchpad](docs/GUIDE.md#gyro--touchpad):** choose the gyro Steam uses, test it, and set when detached controllers turn off.
-- **[Battery](docs/GUIDE.md#battery):** stop charging at about 80%, and see the level of both controllers.
-- **[Display](docs/GUIDE.md#display):** correct the HDR brightness that games read.
-- **[Wi-Fi](docs/GUIDE.md#wi-fi):** prefer or require the 5 and 6 GHz bands.
-- **[Controller firmware](docs/GUIDE.md#controller-firmware) (experimental):** install Lenovo's updates without Windows.
+| Module | What you can do |
+|---|---|
+| **[TDP](docs/GUIDE.md#tdp)** | Choose a power preset or your own limits, adjust CPU Boost and CPU energy preference, and give games their own settings, also separately on battery and charger |
+| **[Fan Control](docs/GUIDE.md#fan-control)** | Draw your own 8-point fan curve with touch or controller, and see the measured fan speed and temperature |
+| **[Vibration](docs/GUIDE.md#vibration)** | Set handle vibration and touchpad feedback, also per game |
+| **[Lighting](docs/GUIDE.md#lighting)** | Set the stick-light effect, colour, brightness and speed, and switch the power-button light |
+| **[Button mapping](docs/GUIDE.md#button-mapping)** | Give the two extra buttons on the left controller your own actions |
+| **[Gyro & touchpad](docs/GUIDE.md#gyro--touchpad)** | Choose which controller's gyro Steam uses, test the gyro and touchpad, and set when detached controllers turn off |
+| **[Battery](docs/GUIDE.md#battery)** | Stop charging at about 80%, and see the console and both controller batteries |
+| **[Display](docs/GUIDE.md#display)** | Fix the HDR brightness that games read |
+| **[Wi-Fi](docs/GUIDE.md#wi-fi)** | Prefer or require the faster 5 and 6 GHz bands |
+| **[Controller firmware](docs/GUIDE.md#controller-firmware)** | Install Lenovo's controller updates without Windows (experimental) |
 
-If Fan Control hits an error, it gives the fan back to the firmware.
+Use the modules you need and hide the rest in **Manage modules**. Saved settings keep working while the menu is closed,
+and the same controls are in a [Desktop Mode app](docs/GUIDE.md#desktop-app).
+
+**Safety:** if Fan Control hits an error, it gives the fan back to the firmware. Power limits stay in the firmware's
+range unless you turn on **Allow up to 50 W**. Uninstalling hands the hardware back to the system.
 
 ## Requirements
 
@@ -66,6 +72,35 @@ If Fan Control hits an error, it gives the fan back to the firmware.
 | **Extra packages** | None. The Desktop app uses the Qt that comes with SteamOS |
 
 Not checked yet: updating the controllers to a newer firmware (I only reinstalled the current one). The Legion Go and the Legion Go S 83L3 have not been tested at all, and other models only [in part, by their owners](docs/GUIDE.md#what-was-tested).
+
+## Compatibility
+
+| Feature | Legion Go 2 | Legion Go | Legion Go S |
+|---|:---:|:---:|:---:|
+| TDP & CPU (Boost, EPP) | ✅ | ✅ ¹ | ✅ ¹ |
+| Allow up to 50 W | ✅ | ⚠️ ¹ | ➖ |
+| Separate battery presets | ✅ | ✅ ¹ | ✅ ¹ |
+| Fan Control | ✅ / ⚠️ ² | ❌ | ⚠️ ² |
+| Vibration | ✅ | ✅ ³ | ⚠️ ¹ |
+| Lighting (stick lights) | ✅ | ✅ ³ | ✅ ¹ |
+| Power-button light | ✅ | ⚠️ | ⚠️ |
+| Button mapping | ✅ | ➖ | ➖ |
+| Gyro & touchpad | ✅ | ✅ ³ | ➖ |
+| Controller sleep | ✅ | ⚠️ ³ | ➖ |
+| Battery protection | ✅ | ✅ ¹ | ✅ ¹ |
+| Display | ✅ | ➖ | ➖ |
+| Wi-Fi band policy | ✅ | ✅ ¹ | ✅ ¹ |
+| Controller firmware | ✅ / ⚠️ ² | ❌ | ❌ |
+| Desktop app, device report | ✅ | ✅ | ✅ |
+
+✅ supported · ⚠️ beta, not tested on this console · ➖ not needed there · ❌ not supported yet
+
+¹ When SteamOS offers what it needs (firmware power limits, Long Life charging, the MT7922 Wi-Fi driver, the Legion Go S
+controller driver).
+² Tested on the 83N0; a beta on the other Legion Go 2 and Legion Go S models.
+³ With the 2025 controller firmware.
+
+Every condition, model and check: [Compatibility in the guide](docs/GUIDE.md#compatibility).
 
 ## Installation
 
@@ -113,6 +148,15 @@ Plugins from the official store stay installed, but get no update offers while t
 | A game still reads old HDR values | Turn on **Fix HDR brightness in games** and restart the game |
 
 More answers are in the [full guide](docs/GUIDE.md#troubleshooting). Still stuck? [Open an issue](https://github.com/Rayekkk/LegionGo2Companion/issues) with your device, SteamOS version and plugin version. On a Legion Go or Legion Go S, please send a [beta report](docs/GUIDE.md#reporting-a-problem-on-legion-go--go-s-beta).
+
+## Documentation
+
+- [Guide](docs/GUIDE.md): every module and option, the [Desktop app](docs/GUIDE.md#desktop-app),
+  [troubleshooting](docs/GUIDE.md#troubleshooting), [what was tested](docs/GUIDE.md#what-was-tested)
+- [How it works](docs/GUIDE.md#how-it-works): which system interface each module uses, and the
+  [Fan Control internals and limits](docs/GUIDE.md#fan-control-internals-and-limits)
+- [Controller firmware](docs/CONTROLLER_FIRMWARE.md), [logging](docs/LOGGING.md), [changelog](CHANGELOG.md)
+- [Building from source](docs/GUIDE.md#development)
 
 ## AI disclosure
 
