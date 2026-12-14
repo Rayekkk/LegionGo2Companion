@@ -26,7 +26,7 @@ import { ComponentProps, Fragment, ReactElement, ReactNode, useEffect, useRef } 
 /** The one palette of every panel and graph: no plugin writes its own hex colors. */
 export const colors = {
   // The default accent (Steam's blue): the curve, a live state, the frame of a graph being edited. A plugin may keep its
-  // own accent (owner's decision 2026-10-29, e.g. DeckyEQ's green) and passes it where an accent is drawn (CurveGraph).
+  // own accent (my decision 2026-10-29, e.g. DeckyEQ's green) and passes it where an accent is drawn (CurveGraph).
   accent: "#66c0f4",
   ok: "#73e3c0", warning: "#f5c96b", error: "#ff9ca6",
   text: "#dcdedf", muted: "#afb7c0",

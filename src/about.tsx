@@ -117,7 +117,7 @@ type Badge = { name: string; hash: string; artifact: string };
 type DeckyState = { setUpdates(updates: Map<string, Badge>): void; dkBadges?: Map<string, Badge>;
   publicState(): { updates?: Map<string, Badge> | null; frozenPlugins?: string[] } };
 // Decky's list of pending updates (not plugin API): Decky fills it from the selected store only and replaces it often,
-// so ours are added to every write. One wrapper for all of Rayek's plugins (keep dkBadges' shape), left in place.
+// so ours are added to every write. One wrapper for all of my plugins (keep dkBadges' shape), left in place.
 const badge = (plugin: string, entry?: Badge) => {
   try {
     const state = (window as unknown as { DeckyPluginLoader?: { deckyState?: DeckyState } }).DeckyPluginLoader?.deckyState;
@@ -466,7 +466,7 @@ export function StoreSection() {
       setBusy(false);
     }
   };
-  // "OK" instead of a verb (UI.md §6): the owner's choice for this dialog (2026-10-30).
+  // "OK" instead of a verb (UI.md §6): my choice for this dialog (2026-10-30).
   const ask = () => confirmAction("Change Decky's store channel?", <div style={{ whiteSpace: "pre-line" }}>{
     `You are changing Decky's default store channel to ${STORE} (${STORE_URL}).\n` +
     "While it is selected, plugins from the official store get no update offers.\n" +
