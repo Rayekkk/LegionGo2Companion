@@ -706,5 +706,280 @@
    "rpc": "wifi_set_band_policy",
    "module": "wifi"
   }
+ ],
+ "battery_modes": [
+  {
+   "raw": "[Fast] Standard Long_Life",
+   "ok": true,
+   "options": [
+    "Fast",
+    "Standard",
+    "Long_Life"
+   ],
+   "active": "Fast"
+  },
+  {
+   "raw": "Fast [Standard] Long_Life",
+   "ok": true,
+   "options": [
+    "Fast",
+    "Standard",
+    "Long_Life"
+   ],
+   "active": "Standard"
+  },
+  {
+   "raw": "Fast Standard [Long_Life]",
+   "ok": true,
+   "options": [
+    "Fast",
+    "Standard",
+    "Long_Life"
+   ],
+   "active": "Long_Life"
+  },
+  {
+   "raw": "Standard [Long_Life]",
+   "ok": true,
+   "options": [
+    "Standard",
+    "Long_Life"
+   ],
+   "active": "Long_Life"
+  },
+  {
+   "raw": "[Standard] Long_Life\n",
+   "ok": true,
+   "options": [
+    "Standard",
+    "Long_Life"
+   ],
+   "active": "Standard"
+  },
+  {
+   "raw": "Standard Long_Life",
+   "ok": false,
+   "error": "The battery did not report one active charging mode."
+  },
+  {
+   "raw": "[Fast] [Long_Life] Standard",
+   "ok": false,
+   "error": "The battery did not report one active charging mode."
+  },
+  {
+   "raw": "[Standard] Fast",
+   "ok": false,
+   "error": "The battery does not advertise the required protection modes."
+  },
+  {
+   "raw": "[Unknown] Standard Long_Life",
+   "ok": false,
+   "error": "The current charging mode cannot be safely preserved."
+  },
+  {
+   "raw": "[Standard] Standard Long_Life",
+   "ok": false,
+   "error": "The battery does not advertise the required protection modes."
+  },
+  {
+   "raw": "[Fast Standard Long_Life",
+   "ok": false,
+   "error": "The battery did not report one active charging mode."
+  },
+  {
+   "raw": "Fast] Standard Long_Life",
+   "ok": false,
+   "error": "The battery did not report one active charging mode."
+  },
+  {
+   "raw": "",
+   "ok": false,
+   "error": "The battery returned malformed charging modes."
+  },
+  {
+   "raw": "   ",
+   "ok": false,
+   "error": "The battery returned malformed charging modes."
+  },
+  {
+   "raw": "[Standard] Long_Life 123",
+   "ok": false,
+   "error": "The battery returned malformed charging modes."
+  }
+ ],
+ "battery_states": [
+  {
+   "raw": {
+    "schema_version": 1,
+    "managed": false,
+    "requested_enabled": null,
+    "baseline": null,
+    "normal_mode": null,
+    "last_applied": null
+   },
+   "ok": true,
+   "state": {
+    "schema_version": 1,
+    "managed": false,
+    "requested_enabled": null,
+    "baseline": null,
+    "normal_mode": null,
+    "last_applied": null
+   }
+  },
+  {
+   "raw": {},
+   "ok": true,
+   "state": {
+    "schema_version": 1,
+    "managed": false,
+    "requested_enabled": null,
+    "baseline": null,
+    "normal_mode": null,
+    "last_applied": null
+   }
+  },
+  {
+   "raw": {
+    "managed": false,
+    "extra": 1
+   },
+   "ok": true,
+   "state": {
+    "schema_version": 1,
+    "managed": false,
+    "requested_enabled": null,
+    "baseline": null,
+    "normal_mode": null,
+    "last_applied": null
+   }
+  },
+  {
+   "raw": {
+    "managed": "no"
+   },
+   "ok": false,
+   "error": "Saved battery settings are invalid; no setting was applied."
+  },
+  {
+   "raw": [],
+   "ok": false,
+   "error": "Saved battery settings are invalid; no setting was applied."
+  },
+  {
+   "raw": null,
+   "ok": false,
+   "error": "Saved battery settings are invalid; no setting was applied."
+  },
+  {
+   "raw": {
+    "schema_version": 1,
+    "managed": true,
+    "requested_enabled": true,
+    "baseline": "Fast",
+    "normal_mode": "Fast",
+    "last_applied": "Long_Life"
+   },
+   "ok": true,
+   "state": {
+    "schema_version": 1,
+    "managed": true,
+    "requested_enabled": true,
+    "baseline": "Fast",
+    "normal_mode": "Fast",
+    "last_applied": "Long_Life"
+   }
+  },
+  {
+   "raw": {
+    "schema_version": 1,
+    "managed": true,
+    "requested_enabled": false,
+    "baseline": "Long_Life",
+    "normal_mode": "Standard",
+    "last_applied": "Standard"
+   },
+   "ok": true,
+   "state": {
+    "schema_version": 1,
+    "managed": true,
+    "requested_enabled": false,
+    "baseline": "Long_Life",
+    "normal_mode": "Standard",
+    "last_applied": "Standard"
+   }
+  },
+  {
+   "raw": {
+    "schema_version": 2,
+    "managed": true,
+    "requested_enabled": true,
+    "baseline": "Fast",
+    "normal_mode": "Fast",
+    "last_applied": "Long_Life"
+   },
+   "ok": false,
+   "error": "Saved battery settings lack a valid restoration state."
+  },
+  {
+   "raw": {
+    "schema_version": true,
+    "managed": true,
+    "requested_enabled": true,
+    "baseline": "Fast",
+    "normal_mode": "Fast",
+    "last_applied": "Long_Life"
+   },
+   "ok": false,
+   "error": "Saved battery settings lack a valid restoration state."
+  },
+  {
+   "raw": {
+    "schema_version": 1,
+    "managed": true,
+    "requested_enabled": 1,
+    "baseline": "Fast",
+    "normal_mode": "Fast",
+    "last_applied": "Long_Life"
+   },
+   "ok": false,
+   "error": "Saved battery settings lack a valid restoration state."
+  },
+  {
+   "raw": {
+    "schema_version": 1,
+    "managed": true,
+    "requested_enabled": true,
+    "baseline": "Bypass",
+    "normal_mode": "Fast",
+    "last_applied": "Long_Life"
+   },
+   "ok": false,
+   "error": "Saved battery settings lack a valid restoration state."
+  },
+  {
+   "raw": {
+    "schema_version": 1,
+    "managed": true,
+    "requested_enabled": true,
+    "baseline": "Fast",
+    "normal_mode": "Long_Life",
+    "last_applied": "Long_Life"
+   },
+   "ok": false,
+   "error": "Saved battery settings lack a valid restoration state."
+  },
+  {
+   "raw": {
+    "schema_version": 1,
+    "managed": true,
+    "requested_enabled": true,
+    "baseline": "Fast",
+    "normal_mode": "Fast",
+    "last_applied": "Bypass"
+   },
+   "ok": false,
+   "error": "Saved battery settings lack a valid restoration state."
+  }
  ]
 }

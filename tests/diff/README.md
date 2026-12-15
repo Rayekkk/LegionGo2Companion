@@ -16,6 +16,8 @@ Errors of 2.5.0 that are fixed, each with the test that fails on its behaviour:
 | After an update every page waited until the Wi-Fi band policy was back; switching one module held back all others. | Only the module itself waits. | `bringing_choices_back_holds_back_only_its_module`, `a_slow_switch_holds_back_only_its_module` |
 | One damaged settings file on a full or failing disk kept the whole plugin from loading. | The good copy is used from memory; without one only that module says why. | `a_full_disk_does_not_stop_a_store_with_a_good_copy`, `an_unreadable_file_fails_only_until_it_can_be_read` |
 | The log lost the fields `modules`, `seconds`, `attempts`, `starting` and `not_applicable`. | They are written; an unknown field does not compile. | `the_fields_that_name_modules_and_times_are_written`, `a_running_wifi_change_holds_back_no_other_module` |
+| Disabling or uninstalling the Battery module during a charging-mode conflict failed and left it stuck in `pending`, with reset unavailable. | Releasing in a conflict clears it with `Standard`, restores the baseline and gives up ownership. | `release_in_mode_conflict_clears_conflict_and_restores_baseline`, `uninstall_in_mode_conflict_clears_conflict_and_keeps_choice` |
+| On Go 1 and Go S a charging-mode conflict hid the Battery module as inapplicable, removing the reset button. | A mode conflict keeps the module visible so the reason and reset action remain reachable. | `applicable_stays_true_on_go1_and_gos_during_mode_conflict` |
 
 Differences that are intended:
 

@@ -1,0 +1,649 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use dk::{Error, Value, json};
+
+use super::*;
+use crate::core::testing::{Scratch, env, op, run, vectors};
+use crate::core::work::Kind;
+use crate::core::{Device, Name};
+
+#[derive(Default)]
+struct Faults {
+    writes: Vec<String>,
+    conflict: bool,
+    read_only: bool,
+    ignore_write_for: Option<String>,
+    fail_write_for: Option<String>,
+    fail_read_once_after_write: bool,
+    failed_read_once: bool,
+    fail_detect_count: usize,
+    detect_calls: Vec<Duration>,
+    stop_after_write: Option<(String, crate::core::Stop)>,
+}
+
+struct FakeSysfs {
+    real: RealSysfs,
+    faults: Arc<Mutex<Faults>>,
+}
+
+impl FakeSysfs {
+    fn new() -> (Arc<Self>, Arc<Mutex<Faults>>) {
+        let faults = Arc::new(Mutex::new(Faults::default()));
+        (
+            Arc::new(Self {
+                real: RealSysfs,
+                faults: faults.clone(),
+            }),
+            faults,
+        )
+    }
+}
+
+impl Sysfs for FakeSysfs {
+    fn read_attr(&self, root: &Root, op: Option<&Op>, path: &Path) -> Result<String, Error> {
+        let is_charge_types = path.file_name().and_then(|n| n.to_str()) == Some("charge_types");
+        if is_charge_types {
+            let mut f = self.faults.lock().unwrap();
+            if let Some(op) = op {
+                f.detect_calls.push(op.env.clock.now());
+            }
+            if f.fail_detect_count > 0 {
+                f.fail_detect_count -= 1;
+                return Err(Error::os(Some(EINVAL), "Invalid argument"));
+            }
+            if f.conflict {
+                return Err(Error::os(Some(EINVAL), "Invalid argument"));
+            }
+            if f.fail_read_once_after_write && !f.writes.is_empty() && !f.failed_read_once {
+                f.failed_read_once = true;
+                return Err(Error::os(None, "temporary firmware read failure"));
+            }
+        }
+        self.real.read_attr(root, op, path)
+    }
+
+    fn write_mode(&self, root: &Root, op: &Op, path: &Path, mode: &str) -> Result<(), Error> {
+        let stop = {
+            let mut f = self.faults.lock().unwrap();
+            if f.fail_write_for.as_deref() == Some(mode) {
+                return Err(Error::os(None, "firmware restore failed"));
+            }
+            f.writes.push(mode.to_owned());
+            if f.ignore_write_for.as_deref() == Some(mode) {
+                return Ok(());
+            }
+            f.conflict = false;
+            f.stop_after_write
+                .as_ref()
+                .filter(|(m, _)| m == mode)
+                .map(|(_, s)| s.clone())
+        };
+        let _held = op.firmware()?;
+        let content = ["Fast", "Standard", "Long_Life"]
+            .map(|opt| {
+                if opt == mode {
+                    format!("[{opt}]")
+                } else {
+                    opt.to_owned()
+                }
+            })
+            .join(" ");
+        std::fs::write(path, content)?;
+        drop(_held);
+        if let Some(stop) = stop {
+            stop.request();
+        }
+        let _ = root;
+        Ok(())
+    }
+
+    fn is_writable(&self, root: &Root, path: &Path) -> Result<bool, Error> {
+        if self.faults.lock().unwrap().read_only {
+            return Ok(false);
+        }
+        self.real.is_writable(root, path)
+    }
+}
+
+struct Rig {
+    scratch: Scratch,
+    env: Env,
+    module: Battery,
+    faults: Arc<Mutex<Faults>>,
+    charge_types: PathBuf,
+}
+
+impl Rig {
+    fn new() -> Self {
+        Self::for_dmi(&[
+            ("sys_vendor", "LENOVO"),
+            ("product_name", "83N0"),
+            ("product_version", "Legion Go 8ASP2"),
+        ])
+    }
+
+    fn for_dmi(dmi: &[(&str, &str)]) -> Self {
+        let scratch = Scratch::new();
+        for (k, v) in dmi {
+            scratch.write(&format!("sys/class/dmi/id/{k}"), &format!("{v}\n"));
+        }
+        make_battery(&scratch, "BAT0", None);
+        let env = env(&scratch);
+        let (sysfs, faults) = FakeSysfs::new();
+        let charge_types = scratch.0.join("sys/class/power_supply/BAT0/charge_types");
+        Self {
+            scratch,
+            env,
+            module: Battery::with_sysfs(sysfs),
+            faults,
+            charge_types,
+        }
+    }
+
+    fn op(&self, kind: Kind) -> (Op, crate::core::Stop) {
+        op(&self.env, Name::Battery, kind)
+    }
+
+    fn current(&self) -> String {
+        let raw = std::fs::read_to_string(&self.charge_types).unwrap();
+        parse_modes(&raw).unwrap().1
+    }
+
+    fn externally_select(&self, mode: &str) {
+        let content = ["Fast", "Standard", "Long_Life"]
+            .map(|opt| {
+                if opt == mode {
+                    format!("[{opt}]")
+                } else {
+                    opt.to_owned()
+                }
+            })
+            .join(" ");
+        std::fs::write(&self.charge_types, content).unwrap();
+    }
+
+    fn writes(&self) -> Vec<String> {
+        self.faults.lock().unwrap().writes.clone()
+    }
+
+    fn settings_path(&self) -> PathBuf {
+        self.env.settings.join("battery_settings.json")
+    }
+
+    async fn call(&self, rpc: &'static str, args: Vec<Value>) -> Value {
+        let (op, _) = self.op(Kind::Work);
+        self.module.call(op, rpc, args).await.unwrap()
+    }
+}
+
+fn make_battery(scratch: &Scratch, name: &str, scope: Option<&str>) {
+    for (k, v) in [
+        ("type", "Battery"),
+        ("present", "1"),
+        ("capacity", "98"),
+        ("status", "Not charging"),
+        ("charge_types", "[Fast] Standard Long_Life"),
+    ] {
+        scratch.write(&format!("sys/class/power_supply/{name}/{k}"), v);
+    }
+    if let Some(scope) = scope {
+        scratch.write(&format!("sys/class/power_supply/{name}/scope"), scope);
+    }
+}
+
+#[test]
+fn parse_modes_and_validated_state_match_2_5_0_vectors() {
+    for case in vectors("battery_modes") {
+        let raw = case["raw"].as_str().unwrap();
+        let actual = parse_modes(raw);
+        if case["ok"].as_bool().unwrap() {
+            let (options, active) = actual.unwrap_or_else(|e| panic!("{raw:?}: {e}"));
+            let want_opts: Vec<String> = case["options"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap().to_owned())
+                .collect();
+            assert_eq!(options, want_opts, "{raw:?}");
+            assert_eq!(active, case["active"].as_str().unwrap(), "{raw:?}");
+        } else {
+            let err = actual.expect_err(raw);
+            assert_eq!(err.message(), case["error"].as_str().unwrap(), "{raw:?}");
+        }
+    }
+
+    for case in vectors("battery_states") {
+        let actual = BatteryState::parse(&case["raw"]);
+        if case["ok"].as_bool().unwrap() {
+            let state = actual.unwrap_or_else(|e| panic!("{}: {e}", case["raw"]));
+            assert_eq!(state.to_json(), case["state"], "{}", case["raw"]);
+        } else {
+            let err = actual.expect_err(&case["raw"].to_string());
+            assert_eq!(
+                err.message(),
+                case["error"].as_str().unwrap(),
+                "{}",
+                case["raw"]
+            );
+        }
+    }
+}
+
+#[test]
+fn unconfigured_start_status_and_shutdown_never_write() {
+    run(async {
+        let rig = Rig::new();
+        rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+        let status = rig.call("battery_get_status", vec![]).await;
+        rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+        rig.module.uninstall(rig.op(Kind::Cleanup).0).await.unwrap();
+        assert_eq!(status["ok"], json!(true));
+        let st = &status["state"];
+        assert_eq!(st["supported"], json!(true));
+        assert_eq!(st["managed"], json!(false));
+        assert_eq!(st["enabled"], json!(false));
+        assert_eq!(st["requested_enabled"], Value::Null);
+        assert_eq!(st["capacity"], json!(98));
+        assert_eq!(st["charging_status"], json!("Not charging"));
+        assert!(rig.writes().is_empty());
+        assert!(!rig.settings_path().exists());
+    });
+}
+
+#[test]
+fn lost_settings_fail_init_and_recover_when_restored() {
+    run(async {
+        let rig = Rig::new();
+        std::fs::create_dir_all(&rig.env.settings).unwrap();
+        std::fs::write(rig.settings_path(), "{\"state\":").unwrap();
+        rig.externally_select("Long_Life");
+
+        assert!(rig.module.start(rig.op(Kind::Start).0).await.is_err());
+        assert_eq!(
+            rig.call("battery_release_control", vec![]).await["ok"],
+            json!(false)
+        );
+        assert_eq!(
+            rig.call("battery_set_enabled", vec![json!(false)]).await["ok"],
+            json!(false)
+        );
+        assert_eq!(rig.current(), "Long_Life");
+        assert!(rig.writes().is_empty());
+
+        std::fs::write(
+            rig.settings_path(),
+            json!({"state": BatteryState::default().to_json()}).to_string(),
+        )
+        .unwrap();
+        rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+        assert_eq!(
+            rig.call("battery_get_status", vec![]).await["ok"],
+            json!(true)
+        );
+        rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+    });
+}
+
+#[test]
+fn enable_disable_and_first_disabled_choice_preserve_fast() {
+    run(async {
+        let rig = Rig::new();
+        let res = rig.call("battery_set_enabled", vec![json!(false)]).await;
+        assert_eq!(res["ok"], json!(true));
+        assert!(rig.writes().is_empty());
+        assert_eq!(res["state"]["baseline"], json!("Fast"));
+        assert_eq!(res["state"]["requested_enabled"], json!(false));
+
+        let res = rig.call("battery_set_enabled", vec![json!(true)]).await;
+        assert_eq!(res["ok"], json!(true));
+        assert_eq!(rig.current(), "Long_Life");
+        assert_eq!(res["state"]["enabled"], json!(true));
+        let res = rig.call("battery_set_enabled", vec![json!(true)]).await;
+        assert_eq!(res["ok"], json!(true));
+
+        let res = rig.call("battery_set_enabled", vec![json!(false)]).await;
+        assert_eq!(res["ok"], json!(true));
+        assert_eq!(rig.current(), "Fast");
+        assert_eq!(rig.writes(), vec!["Long_Life", "Fast"]);
+    });
+}
+
+#[test]
+fn baseline_long_life_is_preserved_without_inventing_fast() {
+    run(async {
+        let rig = Rig::new();
+        rig.externally_select("Long_Life");
+        let res = rig.call("battery_set_enabled", vec![json!(false)]).await;
+        assert_eq!(res["ok"], json!(true));
+        assert_eq!(rig.current(), "Standard");
+        let res = rig.call("battery_release_control", vec![]).await;
+        assert_eq!(res["ok"], json!(true));
+        assert_eq!(rig.current(), "Long_Life");
+    });
+}
+
+#[test]
+fn readback_mismatch_and_read_error_roll_back_hardware_and_settings() {
+    run(async {
+        let rig = Rig::new();
+        rig.faults.lock().unwrap().ignore_write_for = Some("Long_Life".into());
+        let res = rig.call("battery_set_enabled", vec![json!(true)]).await;
+        assert_eq!(res["ok"], json!(false));
+        assert!(res["error"].as_str().unwrap().contains("did not confirm"));
+        assert_eq!(rig.current(), "Fast");
+        assert_eq!(res["state"]["managed"], json!(false));
+
+        rig.faults.lock().unwrap().ignore_write_for = None;
+        rig.faults.lock().unwrap().writes.clear();
+        rig.faults.lock().unwrap().fail_read_once_after_write = true;
+        let res = rig.call("battery_set_enabled", vec![json!(true)]).await;
+        assert_eq!(res["ok"], json!(false));
+        assert_eq!(rig.current(), "Fast");
+        assert_eq!(rig.writes(), vec!["Long_Life", "Fast"]);
+        assert_eq!(res["state"]["managed"], json!(false));
+    });
+}
+
+#[test]
+fn stop_during_startup_repair_rolls_back_and_leaves_no_pending_recovery() {
+    run(async {
+        let rig = Rig::new();
+        assert_eq!(
+            rig.call("battery_set_enabled", vec![json!(true)]).await["ok"],
+            json!(true)
+        );
+        rig.externally_select("Fast");
+        let (start_op, stop) = rig.op(Kind::Start);
+        rig.faults.lock().unwrap().stop_after_write = Some(("Long_Life".into(), stop));
+        let err = rig.module.start(start_op).await.unwrap_err();
+        assert_eq!(err.name(), STOPPED);
+        let writes = rig.writes();
+        assert_eq!(&writes[writes.len() - 2..], &["Long_Life", "Fast"]);
+        assert_eq!(rig.current(), "Fast");
+        let saved: Value =
+            serde_json::from_str(&std::fs::read_to_string(rig.settings_path()).unwrap()).unwrap();
+        assert!(saved.get("pending").is_none());
+    });
+}
+
+#[test]
+fn release_restores_fast_only_while_own_setting_is_active() {
+    run(async {
+        let rig = Rig::new();
+        rig.call("battery_set_enabled", vec![json!(true)]).await;
+        let res = rig.call("battery_release_control", vec![]).await;
+        assert_eq!(res["ok"], json!(true));
+        assert_eq!(rig.current(), "Fast");
+        assert_eq!(res["state"]["managed"], json!(false));
+
+        rig.call("battery_set_enabled", vec![json!(true)]).await;
+        rig.externally_select("Standard");
+        let before = rig.writes().len();
+        let res = rig.call("battery_release_control", vec![]).await;
+        assert_eq!(res["ok"], json!(true));
+        assert_eq!(rig.current(), "Standard");
+        assert_eq!(rig.writes().len(), before);
+        assert_eq!(res["state"]["managed"], json!(false));
+    });
+}
+
+#[test]
+fn unload_keeps_mode_and_uninstall_restores_baseline_keeping_choice() {
+    run(async {
+        let rig = Rig::new();
+        rig.call("battery_set_enabled", vec![json!(true)]).await;
+        rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+        rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+        assert_eq!(rig.current(), "Long_Life");
+        rig.module.uninstall(rig.op(Kind::Cleanup).0).await.unwrap();
+        assert_eq!(rig.current(), "Fast");
+
+        // Fresh module after update reapplies saved choice with baseline intact.
+        let updated = Battery::with_sysfs(rig.module.sysfs.clone());
+        updated.start(rig.op(Kind::Start).0).await.unwrap();
+        assert_eq!(rig.current(), "Long_Life");
+        let st = updated
+            .call(rig.op(Kind::Work).0, "battery_get_status", vec![])
+            .await
+            .unwrap()["state"]
+            .clone();
+        assert_eq!(st["managed"], json!(true));
+        assert_eq!(st["requested_enabled"], json!(true));
+        assert_eq!(st["baseline"], json!("Fast"));
+        updated.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+    });
+}
+
+#[test]
+fn mode_conflict_reset_restores_saved_choice_and_refuses_when_readable() {
+    run(async {
+        let rig = Rig::new();
+        rig.call("battery_set_enabled", vec![json!(true)]).await;
+        rig.faults.lock().unwrap().conflict = true;
+        rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+
+        let status = rig.call("battery_get_status", vec![]).await;
+        assert_eq!(status["ok"], json!(false));
+        assert_eq!(status["state"]["supported"], json!(false));
+        assert_eq!(status["state"]["mode_conflict"], json!(true));
+        assert_eq!(status["state"]["reason"], json!(MODE_CONFLICT));
+        assert_eq!(rig.writes(), vec!["Long_Life"]);
+
+        let res = rig.call("battery_reset_charging_mode", vec![]).await;
+        assert_eq!(res["ok"], json!(true));
+        assert_eq!(rig.writes(), vec!["Long_Life", "Standard", "Long_Life"]);
+        assert_eq!(res["state"]["mode_conflict"], json!(false));
+        assert_eq!(res["state"]["enabled"], json!(true));
+        assert_eq!(res["state"]["error"], json!(""));
+
+        let refused = rig.call("battery_reset_charging_mode", vec![]).await;
+        assert_eq!(refused["ok"], json!(false));
+        assert!(refused["error"].as_str().unwrap().contains("can be read"));
+        rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+    });
+}
+
+#[test]
+fn release_in_mode_conflict_clears_conflict_and_restores_baseline() {
+    run(async {
+        let rig = Rig::new();
+        rig.call("battery_set_enabled", vec![json!(true)]).await;
+        rig.faults.lock().unwrap().conflict = true;
+
+        // Disabling the module (withdraw) during ModeConflict must clear the conflict
+        // with Standard, restore the baseline (Fast), and release ownership cleanly.
+        rig.module.withdraw(rig.op(Kind::Cleanup).0).await.unwrap();
+        assert_eq!(rig.writes(), vec!["Long_Life", "Standard", "Fast"]);
+        assert_eq!(rig.current(), "Fast");
+        let st = rig.call("battery_get_status", vec![]).await;
+        assert_eq!(st["ok"], json!(true));
+        assert_eq!(st["state"]["managed"], json!(false));
+        assert_eq!(st["state"]["mode_conflict"], json!(false));
+    });
+}
+
+#[test]
+fn uninstall_in_mode_conflict_clears_conflict_and_keeps_choice() {
+    run(async {
+        let rig = Rig::new();
+        rig.call("battery_set_enabled", vec![json!(true)]).await;
+        rig.faults.lock().unwrap().conflict = true;
+
+        rig.module.uninstall(rig.op(Kind::Cleanup).0).await.unwrap();
+        assert_eq!(rig.writes(), vec!["Long_Life", "Standard", "Fast"]);
+        assert_eq!(rig.current(), "Fast");
+        let st = rig.call("battery_get_status", vec![]).await;
+        assert_eq!(st["ok"], json!(true));
+        assert_eq!(st["state"]["managed"], json!(true));
+        assert_eq!(st["state"]["requested_enabled"], json!(true));
+    });
+}
+
+#[test]
+fn applicable_stays_true_on_go1_and_gos_during_mode_conflict() {
+    run(async {
+        for model in ["83E1", "83L3"] {
+            let rig = Rig::for_dmi(&[("sys_vendor", "LENOVO"), ("product_name", model)]);
+            let device = Device::detect(&rig.env.root);
+            rig.faults.lock().unwrap().conflict = true;
+            assert!(
+                rig.module.applicable(&rig.env, &device).await.unwrap(),
+                "model {model} should stay applicable during ModeConflict"
+            );
+
+            // Without charge_types at all, Go 1 / Go S hides the module.
+            rig.faults.lock().unwrap().conflict = false;
+            std::fs::remove_file(&rig.charge_types).unwrap();
+            assert!(!rig.module.applicable(&rig.env, &device).await.unwrap());
+        }
+    });
+}
+
+#[test]
+fn monitor_retries_after_wake_and_backs_off_on_persistent_error() {
+    run(async {
+        let rig = Rig::new();
+        rig.call("battery_set_enabled", vec![json!(true)]).await;
+        rig.externally_select("Standard");
+        rig.faults.lock().unwrap().fail_detect_count = 1;
+
+        rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+        assert_eq!(rig.current(), "Standard");
+        assert!(rig.module.worker().has_error());
+
+        // Failed startup retries within 5 s (not 60 s).
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        tokio::task::yield_now().await;
+        rig.env.shared.drain(Name::Battery).await;
+        tokio::task::yield_now().await;
+        assert_eq!(rig.current(), "Long_Life");
+        assert!(!rig.module.worker().has_error());
+
+        // Simulate suspend/resume: immediate repair on next 5 s tick.
+        rig.externally_select("Standard");
+        rig.env.clock.sleep_until(Some(Duration::from_secs(20)));
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        tokio::task::yield_now().await;
+        rig.env.shared.drain(Name::Battery).await;
+        tokio::task::yield_now().await;
+        assert_eq!(rig.current(), "Long_Life");
+
+        rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+    });
+}
+
+#[test]
+fn device_detection_and_validation_edge_cases() {
+    run(async {
+        let rig = Rig::new();
+        // Controller batteries with scope=Device are ignored.
+        make_battery(&rig.scratch, "hid-controller", Some("Device"));
+        make_battery(&rig.scratch, "BAT2", Some("Device"));
+        assert_eq!(
+            rig.call("battery_get_status", vec![]).await["state"]["supported"],
+            json!(true)
+        );
+
+        // Second system battery causes ambiguity.
+        make_battery(&rig.scratch, "BAT1", Some("System"));
+        let res = rig.call("battery_set_enabled", vec![json!(true)]).await;
+        assert_eq!(res["ok"], json!(false));
+        assert!(res["error"].as_str().unwrap().contains("More than one"));
+        std::fs::remove_dir_all(rig.scratch.0.join("sys/class/power_supply/BAT1")).unwrap();
+
+        // Read-only attribute is rejected.
+        rig.faults.lock().unwrap().read_only = true;
+        let st = rig.call("battery_get_status", vec![]).await["state"].clone();
+        assert_eq!(st["supported"], json!(false));
+        assert!(st["reason"].as_str().unwrap().contains("read-only"));
+        rig.faults.lock().unwrap().read_only = false;
+
+        // Non-boolean input is rejected without writing.
+        for bad in [json!(1), json!("true"), Value::Null, json!({})] {
+            let res = rig.call("battery_set_enabled", vec![bad]).await;
+            assert_eq!(res["ok"], json!(false));
+        }
+        assert!(rig.writes().is_empty());
+    });
+}
+
+#[test]
+fn pending_recovery_and_third_mode_preservation() {
+    run(async {
+        let rig = Rig::new();
+        std::fs::create_dir_all(&rig.env.settings).unwrap();
+        // Simulate a crash after hardware write (Long_Life written, previous was unmanaged).
+        let journal = json!({
+            "pending": {
+                "version": 1,
+                "before_mode": "Fast",
+                "target": "Long_Life",
+                "previous": {},
+            }
+        });
+        std::fs::write(rig.settings_path(), journal.to_string()).unwrap();
+        rig.externally_select("Long_Life");
+
+        // Status read never recovers.
+        let st = rig.call("battery_get_status", vec![]).await;
+        assert_eq!(st["ok"], json!(false));
+        assert_eq!(st["state"]["recovery_pending"], json!(true));
+        assert_eq!(rig.current(), "Long_Life");
+        assert!(rig.writes().is_empty());
+
+        // Start recovers hardware to Fast and clears pending.
+        rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+        assert_eq!(rig.current(), "Fast");
+        let saved: Value =
+            serde_json::from_str(&std::fs::read_to_string(rig.settings_path()).unwrap()).unwrap();
+        assert!(saved.get("pending").is_none());
+        rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+
+        // If a third mode was selected externally, recovery keeps it without writing.
+        std::fs::write(rig.settings_path(), journal.to_string()).unwrap();
+        rig.externally_select("Standard");
+        let writes_before = rig.writes().len();
+        let fresh = Battery::with_sysfs(rig.module.sysfs.clone());
+        fresh.start(rig.op(Kind::Start).0).await.unwrap();
+        assert_eq!(rig.current(), "Standard");
+        assert_eq!(rig.writes().len(), writes_before);
+        fresh.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+    });
+}
+
+#[test]
+fn resume_and_restore_round_trip() {
+    run(async {
+        let rig = Rig::new();
+        rig.call("battery_set_enabled", vec![json!(true)]).await;
+        let saved = rig.module.resume(rig.op(Kind::Work).0).await.unwrap();
+        assert_eq!(saved.get("managed"), Some(&json!(true)));
+        assert_eq!(saved.get("enabled"), Some(&json!(true)));
+
+        rig.module.withdraw(rig.op(Kind::Cleanup).0).await.unwrap();
+        assert_eq!(rig.current(), "Fast");
+
+        rig.module
+            .restore(rig.op(Kind::Work).0, saved)
+            .await
+            .unwrap();
+        assert_eq!(rig.current(), "Long_Life");
+    });
+}
+
+#[test]
+fn unsafe_paths_outside_sysfs_and_directories_are_rejected() {
+    let rig = Rig::new();
+    let real = RealSysfs;
+    let dir = rig.scratch.0.join("sys/class/power_supply/BAT0");
+    assert!(real.read_attr(&rig.env.root, None, &dir).is_err());
+
+    let outside = rig.scratch.0.join("outside");
+    std::fs::write(&outside, "x").unwrap();
+    assert!(real.read_attr(&rig.env.root, None, &outside).is_err());
+}

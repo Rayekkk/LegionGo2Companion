@@ -49,11 +49,96 @@ def owners():
             if not rpc.startswith("_")]
 
 
+def battery_modes():
+    import support  # noqa: F401
+    import battery_backend
+
+    samples = [
+        "[Fast] Standard Long_Life",
+        "Fast [Standard] Long_Life",
+        "Fast Standard [Long_Life]",
+        "Standard [Long_Life]",
+        "[Standard] Long_Life\n",
+        "Standard Long_Life",
+        "[Fast] [Long_Life] Standard",
+        "[Standard] Fast",
+        "[Unknown] Standard Long_Life",
+        "[Standard] Standard Long_Life",
+        "[Fast Standard Long_Life",
+        "Fast] Standard Long_Life",
+        "",
+        "   ",
+        "[Standard] Long_Life 123",
+    ]
+    out = []
+    for raw in samples:
+        try:
+            options, active = battery_backend._parse_modes(raw)
+            out.append({"raw": raw, "ok": True, "options": options, "active": active})
+        except battery_backend.BatteryError as exc:
+            out.append({"raw": raw, "ok": False, "error": str(exc)})
+    return out
+
+
+def battery_states():
+    import support  # noqa: F401
+    import battery_backend
+
+    samples = [
+        battery_backend.DEFAULT_STATE,
+        {},
+        {"managed": False, "extra": 1},
+        {"managed": "no"},
+        [],
+        None,
+        {
+            "schema_version": 1, "managed": True, "requested_enabled": True,
+            "baseline": "Fast", "normal_mode": "Fast", "last_applied": "Long_Life",
+        },
+        {
+            "schema_version": 1, "managed": True, "requested_enabled": False,
+            "baseline": "Long_Life", "normal_mode": "Standard", "last_applied": "Standard",
+        },
+        {
+            "schema_version": 2, "managed": True, "requested_enabled": True,
+            "baseline": "Fast", "normal_mode": "Fast", "last_applied": "Long_Life",
+        },
+        {
+            "schema_version": True, "managed": True, "requested_enabled": True,
+            "baseline": "Fast", "normal_mode": "Fast", "last_applied": "Long_Life",
+        },
+        {
+            "schema_version": 1, "managed": True, "requested_enabled": 1,
+            "baseline": "Fast", "normal_mode": "Fast", "last_applied": "Long_Life",
+        },
+        {
+            "schema_version": 1, "managed": True, "requested_enabled": True,
+            "baseline": "Bypass", "normal_mode": "Fast", "last_applied": "Long_Life",
+        },
+        {
+            "schema_version": 1, "managed": True, "requested_enabled": True,
+            "baseline": "Fast", "normal_mode": "Long_Life", "last_applied": "Long_Life",
+        },
+        {
+            "schema_version": 1, "managed": True, "requested_enabled": True,
+            "baseline": "Fast", "normal_mode": "Fast", "last_applied": "Bypass",
+        },
+    ]
+    out = []
+    for raw in samples:
+        try:
+            state = battery_backend.Plugin._validated_state(raw)
+            out.append({"raw": raw, "ok": True, "state": state})
+        except battery_backend.BatteryError as exc:
+            out.append({"raw": raw, "ok": False, "error": str(exc)})
+    return out
+
+
 def main(reference):
     sys.dont_write_bytecode = True
     sys.path[:0] = [str(Path(reference, folder).resolve()) for folder in (".", "tests")]
     vectors = {"app_ids": app_ids(), "safe_texts": safe_texts(), "predecessors": predecessors(),
-               "owners": owners()}
+               "owners": owners(), "battery_modes": battery_modes(), "battery_states": battery_states()}
     target = Path(__file__).resolve().parents[1] / "backend/src/testdata/vectors.json"
     target.write_text(json.dumps(vectors, indent=1) + "\n", encoding="utf-8", newline="\n")
 

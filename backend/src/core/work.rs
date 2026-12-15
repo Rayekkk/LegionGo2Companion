@@ -242,6 +242,14 @@ impl Op {
         self.kind != Kind::Cleanup && self.stop.requested()
     }
 
+    /// For rolling back a half-finished hardware change: a stop does not refuse the restoration.
+    pub fn rollback(&self) -> Self {
+        Self {
+            kind: Kind::Cleanup,
+            ..self.clone()
+        }
+    }
+
     fn unpaused(&self) -> Result<(), Error> {
         let shared = &self.env.shared;
         let old = |began| began != shared.generation.load(Ordering::SeqCst);
