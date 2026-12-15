@@ -1,11 +1,12 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 
 import { ButtonItem, DropdownItem, DropdownOption, PanelSection, PanelSectionRow } from "@decky/ui";
 import { FC, useCallback, useEffect, useRef, useState } from "react";
 import { FirmwarePanel } from "./firmware";
 import { errorText, mutationQueue, rpc } from "./shared";
-import { detailsRows, infoRow, notify as toast, statusPlaceholder } from "./ui";
+import { detailsRows, infoRow, notify as toast, statusPlaceholder } from "@rayek/deckykit/frontend/ui";
 import { reportingText, SLEEP_DEFAULT, SLEEP_LABEL, SLEEP_TITLE, sleepChange, sleepNote, sleepOptions, sleepShown, sleepText,
   sleepValue, SOURCE_LABELS as sourceLabels, sourceLabel, sourceLocked, sourceNote, streamText, touchText,
   vectorText } from "../desktop/native/controller.mjs";

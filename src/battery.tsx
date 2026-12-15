@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 
 import { callable, useQuickAccessVisible } from "@decky/api";
@@ -9,9 +10,9 @@ import {
   ToggleField,
 } from "@decky/ui";
 import { FC, useCallback, useEffect, useRef, useState } from "react";
-import type { Result } from "./result";
+import type { Result } from "@rayek/deckykit/frontend/result";
 import { mutationQueue, rpc } from "./shared";
-import { detailsRows, infoRow, notify as toast, statusPlaceholder } from "./ui";
+import { detailsRows, infoRow, notify as toast, statusPlaceholder } from "@rayek/deckykit/frontend/ui";
 import { controllersText, levelText, protectionChecked, protectionLocked, protectionNote, RESET_DONE, RESET_LABEL, RESET_NOTE, resetShown } from "../desktop/native/battery.mjs";
 
 export interface BatteryStatus {

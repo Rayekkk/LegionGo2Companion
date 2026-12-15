@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Types of tdp.mjs for the Decky panel (the Desktop app imports the module from QML).
 export interface Tuning { spl: number; spptOff: number; fpptOff: number }
 export interface Caps { spl: number; sppt: number; fppt: number }

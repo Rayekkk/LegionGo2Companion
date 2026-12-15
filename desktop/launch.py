@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 # LegionGo2Companion managed Desktop launcher v1
 """Executes the native Qt app as the desktop user. No browser or root helper."""
 import ctypes

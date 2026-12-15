@@ -1,0 +1,710 @@
+{
+ "app_ids": [
+  {
+   "value": "0",
+   "id": "0",
+   "or_none": "0"
+  },
+  {
+   "value": "250900",
+   "id": "250900",
+   "or_none": "250900"
+  },
+  {
+   "value": 250900,
+   "id": "250900",
+   "or_none": "250900"
+  },
+  {
+   "value": 0,
+   "id": "0",
+   "or_none": "0"
+  },
+  {
+   "value": -5,
+   "id": "-5",
+   "or_none": "-5"
+  },
+  {
+   "value": "my_game-1.2",
+   "id": "my_game-1.2",
+   "or_none": "my_game-1.2"
+  },
+  {
+   "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "or_none": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+   "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "id": null,
+   "or_none": null
+  },
+  {
+   "value": "",
+   "id": null,
+   "or_none": ""
+  },
+  {
+   "value": null,
+   "id": null,
+   "or_none": ""
+  },
+  {
+   "value": true,
+   "id": null,
+   "or_none": null
+  },
+  {
+   "value": 1.5,
+   "id": null,
+   "or_none": null
+  },
+  {
+   "value": "a b",
+   "id": null,
+   "or_none": null
+  },
+  {
+   "value": "a\n",
+   "id": null,
+   "or_none": null
+  },
+  {
+   "value": "\u017c",
+   "id": null,
+   "or_none": null
+  },
+  {
+   "value": "../x",
+   "id": null,
+   "or_none": null
+  },
+  {
+   "value": [],
+   "id": null,
+   "or_none": null
+  },
+  {
+   "value": {},
+   "id": null,
+   "or_none": null
+  }
+ ],
+ "safe_texts": [
+  {
+   "text": "plain",
+   "limit": 256,
+   "safe": "plain"
+  },
+  {
+   "text": "plain",
+   "limit": 12,
+   "safe": "plain"
+  },
+  {
+   "text": "see https://example.org/a?b=c now",
+   "limit": 256,
+   "safe": "see [url] now"
+  },
+  {
+   "text": "see https://example.org/a?b=c now",
+   "limit": 12,
+   "safe": "see [url] no"
+  },
+  {
+   "text": "HTTP://X.Y",
+   "limit": 256,
+   "safe": "[url]"
+  },
+  {
+   "text": "HTTP://X.Y",
+   "limit": 12,
+   "safe": "[url]"
+  },
+  {
+   "text": "Bearer abc.def rest",
+   "limit": 256,
+   "safe": "Bearer [redacted] rest"
+  },
+  {
+   "text": "Bearer abc.def rest",
+   "limit": 12,
+   "safe": "Bearer [reda"
+  },
+  {
+   "text": "password: hunter2 and more",
+   "limit": 256,
+   "safe": "password=[redacted]"
+  },
+  {
+   "text": "password: hunter2 and more",
+   "limit": 12,
+   "safe": "password=[re"
+  },
+  {
+   "text": "Token=abc\nnext line",
+   "limit": 256,
+   "safe": "Token=[redacted] next line"
+  },
+  {
+   "text": "Token=abc\nnext line",
+   "limit": 12,
+   "safe": "Token=[redac"
+  },
+  {
+   "text": "app_id=123",
+   "limit": 256,
+   "safe": "app_id=[redacted]"
+  },
+  {
+   "text": "app_id=123",
+   "limit": 12,
+   "safe": "app_id=[reda"
+  },
+  {
+   "text": "appid : 7",
+   "limit": 256,
+   "safe": "appid=[redacted]"
+  },
+  {
+   "text": "appid : 7",
+   "limit": 12,
+   "safe": "appid=[redac"
+  },
+  {
+   "text": "my ssid is",
+   "limit": 256,
+   "safe": "my ssid is"
+  },
+  {
+   "text": "my ssid is",
+   "limit": 12,
+   "safe": "my ssid is"
+  },
+  {
+   "text": "SERIAL=1",
+   "limit": 256,
+   "safe": "SERIAL=[redacted]"
+  },
+  {
+   "text": "SERIAL=1",
+   "limit": 12,
+   "safe": "SERIAL=[reda"
+  },
+  {
+   "text": "/home/deck/x y",
+   "limit": 256,
+   "safe": "[private-path] y"
+  },
+  {
+   "text": "/home/deck/x y",
+   "limit": 12,
+   "safe": "[private-pat"
+  },
+  {
+   "text": "/root/a 'b'",
+   "limit": 256,
+   "safe": "[private-path] 'b'"
+  },
+  {
+   "text": "/root/a 'b'",
+   "limit": 12,
+   "safe": "[private-pat"
+  },
+  {
+   "text": "/Users/me/file",
+   "limit": 256,
+   "safe": "[private-path]"
+  },
+  {
+   "text": "/Users/me/file",
+   "limit": 12,
+   "safe": "[private-pat"
+  },
+  {
+   "text": "C:\\Users\\me\\a.txt",
+   "limit": 256,
+   "safe": "[private-path]"
+  },
+  {
+   "text": "C:\\Users\\me\\a.txt",
+   "limit": 12,
+   "safe": "[private-pat"
+  },
+  {
+   "text": "d:/x/y",
+   "limit": 256,
+   "safe": "[private-path]"
+  },
+  {
+   "text": "d:/x/y",
+   "limit": 12,
+   "safe": "[private-pat"
+  },
+  {
+   "text": "/var/lib/x",
+   "limit": 256,
+   "safe": "/var/lib/x"
+  },
+  {
+   "text": "/var/lib/x",
+   "limit": 12,
+   "safe": "/var/lib/x"
+  },
+  {
+   "text": "10.0.0.1 and 1.2.3",
+   "limit": 256,
+   "safe": "[address] and 1.2.3"
+  },
+  {
+   "text": "10.0.0.1 and 1.2.3",
+   "limit": 12,
+   "safe": "[address] an"
+  },
+  {
+   "text": "1.2.3.4.5",
+   "limit": 256,
+   "safe": "[address].5"
+  },
+  {
+   "text": "1.2.3.4.5",
+   "limit": 12,
+   "safe": "[address].5"
+  },
+  {
+   "text": "0123abcd-0123-0123-0123-0123456789ab",
+   "limit": 256,
+   "safe": "[id]"
+  },
+  {
+   "text": "0123abcd-0123-0123-0123-0123456789ab",
+   "limit": 12,
+   "safe": "[id]"
+  },
+  {
+   "text": "x0123abcd-0123-0123-0123-0123456789ab",
+   "limit": 256,
+   "safe": "x0123abcd-0123-0123-0123-0123456789ab"
+  },
+  {
+   "text": "x0123abcd-0123-0123-0123-0123456789ab",
+   "limit": 12,
+   "safe": "x0123abcd-01"
+  },
+  {
+   "text": "a\u0000b\u001fc\u007fd\u009fe",
+   "limit": 256,
+   "safe": "a b c d e"
+  },
+  {
+   "text": "a\u0000b\u001fc\u007fd\u009fe",
+   "limit": 12,
+   "safe": "a b c d e"
+  },
+  {
+   "text": "\u017c\u00f3\u0142w \ud83d\udc22 end",
+   "limit": 256,
+   "safe": "\u017c\u00f3\u0142w \ud83d\udc22 end"
+  },
+  {
+   "text": "\u017c\u00f3\u0142w \ud83d\udc22 end",
+   "limit": 12,
+   "safe": "\u017c\u00f3\u0142w \ud83d\udc22 end"
+  },
+  {
+   "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "limit": 256,
+   "safe": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+   "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "limit": 12,
+   "safe": "aaaaaaaaaaaa"
+  },
+  {
+   "text": "/home/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "limit": 256,
+   "safe": "[private-path]"
+  },
+  {
+   "text": "/home/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "limit": 12,
+   "safe": "[private-pat"
+  },
+  {
+   "text": "",
+   "limit": 256,
+   "safe": ""
+  },
+  {
+   "text": "",
+   "limit": 12,
+   "safe": ""
+  }
+ ],
+ "predecessors": [
+  {
+   "name": "LeGoTDP",
+   "plugin": "LeGoTDP"
+  },
+  {
+   "name": "lego_tdp",
+   "plugin": "LeGoTDP"
+  },
+  {
+   "name": "LEGO TDP",
+   "plugin": "LeGoTDP"
+  },
+  {
+   "name": "LeGo Vibe Control",
+   "plugin": "LeGo Vibe Control"
+  },
+  {
+   "name": "LeGo2 Brightness-Fix",
+   "plugin": "LeGo2 Brightness Fix"
+  },
+  {
+   "name": "LeGo2BrightnessFix.old",
+   "plugin": null
+  },
+  {
+   "name": "Legion Go 2 Companion",
+   "plugin": null
+  },
+  {
+   "name": "TDP",
+   "plugin": null
+  },
+  {
+   "name": "",
+   "plugin": null
+  },
+  {
+   "name": "\uff2ceGoTDP",
+   "plugin": null
+  }
+ ],
+ "owners": [
+  {
+   "rpc": "apply_tdp",
+   "module": "tdp"
+  },
+  {
+   "rpc": "battery_get_controller_levels",
+   "module": "battery"
+  },
+  {
+   "rpc": "battery_get_status",
+   "module": "battery"
+  },
+  {
+   "rpc": "battery_release_control",
+   "module": "battery"
+  },
+  {
+   "rpc": "battery_reset_charging_mode",
+   "module": "battery"
+  },
+  {
+   "rpc": "battery_set_enabled",
+   "module": "battery"
+  },
+  {
+   "rpc": "controller_get_diagnostics",
+   "module": "controller"
+  },
+  {
+   "rpc": "controller_get_status",
+   "module": "controller"
+  },
+  {
+   "rpc": "controller_release_control",
+   "module": "controller"
+  },
+  {
+   "rpc": "controller_set_gyro_source",
+   "module": "controller"
+  },
+  {
+   "rpc": "controller_set_sleep_time",
+   "module": "controller"
+  },
+  {
+   "rpc": "controller_start_diagnostics",
+   "module": "controller"
+  },
+  {
+   "rpc": "controller_stop_diagnostics",
+   "module": "controller"
+  },
+  {
+   "rpc": "delete_game_profile",
+   "module": "tdp"
+  },
+  {
+   "rpc": "display_get_state",
+   "module": "display"
+  },
+  {
+   "rpc": "display_set_edid_fix",
+   "module": "display"
+  },
+  {
+   "rpc": "fan_get_state",
+   "module": "fan"
+  },
+  {
+   "rpc": "fan_save_assignment_mode",
+   "module": "fan"
+  },
+  {
+   "rpc": "fan_save_curve",
+   "module": "fan"
+  },
+  {
+   "rpc": "fan_save_unit",
+   "module": "fan"
+  },
+  {
+   "rpc": "fan_set_enabled",
+   "module": "fan"
+  },
+  {
+   "rpc": "firmware_check",
+   "module": null
+  },
+  {
+   "rpc": "firmware_download",
+   "module": null
+  },
+  {
+   "rpc": "firmware_get_status",
+   "module": null
+  },
+  {
+   "rpc": "firmware_install",
+   "module": null
+  },
+  {
+   "rpc": "get_caps",
+   "module": "tdp"
+  },
+  {
+   "rpc": "get_cpu_power_controls",
+   "module": "tdp"
+  },
+  {
+   "rpc": "get_extras_unlocked",
+   "module": "tdp"
+  },
+  {
+   "rpc": "get_game_profile",
+   "module": "tdp"
+  },
+  {
+   "rpc": "get_power_source",
+   "module": "tdp"
+  },
+  {
+   "rpc": "get_settings",
+   "module": "tdp"
+  },
+  {
+   "rpc": "get_tdp_info",
+   "module": "tdp"
+  },
+  {
+   "rpc": "get_version",
+   "module": null
+  },
+  {
+   "rpc": "is_ready",
+   "module": "tdp"
+  },
+  {
+   "rpc": "list_game_profiles",
+   "module": "tdp"
+  },
+  {
+   "rpc": "modules_set_enabled",
+   "module": null
+  },
+  {
+   "rpc": "reapply",
+   "module": "tdp"
+  },
+  {
+   "rpc": "remap_get_status",
+   "module": "remap"
+  },
+  {
+   "rpc": "remap_restore_defaults",
+   "module": "remap"
+  },
+  {
+   "rpc": "remap_set_action",
+   "module": "remap"
+  },
+  {
+   "rpc": "remap_set_enabled",
+   "module": "remap"
+  },
+  {
+   "rpc": "retry_extras",
+   "module": "tdp"
+  },
+  {
+   "rpc": "rgb_get_status",
+   "module": "rgb"
+  },
+  {
+   "rpc": "rgb_restore_original",
+   "module": "rgb"
+  },
+  {
+   "rpc": "rgb_set_brightness",
+   "module": "rgb"
+  },
+  {
+   "rpc": "rgb_set_color",
+   "module": "rgb"
+  },
+  {
+   "rpc": "rgb_set_control_enabled",
+   "module": "rgb"
+  },
+  {
+   "rpc": "rgb_set_effect",
+   "module": "rgb"
+  },
+  {
+   "rpc": "rgb_set_power_led",
+   "module": "rgb"
+  },
+  {
+   "rpc": "rgb_set_rings_enabled",
+   "module": "rgb"
+  },
+  {
+   "rpc": "rgb_set_speed",
+   "module": "rgb"
+  },
+  {
+   "rpc": "save_device_report",
+   "module": null
+  },
+  {
+   "rpc": "set_active_app",
+   "module": "tdp"
+  },
+  {
+   "rpc": "set_advanced_tdp_control",
+   "module": "tdp"
+  },
+  {
+   "rpc": "set_cpu_boost",
+   "module": "tdp"
+  },
+  {
+   "rpc": "set_epp",
+   "module": "tdp"
+  },
+  {
+   "rpc": "set_extras_unlocked",
+   "module": "tdp"
+  },
+  {
+   "rpc": "set_game_ac_profile",
+   "module": "tdp"
+  },
+  {
+   "rpc": "set_game_profile_active",
+   "module": "tdp"
+  },
+  {
+   "rpc": "set_panel_active",
+   "module": "tdp"
+  },
+  {
+   "rpc": "set_plugin_enabled",
+   "module": "tdp"
+  },
+  {
+   "rpc": "set_separate_battery_presets",
+   "module": "tdp"
+  },
+  {
+   "rpc": "updates_check",
+   "module": null
+  },
+  {
+   "rpc": "updates_download",
+   "module": null
+  },
+  {
+   "rpc": "vibe_get_capabilities",
+   "module": "vibration"
+  },
+  {
+   "rpc": "vibe_get_driver_status",
+   "module": "vibration"
+  },
+  {
+   "rpc": "vibe_get_settings",
+   "module": "vibration"
+  },
+  {
+   "rpc": "vibe_is_ready",
+   "module": "vibration"
+  },
+  {
+   "rpc": "vibe_reapply",
+   "module": "vibration"
+  },
+  {
+   "rpc": "vibe_reset_to_default",
+   "module": "vibration"
+  },
+  {
+   "rpc": "vibe_set_active_app",
+   "module": "vibration"
+  },
+  {
+   "rpc": "vibe_set_intensity",
+   "module": "vibration"
+  },
+  {
+   "rpc": "vibe_set_profile_overwrite",
+   "module": "vibration"
+  },
+  {
+   "rpc": "vibe_set_rumble_mode",
+   "module": "vibration"
+  },
+  {
+   "rpc": "vibe_set_touchpad_enabled",
+   "module": "vibration"
+  },
+  {
+   "rpc": "vibe_set_touchpad_intensity",
+   "module": "vibration"
+  },
+  {
+   "rpc": "vibe_test_vibration",
+   "module": "vibration"
+  },
+  {
+   "rpc": "wifi_get_status",
+   "module": "wifi"
+  },
+  {
+   "rpc": "wifi_rescan_and_reconnect",
+   "module": "wifi"
+  },
+  {
+   "rpc": "wifi_set_band_policy",
+   "module": "wifi"
+  }
+ ]
+}

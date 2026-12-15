@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 // https://github.com/Rayekkk/LeGo2BrightnessFix
 
@@ -6,7 +7,7 @@ import { useQuickAccessVisible } from "@decky/api";
 import { PanelSection, PanelSectionRow, ToggleField } from "@decky/ui";
 import { FC, useCallback, useEffect, useRef, useState } from "react";
 import { rpc } from "./shared";
-import { detailsRows, infoRow, statusPlaceholder } from "./ui";
+import { detailsRows, infoRow, statusPlaceholder } from "@rayek/deckykit/frontend/ui";
 import { EDID_FIX_LABEL, EDID_FIX_NOTE, edidStatus, steamosNotice } from "../desktop/native/display.mjs";
 
 interface State {

@@ -1,11 +1,12 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 import { useQuickAccessVisible } from "@decky/api";
 import { ButtonItem, PanelSection, PanelSectionRow, ToggleField, Focusable, GamepadButton,
   DropdownItem, Dropdown, DialogBody, DialogLabel, DialogFooter, DialogButton, showModal, Spinner } from "@decky/ui";
 import { FC, useEffect, useRef, useState } from "react";
-import { CurveAxes, CurveDialog, CurveGraph as Graph, curveLayout, type CurveLayout, type CurveSize, type Point } from "./curve";
+import { CurveAxes, CurveDialog, CurveGraph as Graph, curveLayout, type CurveLayout, type CurveSize, type Point } from "@rayek/deckykit/frontend/curve";
 import { errorText, rpc } from "./shared";
-import { colors, infoRow, notify as toast } from "./ui";
+import { colors, infoRow, notify as toast } from "@rayek/deckykit/frontend/ui";
 import { canTakeOver, curveName as title, editPoint, fanStatus, nudgeSpeed, pointText, saveLabel, speedText,
   TAKE_OVER_NOTE } from "../desktop/native/fan.mjs";
 import { FAN_BETA_TEXT } from "../desktop/native/modules.mjs";

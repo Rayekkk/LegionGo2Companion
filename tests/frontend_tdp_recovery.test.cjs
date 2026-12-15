@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Exercise the real TDP page with delayed responses and game/visibility changes.
 const { assert, run, settle: wait, mount: load, find, label: field, button, component, nodes } = require('./legion_harness.cjs');
 const settle = () => wait(24);

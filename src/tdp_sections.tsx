@@ -1,10 +1,11 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 // https://github.com/Rayekkk/LeGoTDP
 // TDP page: its sections.
 
 import { ButtonItem, DropdownItem, PanelSection, PanelSectionRow, SliderField, ToggleField } from "@decky/ui";
-import { confirmAction, detailsRows, infoRow } from "./ui";
+import { confirmAction, detailsRows, infoRow } from "@rayek/deckykit/frontend/ui";
 import {
   absolute, BATTERY_PRESETS_LABEL, BATTERY_PRESETS_NOTE, extrasConfirm, extrasNote, extrasShown, FALLBACK_MAX,
   fromAbsolute, helperRetryShown, limitsText, normalise, offsetMax, powerSummary, PRESET_LABELS, PRESET_ORDER,

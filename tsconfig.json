@@ -12,5 +12,5 @@
     "skipLibCheck": true,
     "outDir": "dist"
   },
-  "include": ["src"]
+  "include": ["src", "node_modules/@rayek/deckykit/frontend/steam.d.ts"]
 }

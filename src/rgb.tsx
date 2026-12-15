@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 
 import { callable, useQuickAccessVisible } from "@decky/api";
@@ -12,10 +13,10 @@ import {
   ToggleField,
 } from "@decky/ui";
 import { FC, useCallback, useEffect, useRef, useState } from "react";
-import type { Result } from "./result";
+import type { Result } from "@rayek/deckykit/frontend/result";
 import { mutationQueue, rpc } from "./shared";
-import { SLIDER_TRACK } from "./steamInternals";
-import { infoRow, notify as toast, statusPlaceholder } from "./ui";
+import { SLIDER_TRACK } from "@rayek/deckykit/frontend/steamInternals";
+import { infoRow, notify as toast, statusPlaceholder } from "@rayek/deckykit/frontend/ui";
 import { controlNote, effectsEditable, POWER_LED_BETA_TEXT, powerChecked as powerShown, powerNote, RESTORE_NOTE, ringsNote, SPEEDS, speedStep,
   usesColor as colorEffect, usesSpeed as speedEffect } from "../desktop/native/rgb.mjs";
 

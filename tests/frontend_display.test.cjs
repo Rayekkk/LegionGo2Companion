@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 const { assert, run, settle, find, findButton, harness, display } = require('./legion_page_harness.cjs');
 run(async () => {
   {

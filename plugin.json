@@ -7,7 +7,13 @@
   "api_version": 1,
   "main": "main.py",
   "bin": "dist/index.js",
-  "version": "2.5.0",
+  "decky_reloaded": {
+    "backend": {
+      "x86_64": "bin/backend-x86_64"
+    },
+    "protocol": 1
+  },
+  "version": "3.0.0",
   "publish": {
     "tags": [
       "root",

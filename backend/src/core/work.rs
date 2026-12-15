@@ -1,0 +1,543 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
+
+//! What every piece of a module's work carries ([`Op`]): the stop signal, the controllers' pause, the two hardware
+//! locks and the count of running threads.
+
+use std::future::Future;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use dk::Error;
+use tokio::sync::Notify;
+use tokio::task::JoinHandle;
+
+use super::{Env, Name};
+use crate::diag::{Diag, Event};
+
+/// The class of work a stop ended early; it is no failure.
+pub const STOPPED: &str = "StartStopped";
+/// The class of a call refused during controller maintenance.
+pub const PAUSED: &str = "ControllerPaused";
+/// The text for it.
+pub const PAUSED_TEXT: &str = "Controller operations are paused for firmware maintenance.";
+/// The longest wait for a hardware lock: far beyond the few seconds one slow firmware call takes.
+const LOCK_LIMIT: Duration = Duration::from_secs(30);
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A signal given once: the plugin stops, or a module's work has to end.
+#[derive(Clone, Default)]
+pub struct Stop(Arc<StopState>);
+
+#[derive(Default)]
+struct StopState {
+    on: Mutex<bool>,
+    changed: Condvar,
+    notify: Notify,
+}
+
+impl Stop {
+    /// Give it.
+    pub fn request(&self) {
+        *lock(&self.0.on) = true;
+        self.0.changed.notify_all();
+        self.0.notify.notify_waiters();
+    }
+
+    /// Whether it was given.
+    pub fn requested(&self) -> bool {
+        *lock(&self.0.on)
+    }
+
+    /// Until it is given.
+    pub async fn wait(&self) {
+        loop {
+            let mut notified = std::pin::pin!(self.0.notify.notified());
+            notified.as_mut().enable();
+            if self.requested() {
+                return;
+            }
+            notified.await;
+        }
+    }
+
+    /// In a thread: sleep this long, or until it is given (then `true`).
+    pub fn sleep(&self, time: Duration) -> bool {
+        let wait = self
+            .0
+            .changed
+            .wait_timeout_while(lock(&self.0.on), time, |on| !*on);
+        *wait.unwrap_or_else(|e| e.into_inner()).0
+    }
+}
+
+/// A lock for threads whose wait ends.
+#[derive(Default)]
+struct Gate {
+    busy: Mutex<bool>,
+    freed: Condvar,
+}
+
+/// A hardware lock held; dropping it frees it.
+#[must_use]
+pub struct Held<'a>(&'a Gate);
+
+impl Gate {
+    fn enter(&self, limit: Duration) -> Result<Held<'_>, Error> {
+        let (mut busy, _) = self
+            .freed
+            .wait_timeout_while(lock(&self.busy), limit, |busy| *busy)
+            .unwrap_or_else(|e| e.into_inner());
+        if *busy {
+            return Err(Error::new(
+                "HardwareBusy",
+                "The hardware did not answer in time. Try again.",
+            )
+            .into_refusal());
+        }
+        *busy = true;
+        Ok(Held(self))
+    }
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        *lock(&self.0.busy) = false;
+        self.0.freed.notify_one();
+    }
+}
+
+/// How many threads work for a module.
+#[derive(Default)]
+struct Running {
+    count: AtomicUsize,
+    ended: Notify,
+}
+
+/// What all modules share; part of [`Env`].
+#[derive(Default)]
+pub struct Shared {
+    firmware: Gate,
+    controller: Gate,
+    paused: AtomicBool,
+    /// Grows with each pause: work that began before one cannot go on after it.
+    generation: AtomicU64,
+    running: [Running; Name::ALL.len()],
+}
+
+impl Shared {
+    /// Whether the controllers are in maintenance (fwupd may be writing them).
+    pub fn paused(&self) -> bool {
+        self.paused.load(Ordering::SeqCst)
+    }
+
+    /// Close the controller modules' admission; `false`: it is closed already.
+    pub fn pause(&self) -> bool {
+        let first = !self.paused.swap(true, Ordering::SeqCst);
+        if first {
+            self.generation.fetch_add(1, Ordering::SeqCst);
+        }
+        first
+    }
+
+    /// Open it again.
+    pub fn resume(&self) {
+        self.paused.store(false, Ordering::SeqCst);
+    }
+
+    /// Until no thread works for the module.
+    pub async fn drain(&self, module: Name) {
+        let running = &self.running[module as usize];
+        loop {
+            let mut ended = std::pin::pin!(running.ended.notified());
+            ended.as_mut().enable();
+            if running.count.load(Ordering::SeqCst) == 0 {
+                return;
+            }
+            ended.await;
+        }
+    }
+}
+
+/// One thread counted in [`Shared::running`] until it ends, also when nobody waits for it any more.
+struct Counted(Arc<Shared>, Name);
+
+impl Counted {
+    fn new(shared: &Arc<Shared>, module: Name) -> Self {
+        let running = &shared.running[module as usize];
+        running.count.fetch_add(1, Ordering::SeqCst);
+        Self(shared.clone(), module)
+    }
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        let running = &self.0.running[self.1 as usize];
+        running.count.fetch_sub(1, Ordering::SeqCst);
+        running.ended.notify_waiters();
+    }
+}
+
+/// Why a piece of work runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// The module's start: after a stop it makes no further firmware call.
+    Start,
+    /// A call, a restored choice or a monitor: a stop ends it at its next [`Op::check`].
+    Work,
+    /// Giving the hardware back: a stop does not end it.
+    Cleanup,
+}
+
+/// One piece of a module's work: pass it (or a clone) to everything that touches the hardware.
+#[derive(Clone)]
+pub struct Op {
+    /// The module it works for.
+    pub module: Name,
+    /// Paths, clock, settings folder.
+    pub env: Env,
+    /// The log, with the RPC this belongs to.
+    pub diag: Diag,
+    kind: Kind,
+    stop: Stop,
+    /// The controllers' generation it began in; `None`: the one at each check (monitors, cleanups).
+    generation: Option<u64>,
+}
+
+impl Op {
+    pub(super) fn new(env: &Env, module: Name, kind: Kind, stop: &Stop) -> Self {
+        let generation = match module.is_controller() && kind == Kind::Work {
+            true => Some(env.shared.generation.load(Ordering::SeqCst)),
+            false => None,
+        };
+        Self {
+            module,
+            env: env.clone(),
+            diag: env.diag.clone(),
+            kind,
+            stop: stop.clone(),
+            generation,
+        }
+    }
+
+    pub(super) fn with_diag(self, diag: Diag) -> Self {
+        Self { diag, ..self }
+    }
+
+    /// `Err` when this work may not go on: a stop came (not for a cleanup), or the controllers are in maintenance or
+    /// were since it began. Call it between the steps of anything long.
+    pub fn check(&self) -> Result<(), Error> {
+        if self.stopped() {
+            return Err(stopped());
+        }
+        self.unpaused()
+    }
+
+    /// Whether a stop ends this work.
+    pub fn stopped(&self) -> bool {
+        self.kind != Kind::Cleanup && self.stop.requested()
+    }
+
+    fn unpaused(&self) -> Result<(), Error> {
+        let shared = &self.env.shared;
+        let old = |began| began != shared.generation.load(Ordering::SeqCst);
+        match self.module.is_controller() && (shared.paused() || self.generation.is_some_and(old)) {
+            true => Err(Error::new(PAUSED, PAUSED_TEXT).into_refusal()),
+            false => Ok(()),
+        }
+    }
+
+    /// The lock around one WMI or EC call: the Legion's AML aborts methods that run at once ("cannot release Mutex
+    /// [ECMT]"). Innermost, in a thread ([`Op::blocking`]): never take another lock or wait for anything while it is
+    /// held. A start that was stopped gets no further call: with the EC busy each can take seconds of the 5 s Decky
+    /// gives a stop.
+    pub fn firmware(&self) -> Result<Held<'_>, Error> {
+        let held = self.env.shared.firmware.enter(LOCK_LIMIT)?;
+        match self.kind == Kind::Start && self.stop.requested() {
+            true => Err(stopped()),
+            false => Ok(held),
+        }
+    }
+
+    /// The lock around one exchange with the controllers (an attribute's reads, write and confirmation): the MCU
+    /// answers one command at a time, and neither driver matches a reply to its request. Innermost but for
+    /// [`Op::firmware`], in a thread. Refused during maintenance.
+    pub fn controller(&self) -> Result<Held<'_>, Error> {
+        let held = self.env.shared.controller.enter(LOCK_LIMIT)?;
+        self.unpaused()?;
+        Ok(held)
+    }
+
+    /// Run blocking work in a thread. It ends on its own also when the caller goes away, and the module is not
+    /// unloaded before it has.
+    pub async fn blocking<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Op) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, Error> {
+        self.unpaused()?;
+        let op = self.clone();
+        let counted = Counted::new(&self.env.shared, self.module);
+        dk::blocking(move || {
+            let _counted = counted;
+            let result = work(&op);
+            if let Err(error) = &result
+                && ![STOPPED, PAUSED].contains(&error.name())
+            {
+                op.event("worker_failed")
+                    .warning()
+                    .error(error)
+                    .repeat()
+                    .log();
+            }
+            result
+        })
+        .await
+    }
+
+    /// In a thread: wait between two steps; `Err` as soon as a stop ends this work.
+    pub fn pause(&self, time: Duration) -> Result<(), Error> {
+        match self.kind == Kind::Cleanup || self.env.clock.is_fake() {
+            true => self.env.clock.wait(time),
+            false => drop(self.stop.sleep(time)),
+        }
+        self.check()
+    }
+
+    /// The same in async code.
+    pub async fn sleep(&self, time: Duration) -> Result<(), Error> {
+        let sleep = tokio::time::sleep(time);
+        match self.kind {
+            Kind::Cleanup => sleep.await,
+            _ => {
+                tokio::select! { _ = sleep => {}, _ = self.stop.wait() => {} }
+            }
+        }
+        self.check()
+    }
+
+    /// A task that lives beside the calls (a drift check, a device watch). Keep the handle: [`Monitor::stop`] in
+    /// `unload` ends it at its next await, and dropping it does too.
+    pub fn monitor<F: Future<Output = Result<(), Error>> + 'static>(
+        &self,
+        task: impl FnOnce(Op) -> F,
+    ) -> Monitor {
+        let op = Self {
+            kind: Kind::Work,
+            generation: None,
+            diag: self.env.diag.clone(),
+            ..self.clone()
+        };
+        let future = task(op.clone());
+        let task = tokio::task::spawn_local(async move {
+            if let Err(error) = future.await
+                && error.name() != STOPPED
+            {
+                op.event("monitor_failed").failure().error(&error).log();
+            }
+        });
+        Monitor(task)
+    }
+
+    /// An event of this module.
+    pub fn event(&self, action: &str) -> Event {
+        self.diag.event(self.module.as_str(), action)
+    }
+
+    /// A polled state of this module.
+    pub fn transition(&self, action: &str, state: &str) -> Event {
+        self.diag.transition(self.module.as_str(), action, state)
+    }
+}
+
+fn stopped() -> Error {
+    Error::new(STOPPED, "Companion is stopping.").into_refusal()
+}
+
+/// A running [`Op::monitor`].
+pub struct Monitor(JoinHandle<()>);
+
+impl Monitor {
+    /// End it and wait until it has (a thread it waited for ends on its own).
+    pub async fn stop(mut self) {
+        self.0.abort();
+        let _ = (&mut self.0).await;
+    }
+}
+
+impl Drop for Monitor {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// The value two reads in a row agree on, or `None` after four (in a thread). Every read of a hid-lenovo-go attribute
+/// is a command to the pad, and the driver can hand back the reply to the one before: a single read can be stale.
+pub fn settled_read<T: PartialEq>(
+    op: &Op,
+    mut read: impl FnMut() -> Result<T, Error>,
+) -> Result<Option<T>, Error> {
+    const GAP: Duration = Duration::from_millis(150);
+    let mut last = read()?;
+    for _ in 0..3 {
+        op.env.clock.wait(GAP);
+        let value = read()?;
+        if value == last {
+            return Ok(Some(value));
+        }
+        last = value;
+    }
+    Ok(None)
+}
+
+/// A task of the core that nobody waits for; a panic in it is logged.
+pub(super) fn spawn(diag: &Diag, task: impl Future<Output = ()> + 'static) {
+    let diag = diag.clone();
+    let watched = tokio::task::spawn_local(task);
+    tokio::task::spawn_local(async move {
+        if watched.await.is_err() {
+            diag.event("runtime", "background_task_failed")
+                .failure()
+                .error(&Error::new("PanicException", ""))
+                .repeat()
+                .log();
+        }
+    });
+}
+
+/// How long something took, for events.
+pub fn elapsed_ms(since: Instant) -> f64 {
+    (since.elapsed().as_secs_f64() * 10_000.0).round() / 10.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::testing::{Scratch, env, op, run};
+
+    #[test]
+    fn hardware_calls_never_overlap_and_a_failed_one_frees_the_lock() {
+        let env = env(&Scratch::new());
+        let inside = Arc::new(AtomicUsize::new(0));
+        let threads = [Name::Tdp, Name::Battery, Name::Fan].map(|module| {
+            let (op, inside) = (op(&env, module, Kind::Work).0, inside.clone());
+            std::thread::spawn(move || {
+                for _ in 0..50 {
+                    let _held = op.firmware().unwrap();
+                    assert_eq!(inside.fetch_add(1, Ordering::SeqCst), 0);
+                    std::thread::yield_now();
+                    inside.fetch_sub(1, Ordering::SeqCst);
+                }
+            })
+        });
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        let gate = Gate::default();
+        let held = gate.enter(Duration::ZERO).unwrap();
+        let busy = gate.enter(Duration::from_millis(5)).err().unwrap();
+        assert!(busy.is_refusal() && busy.name() == "HardwareBusy");
+        drop(held);
+        assert!(gate.enter(Duration::ZERO).is_ok());
+    }
+
+    #[test]
+    fn a_stop_ends_work_but_no_cleanup_and_a_stopped_start_gets_no_hardware() {
+        let env = env(&Scratch::new());
+        for (kind, goes_on, firmware) in [
+            (Kind::Start, false, false),
+            (Kind::Work, false, true),
+            (Kind::Cleanup, true, true),
+        ] {
+            let (op, stop) = op(&env, Name::Tdp, kind);
+            assert!(op.check().is_ok() && op.firmware().is_ok());
+            stop.request();
+            assert_eq!(op.check().is_ok(), goes_on, "{kind:?}");
+            assert_eq!(op.pause(Duration::ZERO).is_ok(), goes_on, "{kind:?}");
+            assert_eq!(op.firmware().is_ok(), firmware, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn maintenance_closes_the_controllers_only() {
+        let env = env(&Scratch::new());
+        let (old, _) = op(&env, Name::Rgb, Kind::Work);
+        let (cleanup, _) = op(&env, Name::Rgb, Kind::Cleanup);
+        let (fan, _) = op(&env, Name::Fan, Kind::Work);
+        assert!(env.shared.pause() && !env.shared.pause());
+        for op in [&old, &cleanup] {
+            assert_eq!(op.check().unwrap_err().name(), PAUSED);
+            assert!(op.controller().is_err());
+        }
+        assert!(fan.check().is_ok());
+        env.shared.resume();
+        assert!(old.check().is_err() && cleanup.check().is_ok());
+        assert!(op(&env, Name::Rgb, Kind::Work).0.check().is_ok());
+    }
+
+    #[test]
+    fn a_thread_is_waited_for_also_when_its_caller_left() {
+        run(async {
+            let env = env(&Scratch::new());
+            let (op, _) = op(&env, Name::Rgb, Kind::Work);
+            let ended = Arc::new(AtomicBool::new(false));
+            let done = ended.clone();
+            let mut work = Box::pin(op.blocking(move |_| {
+                std::thread::sleep(Duration::from_millis(50));
+                done.store(true, Ordering::SeqCst);
+                Err::<(), _>(Error::new("ModeConflict", "Two modes."))
+            }));
+            tokio::select! { biased; _ = &mut work => panic!(), _ = std::future::ready(()) => {} }
+            drop(work);
+            env.shared.drain(Name::Rgb).await;
+            assert!(ended.load(Ordering::SeqCst));
+            env.shared.drain(Name::Fan).await;
+        });
+    }
+
+    #[test]
+    fn a_monitor_ends_when_it_is_stopped_or_fails_with_an_event() {
+        run(async {
+            let env = env(&Scratch::new());
+            let (op, stop) = op(&env, Name::Fan, Kind::Work);
+            let ticks = std::rc::Rc::new(std::cell::Cell::new(0));
+            let seen = ticks.clone();
+            let monitor = op.monitor(|op| async move {
+                loop {
+                    op.sleep(Duration::from_secs(1)).await?;
+                    seen.set(seen.get() + 1);
+                }
+            });
+            tokio::time::sleep(Duration::from_millis(2500)).await;
+            monitor.stop().await;
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            assert_eq!(ticks.get(), 2);
+            let failing = op.monitor(|_| async { Err(Error::new("ModeConflict", "Two modes.")) });
+            let stopped = op.monitor(|op| async move { op.sleep(Duration::from_secs(60)).await });
+            stop.request();
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            assert!(failing.0.is_finished() && stopped.0.is_finished());
+            assert_eq!(env.diag.records().len(), 1);
+            assert!(env.diag.find("monitor_failed").is_some());
+        });
+    }
+
+    #[test]
+    fn a_value_counts_when_two_reads_in_a_row_agree() {
+        let env = env(&Scratch::new());
+        let (op, _) = op(&env, Name::Rgb, Kind::Work);
+        for (reads, expected) in [
+            (vec![1, 1], Some(1)),
+            (vec![1, 2, 2], Some(2)),
+            (vec![1, 2, 1, 1], Some(1)),
+            (vec![1, 2, 3, 4], None),
+        ] {
+            let mut left = reads.into_iter();
+            let value = settled_read(&op, || Ok(left.next().unwrap())).unwrap();
+            assert_eq!(value, expected);
+        }
+    }
+}

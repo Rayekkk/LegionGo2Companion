@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 
 import { addEventListener, callable, removeEventListener, definePlugin, useQuickAccessVisible } from "@decky/api";
@@ -21,12 +22,12 @@ import { RemapPage, remapSummary } from "./remap";
 import { BatteryPage, batterySummary } from "./battery";
 import { ControllerPage, controllerSummary } from "./controller";
 import { DeviceReportSection } from "./report";
-import { AboutPage, UpdateController, type UpdateCheck, type UpdateDownload, UpdateBanner } from "./about";
+import { AboutPage, UpdateController, type UpdateCheck, type UpdateDownload, UpdateBanner } from "@rayek/deckykit/frontend/about";
 import { FirmwarePanel } from "./firmware";
 import { errorText, rpc } from "./shared";
-import type { Result } from "./result";
-import { confirmAction, infoRow, notify as toast, PageHeader, PageShell, SectionLink } from "./ui";
-import { BumperTabs } from "./tabs";
+import type { Result } from "@rayek/deckykit/frontend/result";
+import { confirmAction, infoRow, notify as toast, PageHeader, PageShell, SectionLink } from "@rayek/deckykit/frontend/ui";
+import { BumperTabs } from "@rayek/deckykit/frontend/tabs";
 import { configureOverviewModules, currentOverview, displaySummary, EMPTY_MODULES, guardOverview, invalidateOverviewReads,
   moduleEnabled, type ModuleKey, type ModuleStates, type Overview, overviewDescription, overviewNote, pauseOverview,
   PLUGIN_VERSION, pollOverview, resetOverview, tdpSummary, vibrationSummary, watchOverview } from "./overview";
@@ -288,7 +289,7 @@ const Controls: FC<{modules?: ModuleStates; device?: Device; home?: string}> = (
       : <FirmwarePanel visible={pageVisible} allowUpdates={!Object.values(modules).some(state => state?.maintenance)} />)}
     {activeSection === "battery" && <BatteryPage visible={onScreen} controllers={controllerBatteries} />}
     {activeSection === "about" && <AboutPage name="Legion Go 2 Companion" version={overview.version}
-      description="All-in-one hardware controls for Decky Loader." license="BSD-3-Clause" source="github.com/Rayekkk/LegionGo2Companion"
+      description="All-in-one hardware controls for Decky Loader." license="GPL-3.0-or-later" source="github.com/Rayekkk/LegionGo2Companion"
       notes="Copyright (c) 2026 Rayek. Vibration portions also retain their MIT notice." updates={updates ?? undefined} home={home}>
       <DeviceReportSection home={home} />
     </AboutPage>}

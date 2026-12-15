@@ -15,7 +15,7 @@ npm run build
 ```
 
 This permits replacing or modifying `@decky/api` and relinking the frontend.
-The local Rollup configuration is adapted from `@decky/rollup` 1.0.2 under
+The Rollup configuration (`rollup.config.js`, shared through `@rayek/deckykit`) is adapted from `@decky/rollup` 1.0.2 under
 BSD-3-Clause (`LICENSE.DECKY-ROLLUP`). It preserves Decky's Steam globals while
 using Node's filesystem API for output cleanup. The old preset and its vulnerable
 deletion dependency chain are no longer installed. The build also checks the
@@ -53,8 +53,7 @@ The Lenovo controller ABI is documented at:
 https://github.com/torvalds/linux/blob/master/Documentation/ABI/testing/sysfs-driver-hid-lenovo-go
 # Fan Control hardware facts and independent implementation
 
-The Fan Control Python and TypeScript implementation is original BSD-3-Clause
-code. Published hardware protocol/register facts were used from
+The Fan Control implementation is my own code. Published hardware protocol/register facts were used from
 [Rodpad/LeGo2-Fan-Control, revision de1a45e](https://github.com/Rodpad/LeGo2-Fan-Control/blob/de1a45e06c129afe7a7752224b077c3044d2d69d/main.py).
 No GPL implementation was copied, adapted or transliterated into Companion.
 I also installed the unmodified official Rodpad plugin on my own device; that installation is not a Companion dependency.
@@ -215,7 +214,7 @@ tach releases control rather than applying repeated hidden kicks.
 ## Desktop frontend
 
 `desktop/native/` contains the independent C++17 / Qt Quick / QML application.
-It presents the same nine modules through the existing guarded Python RPCs.
+It presents the same nine modules through the existing guarded RPCs.
 The ordinary Decky build and its `src/*.tsx` panel source are preserved.
 `scripts/desktop-contract.mjs` derives the explicit RPC contract from those
 panels, excluding Steam foreground-app hint setters. The UI has no EC/HID
@@ -227,7 +226,7 @@ newer that SteamOS provides; Qt is not redistributed. Source builds use
 CMake/Ninja and any Qt 6.9+ SDK; see `scripts/build-native.py` and
 [docs/DESKTOP_UI.md](docs/DESKTOP_UI.md).
 
-`desktop_bridge.py` calls the same guarded Plugin RPCs; `desktop_install.py` and
+The backend's Desktop connection calls the same guarded RPCs; it and
 `desktop/launch.py` register and execute the native UI as the desktop user. They introduce no second
 hardware controller or settings store. The design follows the Desktop analysis
 recorded in the Automat (2) chat. Implementation and local/SteamOS validation
@@ -236,8 +235,8 @@ boundaries are documented in [docs/DESKTOP_UI.md](docs/DESKTOP_UI.md).
 ## Controller firmware updater
 
 Both UI panels use `firmware_check`, `firmware_download`, `firmware_install`
-and shared `firmware_get_status`. `controller_firmware_catalog.py` queries the
-official Lenovo 8ASP2 model/component feed. `controller_firmware.py` reads the
+and shared `firmware_get_status`. The backend queries the
+official Lenovo 8ASP2 model/component feed, reads the
 installed versions from the in-tree `hid-lenovo-go` sysfs attributes and
 authenticates original signed bytes with an independently pinned RSA-3072/PSS
 key, signed component footer and JLFS CRC checks. Future release versions and

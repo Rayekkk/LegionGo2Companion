@@ -1,11 +1,12 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 
 import { callable, useQuickAccessVisible } from "@decky/api";
 import { ButtonItem, DropdownItem, PanelSection, PanelSectionRow } from "@decky/ui";
 import { FC, useCallback, useEffect, useRef, useState } from "react";
-import { type Result } from "./result";
+import { type Result } from "@rayek/deckykit/frontend/result";
 import { rpc } from "./shared";
-import { confirmAction, detailsRows, infoRow, notify as toast, statusPlaceholder } from "./ui";
+import { confirmAction, detailsRows, infoRow, notify as toast, statusPlaceholder } from "@rayek/deckykit/frontend/ui";
 import {
   actionShown, backendName, bandNote, bandOptions, canRun, CHANGED, CONFIRMATIONS, driverText, frequencyText, linkText, networkName,
   operationVerified, POLICY_ACTIONS, savedPolicy, UNVERIFIED, wifiNotice, type Policy, type WifiAction, type WifiStatus,

@@ -1,0 +1,17 @@
+# A tag such as 1.1.0 pushed by hand makes a draft release with the ZIP; I publish it after testing on hardware.
+name: Release
+
+on:
+  push:
+    tags: ["*.*.*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    uses: Rayekkk/DeckyKit-RS/.github/workflows/plugin-release.yml@v0.3.0
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write

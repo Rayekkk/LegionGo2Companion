@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Display texts, shared by the Desktop app and the Decky panel (src/display.tsx imports this file).
 
 export const EDID_FIX_LABEL = "Fix HDR brightness in games";

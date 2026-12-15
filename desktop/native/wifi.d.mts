@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Types of wifi.mjs for the Decky panel (the Desktop app imports the module from QML).
 export type Policy = "off" | "five_six_no_24" | "five_six_only" | "six_ghz_only";
 export type WifiAction = "off" | "prefer" | "strict" | "high" | "six" | "sixOnly";

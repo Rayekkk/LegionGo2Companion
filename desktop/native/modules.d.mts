@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Types of modules.mjs for the Decky panel (the Desktop app imports the module from QML).
 type Name = "tdp" | "fan" | "vibration" | "rgb" | "remap" | "controller" | "battery" | "display" | "wifi";
 type Entry = { applicable?: boolean | null; enabled?: boolean; ready?: boolean; pending?: boolean; maintenance?: boolean; starting?: boolean; error?: string; note?: string };

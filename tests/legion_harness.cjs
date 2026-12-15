@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Shared harness: run a real src/*.tsx module in a vm with array-indexed fake
 // React hooks, a jsx factory producing {type, props} trees, a @decky/ui Proxy
 // (unknown names become strings), fake timers and recorded/deferred RPCs.
@@ -5,8 +7,9 @@ const fs = require('node:fs'), path = require('node:path'), vm = require('node:v
 const assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
 const ts = require(path.join(root, 'node_modules/typescript'));
-// These src/ modules always run for real, even where tests stub other pages; so does every desktop/native/*.mjs.
-const REAL_MODULES = new Set(['./shared', './steamInternals', './ui', './tabs', './about', './curve', './result', './tdp_api', './tdp_watcher', './tdp_cpu', './tdp_state', './tdp_sections', './vibration_api', './overview']);
+// These src/ modules always run for real, even where tests stub other pages; so does every desktop/native/*.mjs and
+// every shared panel part (@rayek/deckykit/frontend/*, in its built form).
+const REAL_MODULES = new Set(['./shared', './tdp_api', './tdp_watcher', './tdp_cpu', './tdp_state', './tdp_sections', './vibration_api', './overview']);
 
 // Fake timers leave no native event-loop handle, so a pending top-level promise
 // would let Node exit successfully; require explicit completion instead.
@@ -24,7 +27,10 @@ function run(main) {
 const settle = async (turns = 30) => { for (let i = 0; i < turns; i++) await Promise.resolve(); };
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
   return { promise, resolve, reject }; };
-const transpile = (file, append = '') => ts.transpileModule(fs.readFileSync(path.join(root, 'src', file), 'utf8') + append, {
+const KIT = '@rayek/deckykit/frontend/';
+const sourceOf = file => file.startsWith(KIT) ? path.join(root, 'node_modules/@rayek/deckykit/frontend/dist', file.slice(KIT.length) + '.js')
+  : path.join(root, 'src', file);
+const transpile = (file, append = '') => ts.transpileModule(fs.readFileSync(sourceOf(file), 'utf8') + append, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX } }).outputText;
 
 // Tree helpers. Nodes are {type, props}; children and descriptions may nest nodes.
@@ -100,7 +106,7 @@ function mount(file, options = {}) {
     removeEventListener: (name, fn) => { if (!fn || listeners[name] === fn) delete listeners[name]; }, ...options.api,
     callable: name => (...args) => Promise.resolve(answers(name)(...args)).then(d2) };
   const ui = new Proxy({ ...options.ui }, { get: (target, key) => key in target ? target[key] : key });
-  // ui.tsx's ActionButton has no hooks: drawn in place, it is the ButtonItem the pages used to inline.
+  // ActionButton (@rayek/deckykit/frontend/ui) has no hooks: drawn in place, it is the ButtonItem the pages used to inline.
   const element = (type, props) => typeof type === 'function' && type.name === 'ActionButton' ? type(props) : { type, props };
   const jsx = { jsx: element, jsxs: element, Fragment: 'Fragment' };
   const timer = (kind, fn, delay) => { const id = ++nextTimer; timers.set(id, { kind, fn, delay }); return id; };
@@ -119,6 +125,8 @@ function mount(file, options = {}) {
       if (request === 'react/jsx-runtime') return jsx;
       if (request === '@decky/api') return api;
       if (request === '@decky/ui') return ui;
+      if (name.startsWith(KIT) && request.startsWith('./')) request = KIT + request.slice(2).replace(/\.js$/, '');
+      if (request.startsWith(KIT)) return (loaded.get(request) ?? load(request)).exports;
       if (REAL_MODULES.has(request)) {
         const base = request.slice(2), file = fs.existsSync(path.join(root, 'src', base + '.tsx')) ? base + '.tsx' : base + '.ts';
         return (loaded.get(file) ?? load(file)).exports;

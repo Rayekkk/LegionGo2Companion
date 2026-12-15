@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 """Launch the real native executable against loopback fake hardware only."""
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer

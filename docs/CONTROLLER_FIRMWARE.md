@@ -4,7 +4,7 @@ Companion checks Lenovo's controller firmware feed, downloads and verifies the
 images, and installs them with fwupd's `legion-hid` plugin, the engine SteamOS
 itself uses for the Legion Go 2 controllers.
 
-Installation is enabled (`INSTALL_ENABLED = True` in `controller_firmware.py`;
+Installation is enabled (`INSTALL_ENABLED = True` in `backend/src/firmware.rs`;
 `False` is the kill switch, which leaves Check and Download working and shows the
 reason instead of Install).
 

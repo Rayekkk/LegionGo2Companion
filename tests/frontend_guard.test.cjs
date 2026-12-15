@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 const { assert, run, settle, mount, text } = require('./legion_harness.cjs');
 const watchers = [];
 let response = { version: 'test', blocked: true, latched: true, standalone_plugins: ['LeGoTDP'] };

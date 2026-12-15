@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Each Legion Go shows only what applies to it (get_version modules[].applicable and device); a Go 2 83N0 keeps everything.
 const { assert, run, settle, mount, find, nodes, text, label, button } = require('./legion_harness.cjs');
 

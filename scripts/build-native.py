@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 """Build the native UI in an explicit out-of-tree directory. No device access.
 
 --bundle publishes only the executable and its hash manifest (normally into

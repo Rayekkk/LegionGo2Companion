@@ -2,11 +2,11 @@
 
 Since 2.2 the plugin ships **Legion Go Companion**, a native Desktop Mode app
 (C++17 / Qt Quick/QML) next to the Decky panel. Both are front ends to the same
-Python backend.
+backend.
 
 ## One engine, two panels
 
-The existing Python backend is the single authority for hardware, module
+The backend is the single authority for hardware, module
 lifecycle, persisted settings, game profiles, fan curves and ownership. Decky
 hosts this backend. Both the Decky menu and the C++17 / Qt Quick/QML
 Desktop application call its guarded RPCs. Desktop does not create another
@@ -162,7 +162,7 @@ native tests, then runs the same binaries again on the newest Qt 6 runtime
 
 ## Reproduce
 
-Use Node 24, Python 3.14, CMake 3.24+, Ninja, a C++17 compiler and a Qt 6.9.x
+Use Node 24, Python 3.14, Rust, CMake 3.24+, Ninja, a C++17 compiler and a Qt 6.9.x
 SDK (e.g. `aqt install-qt linux desktop 6.9.1 linux_gcc_64`). In CI the native
 steps are `scripts/ci-native.sh`.
 
@@ -183,7 +183,6 @@ also refuses uncommitted changes to anything packaged.
 `build-native.py --test` runs the CTest suites `transport`, `logviewer`,
 `native_host` and `native_ui` (QML against a fixture backend);
 `tests/native_capture.py` renders every page against a loopback fake backend.
-Python tests exercise the real shared backend behind both Decky calls and
-Desktop dispatch. CI repeats the native tests on the newest Qt 6 (see above).
+The Rust tests cover the admission that Decky and Desktop calls share. CI repeats the native tests on the newest Qt 6 (see above).
 Physical gamepad navigation, suspend/resume and hardware changes still need
 testing on the console; fixture screenshots are not Legion measurements.

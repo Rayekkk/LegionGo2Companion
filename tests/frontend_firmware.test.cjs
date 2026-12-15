@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 const { assert, run, mount, nodes, settle: wait } = require('./legion_harness.cjs');
 const settle = () => wait(20);
 const components=[{id:'left',label:'Left controller',installed:'260310A',available:'260401A',newer:true,downloaded:false},

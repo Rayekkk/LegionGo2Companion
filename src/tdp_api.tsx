@@ -1,12 +1,13 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 // https://github.com/Rayekkk/LeGoTDP
 // TDP page: backend calls, their types, unit helpers and toasts.
 
 import { callable } from "@decky/api";
-import { settle, type Result } from "./result";
+import { settle, type Result } from "@rayek/deckykit/frontend/result";
 import { errorText, rpc } from "./shared";
-import { notify } from "./ui";
+import { notify } from "@rayek/deckykit/frontend/ui";
 import {
   fromAbsolute, resolvedPreset, simpleTuning, type Caps, type CapsInfo, type CpuPowerControls, type PresetTable,
   type RunningLimits, type TdpInfo,

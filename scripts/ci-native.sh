@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: BSD-3-Clause
-# The native Desktop app for the shared checks.yml (DeckyKit runs it before `npm run package`, which needs
-# dist/desktop): built against the minimum supported Qt (= SteamOS's system Qt), its C++ and QML tests, and the same
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
+# The native Desktop app (`npm run package` needs dist/desktop): built against the minimum supported Qt (= SteamOS's system Qt), its C++ and QML tests, and the same
 # binaries on the newest Qt 6 runtime. Also fetches the release tags whose in-plugin updaters must accept the ZIP.
 # CI only (Ubuntu 24.04 runner with sudo); locally use scripts/build-native.py as docs/GUIDE.md describes.
+# plugin-checks.yml runs it before `npm run build`; plugin-release.yml only runs `npm run check`, which runs it too.
 set -euo pipefail
+if [ -z "${CI:-}" ]; then echo "Not CI: dist/desktop comes from scripts/build-native.py (docs/GUIDE.md)."; exit 0; fi
 cd "$(dirname "$0")/.."
 qt=/tmp/companion-qt
 sudo apt-get update

@@ -92,10 +92,11 @@ retain that same operation ID; a lost response does not mean that a write was
 cancelled.
 
 Each backend start records `plugin.startup` (plugin `version`), `plugin.runtime`
-(`kernel`, `python`, `architecture`, DMI `model`, `bios` and `ec` firmware
+(`kernel`, `architecture`, DMI `model`, `bios` and `ec` firmware
 strings, SteamOS `steamos`/`steamos_build` and the `decky` loader version; none
-is read from the EC) and `plugin.startup_complete` (comma-separated `ready` and
-`failed` modules). Applied TDP limits are `tdp.limits_applied` with `spl`,
+is read from the EC) and `plugin.startup_complete` (comma-separated `ready`,
+`failed`, `starting` and `not_applicable` modules). A stop or uninstall step that ran out
+of time names its `modules`; a slow start says its `seconds`. Applied TDP limits are `tdp.limits_applied` with `spl`,
 `sppt`, `fppt` in watts, `source` (`wmi` or `ryzenadj`) and `reason` (`game`,
 `global`, `ac`, `drift`, `startup`, `rollback`; empty for an RPC, whose
 `operation` names it). Removing the display script of 2.3.0 and older is
@@ -118,18 +119,14 @@ Fan worker events carry a `worker_id`. The desktop app also has
 its own request IDs. Correlate native transport records with backend operations
 using method and time; these request IDs are not shared backend operation IDs.
 
-An exception records its class, errno when available, and bounded traceback
-locations: file basename, function and line. Cause classes/errno are preserved.
-Exception classes defined by this plugin (for example `InputPlumberError`,
+An error records its class and errno when available.
+Error classes defined by this plugin (for example `InputPlumberError`,
 `FirmwareError`, `CorruptSettings`) also record their message, at most 160
 characters after path/address/credential redaction; their text is written by
-this code. It does not serialize traceback locals, source lines, commands, the
-text of library or system exceptions (which can carry SSIDs, names or packets)
+this code. It does not record commands, the
+text of library or system errors (which can carry SSIDs, names or packets)
 or a whole RPC result. For example, a peer reset retains
 `ConnectionResetError` and errno 104. User-facing error wording stays in the UI.
-Asyncio error records also use fixed text and exception metadata, rather than
-formatting task representations or arbitrary exception-handler context. This
-does not replace the event loop's exception handler or change task cancellation.
 
 `rpc_completed` means the call returned without a reported failure. It is not an
 independent hardware measurement. Hardware restoration and uncertain firmware
@@ -143,14 +140,14 @@ Changes and recovery are recorded promptly. Store, attribute and stage identify
 separate failures, so one settings file does not suppress another file's error.
 The remembered keys and queues are bounded. Success is not logged per module,
 attribute or poll: a healthy start is `startup`, `runtime` and `startup_complete`,
-and monitored states declared with `transition(..., initial=False)` (RPC health,
+and monitored states declared with `.baseline()` (RPC health,
 settings backups, managed profiles, RGB/vibration reconcile, TDP loops, native
 display detection) stay silent until they first fail, then record the failure
 and the recovery.
 
 New structured events use selected scalar fields. They do not record RPC
 arguments, whole settings or profiles, game names/history, session capabilities,
-credentials, SSIDs/BSSIDs, controller serials or packet contents. Legacy text has
+credentials, SSIDs/BSSIDs, controller serials or packet contents. Text has
 additional redaction, but code must not rely on regular expressions to make
 arbitrary input safe: log fixed codes and exception metadata instead.
 
@@ -170,14 +167,14 @@ The existing recovery files remain useful when journal delivery is unavailable.
 
 ## Adding diagnostics
 
-Use `diagnostics.event(component, action, ...)` for finite operations and
-`diagnostics.transition(component, action, state, ...)` for monitored states.
-Pass actual exceptions as `error=exc`; do not pass raw stderr, a failed result's
+Use `op.event(action)` for finite operations and `op.transition(action, state)`
+for monitored states (`backend/src/diag.rs`), and end each with `.log()`.
+Pass actual errors with `.error(&error)`; do not pass raw stderr, a failed result's
 free-form error, arguments or settings as diagnostic text. Use fixed operation,
 stage and outcome codes plus the allowed scalar context. The allowed context
-keys are one list, `diagnostics._FIELDS`, shared by the writer and the reader; a
-key missing from it is dropped silently, so add new keys there. A healthy state
-that would otherwise be recorded at every start takes `initial=False`. A logging
+keys are one list, `diag::Key`, shared by the writer and the reader; a key missing
+from it does not compile. A healthy state that would otherwise be recorded at
+every start takes `.baseline()`. A logging
 change must not add a hardware read, write, retry, reconnect or admission condition.
 
 Tests cover truthful outcomes, privacy, shared operation context, repeat/recovery

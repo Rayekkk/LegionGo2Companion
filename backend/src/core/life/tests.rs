@@ -1,0 +1,1027 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
+
+use super::stop::STOP_LIMIT;
+use super::*;
+use crate::core::testing::{Fakes, op, run, vectors};
+use crate::core::work::{PAUSED_TEXT, STOPPED};
+
+/// Seconds of the paused clock.
+async fn seconds(n: u64) {
+    tokio::time::sleep(Duration::from_secs(n)).await;
+}
+
+/// The fake works on the hardware for `time`, whatever is asked of it meanwhile.
+fn takes(fakes: &Fakes, name: Name, method: &'static str, time: u64) {
+    fakes.module(name).on(method, move |_, _| async move {
+        seconds(time).await;
+        Ok(Value::Null)
+    });
+}
+
+async fn started() -> Fakes {
+    let fakes = Fakes::new();
+    fakes.core.start().await;
+    fakes.did();
+    fakes
+}
+
+fn event(fakes: &Fakes, name: &str) -> Value {
+    fakes.core.env.diag.find(name).unwrap_or_default()
+}
+
+/// Call without waiting for the answer.
+fn begin(
+    fakes: &Fakes,
+    rpc: &'static str,
+    arg: &str,
+) -> tokio::task::JoinHandle<Result<Value, Error>> {
+    let (core, args) = (fakes.core.clone(), vec![json!(arg)]);
+    tokio::task::spawn_local(async move { core.call(Source::Decky, rpc, args).await })
+}
+
+fn install_predecessor(fakes: &Fakes) {
+    std::fs::create_dir(fakes.root.0.join("plugins/LeGoTDP")).unwrap();
+}
+
+fn ending(did: &[String], with: &str) -> usize {
+    did.iter().filter(|d| d.ends_with(with)).count()
+}
+
+fn has(did: &[String], what: &str) -> bool {
+    did.iter().any(|d| d == what)
+}
+
+const STARTING: &str = "This module is still starting. Try again in a moment.";
+const DISABLED: &str = "This module is disabled. Enable it in Manage modules.";
+
+mod startup {
+    use super::*;
+
+    #[test]
+    fn modules_start_one_at_a_time_and_a_failure_stays_alone() {
+        run(async {
+            let fakes = Fakes::new();
+            fakes.module(Name::Tdp).fails("start", "No limits.");
+            fakes.module(Name::Display).applies.set(false);
+            fakes.core.start().await;
+            let expected = "tdp.start tdp.unload fan.start vibration.start wifi.start rgb.start remap.start \
+                            battery.start controller.start";
+            assert_eq!(fakes.did().join(" "), expected);
+            let status = fakes.status("tdp");
+            assert_eq!(status["ready"], false);
+            assert_eq!(status["error"], "No limits.");
+            assert_eq!(fakes.status("display")["applicable"], false);
+            let context = &event(&fakes, "startup_complete")["context"];
+            assert_eq!(context["failed"], "tdp");
+            assert_eq!(context["not_applicable"], "display");
+            assert_eq!(
+                context["ready"],
+                "fan,vibration,wifi,rgb,remap,battery,controller"
+            );
+            let refused = fakes.call("get_settings", vec![]).await.unwrap_err();
+            assert_eq!(
+                refused,
+                "This module could not start. Retry it in Manage modules."
+            );
+            let refused = fakes.call("display_get_state", vec![]).await.unwrap_err();
+            assert_eq!(refused, "This module does not apply to this console.");
+            // a retry ends what the failed start left, then starts
+            fakes.module(Name::Tdp).works("start");
+            fakes.switch("tdp", true).await.unwrap();
+            assert_eq!(fakes.did(), ["tdp.unload", "tdp.start"]);
+            assert_eq!(fakes.status("tdp")["ready"], true);
+        });
+    }
+
+    #[test]
+    fn a_hung_start_holds_back_no_other_module() {
+        run(async {
+            let fakes = Fakes::new();
+            takes(&fakes, Name::Fan, "start", 60);
+            fakes.core.start().await;
+            assert_eq!(fakes.did().len(), 9);
+            let slow = event(&fakes, "module_start_slow");
+            assert_eq!(slow["component"], "fan");
+            assert_eq!(slow["context"]["seconds"], 15.0);
+            assert_eq!(
+                event(&fakes, "startup_complete")["context"]["starting"],
+                "fan"
+            );
+            let status = fakes.status("fan");
+            assert_eq!(status["ready"], false);
+            assert_eq!(status["starting"], true);
+            assert_eq!(
+                fakes.call("fan_get_state", vec![]).await.unwrap_err(),
+                STARTING
+            );
+            assert_eq!(
+                fakes.switch("fan", true).await.unwrap_err(),
+                "This module is still starting. Try again when it has finished."
+            );
+            fakes.call("get_settings", vec![]).await.unwrap();
+            seconds(50).await;
+            assert_eq!(fakes.status("fan")["ready"], true);
+            assert!(fakes.status("fan").get("starting").is_none());
+            assert_eq!(
+                event(&fakes, "module_started_late")["context"]["seconds"],
+                60.0
+            );
+            fakes.call("fan_get_state", vec![]).await.unwrap();
+        });
+    }
+
+    #[test]
+    fn calls_wait_for_startup_but_the_status_does_not() {
+        run(async {
+            let fakes = Fakes::new();
+            takes(&fakes, Name::Tdp, "start", 3);
+            let began = Instant::now();
+            let timed = async |rpc| {
+                let answer = fakes.call(rpc, vec![]).await.unwrap();
+                (answer, began.elapsed().as_secs())
+            };
+            let (_, state, version) = tokio::join!(
+                fakes.core.start(),
+                timed("get_settings"),
+                timed("get_version")
+            );
+            assert_eq!((state.1, version.1), (3, 0));
+            assert_eq!(version.0["version"], "3.0.0");
+        });
+    }
+
+    /// 2.5.0 opened the calls only after the choices were back: every page waited for the Wi-Fi change.
+    #[test]
+    fn bringing_choices_back_holds_back_only_its_module() {
+        run(async {
+            let fakes = Fakes::new();
+            let resume = json!({"mode": "6ghz"});
+            fakes
+                .save_choices(json!({"wifi": {"enabled": true, "update": true, "resume": resume}}));
+            takes(&fakes, Name::Wifi, "restore", 60);
+            let began = Instant::now();
+            fakes.core.start().await;
+            fakes.call("get_settings", vec![]).await.unwrap();
+            fakes.switch("rgb", false).await.unwrap();
+            assert!(began.elapsed() < Duration::from_secs(1));
+            assert_eq!(fakes.status("wifi")["starting"], true);
+            assert_eq!(
+                fakes.call("wifi_get_status", vec![]).await.unwrap_err(),
+                STARTING
+            );
+            seconds(61).await;
+            assert_eq!(fakes.status("wifi")["ready"], true);
+            assert_eq!(fakes.saved("wifi"), json!({"enabled": true}));
+        });
+    }
+
+    #[test]
+    fn controllers_wait_for_an_updater_an_earlier_run_left() {
+        run(async {
+            let fakes = Fakes::new();
+            fakes.root.write("proc/77/comm", "fwupdtool\n");
+            fakes.core.start().await;
+            assert_eq!(
+                fakes.did().join(" "),
+                "tdp.start fan.start display.start wifi.start battery.start"
+            );
+            assert_eq!(fakes.status("rgb")["maintenance"], true);
+            let paused = fakes.call("rgb_get_status", vec![]).await.unwrap_err();
+            assert_eq!(paused, PAUSED_TEXT);
+            std::fs::remove_dir_all(fakes.root.0.join("proc/77")).unwrap();
+            seconds(3).await;
+            assert_eq!(
+                fakes.did().join(" "),
+                "vibration.start rgb.start remap.start controller.start"
+            );
+            fakes.call("rgb_get_status", vec![]).await.unwrap();
+        });
+    }
+
+    #[test]
+    fn an_updater_that_never_ends_keeps_the_controllers_closed() {
+        run(async {
+            let fakes = Fakes::new();
+            fakes.root.write("proc/77/comm", "fwupdtool\n");
+            fakes.core.start().await;
+            seconds(1900).await;
+            assert!(event(&fakes, "startup_updater_timeout").is_object());
+            assert!(fakes.core.env.shared.paused());
+            assert!(!has(&fakes.did(), "rgb.start"));
+        });
+    }
+
+    #[test]
+    fn a_module_whose_hardware_appears_later_starts_then() {
+        run(async {
+            let fakes = Fakes::new();
+            let vibration = fakes.module(Name::Vibration);
+            vibration.applies.set(false);
+            fakes.core.start().await;
+            fakes.did();
+            fakes.core.controller_event().await;
+            assert!(fakes.did().is_empty());
+            vibration.applies.set(true);
+            fakes.core.controller_event().await;
+            assert_eq!(fakes.did(), ["vibration.start"]);
+            let now = event(&fakes, "modules_now_applicable");
+            assert_eq!(now["context"]["modules"], "vibration");
+            fakes.call("vibe_get_settings", vec![]).await.unwrap();
+        });
+    }
+
+    #[test]
+    fn a_module_that_panics_is_not_ready_and_hurts_no_other() {
+        run(async {
+            let fakes = Fakes::new();
+            fakes
+                .module(Name::Tdp)
+                .on("start", |_, _| async { panic!("a bug") });
+            fakes.core.start().await;
+            assert_eq!(fakes.status("tdp")["ready"], false);
+            assert_eq!(fakes.status("fan")["ready"], true);
+        });
+    }
+}
+
+mod switching {
+    use super::*;
+
+    #[test]
+    fn off_survives_a_restart_and_on_brings_the_choices_back() {
+        run(async {
+            let resume = json!({"control_enabled": true});
+            let fakes = started().await;
+            let rgb = fakes.module(Name::Rgb);
+            rgb.on("resume", |_, _| async {
+                Ok(json!({"control_enabled": true}))
+            });
+            let status = fakes.switch("rgb", false).await.unwrap();
+            assert_eq!(status["rgb"]["enabled"], false);
+            assert_eq!(fakes.did(), ["rgb.resume", "rgb.unload", "rgb.withdraw"]);
+            assert_eq!(
+                fakes.saved("rgb"),
+                json!({"enabled": false, "resume": resume})
+            );
+            assert_eq!(
+                fakes.call("rgb_get_status", vec![]).await.unwrap_err(),
+                DISABLED
+            );
+            fakes.switch("rgb", false).await.unwrap();
+            assert!(fakes.did().is_empty(), "off already");
+
+            let fakes = fakes.restart();
+            fakes.core.start().await;
+            assert!(!has(&fakes.did(), "rgb.start"));
+            let restored: Rc<RefCell<Vec<Value>>> = Rc::default();
+            let seen = restored.clone();
+            fakes.module(Name::Rgb).on("restore", move |_, args| {
+                seen.borrow_mut().extend(args);
+                async { Ok(Value::Null) }
+            });
+            fakes.switch("rgb", true).await.unwrap();
+            assert_eq!(fakes.did(), ["rgb.start", "rgb.restore"]);
+            assert_eq!(*restored.borrow(), [resume]);
+            assert_eq!(fakes.saved("rgb"), json!({"enabled": true}));
+            fakes.switch("rgb", true).await.unwrap();
+            assert!(fakes.did().is_empty(), "on already");
+        });
+    }
+
+    #[test]
+    fn hardware_not_given_back_stays_pending_until_it_is() {
+        run(async {
+            let fakes = started().await;
+            fakes
+                .module(Name::Battery)
+                .fails("withdraw", "Still limited.");
+            fakes.switch("battery", false).await.unwrap();
+            let status = fakes.status("battery");
+            assert_eq!(status["pending"], true);
+            assert_eq!(status["error"], "Still limited.");
+            assert_eq!(
+                fakes.switch("battery", true).await.unwrap_err(),
+                "Retry disabling this module to finish restoration first."
+            );
+            let fakes = fakes.restart();
+            fakes
+                .module(Name::Battery)
+                .fails("withdraw", "Still limited.");
+            fakes.core.start().await;
+            seconds(1).await;
+            let did = fakes.did();
+            assert!(has(&did, "battery.withdraw") && !has(&did, "battery.start"));
+            assert_eq!(fakes.status("battery")["pending"], true);
+            fakes.module(Name::Battery).works("withdraw");
+            fakes.switch("battery", false).await.unwrap();
+            assert_eq!(fakes.saved("battery"), json!({"enabled": false}));
+        });
+    }
+
+    #[test]
+    fn a_choice_that_cannot_be_saved_changes_nothing() {
+        run(async {
+            let fakes = started().await;
+            fakes.switch("rgb", false).await.unwrap();
+            std::fs::remove_dir_all(fakes.root.0.join("settings")).unwrap();
+            fakes.root.write("settings", "a file");
+            fakes.did();
+            fakes.switch("tdp", false).await.unwrap_err();
+            assert_eq!(fakes.did(), ["tdp.resume"]);
+            assert_eq!(fakes.status("tdp")["enabled"], true);
+            fakes.call("get_settings", vec![]).await.unwrap();
+            fakes.did();
+            // the fan goes back to the firmware all the same
+            fakes.switch("fan", false).await.unwrap_err();
+            assert_eq!(fakes.did(), ["fan.fan_set_enabled", "fan.resume"]);
+        });
+    }
+
+    #[test]
+    fn a_module_that_does_not_come_back_on_is_cleaned_up_first() {
+        run(async {
+            let fakes = started().await;
+            let remap = fakes.module(Name::Remap);
+            remap.on("resume", |_, _| async { Ok(json!({"enabled": true})) });
+            fakes.switch("remap", false).await.unwrap();
+            remap.fails("restore", "InputPlumber is not running.");
+            fakes.did();
+            assert_eq!(
+                fakes.switch("remap", true).await.unwrap_err(),
+                "InputPlumber is not running."
+            );
+            assert_eq!(
+                fakes.did(),
+                ["remap.start", "remap.restore", "remap.unload"]
+            );
+            let saved = fakes.saved("remap");
+            assert_eq!(saved["pending"], true);
+            assert_eq!(saved["resume"], json!({"enabled": true}));
+        });
+    }
+
+    #[test]
+    fn turning_off_during_a_hung_start_is_done_when_it_ends() {
+        run(async {
+            let fakes = Fakes::new();
+            takes(&fakes, Name::Fan, "start", 60);
+            fakes.core.start().await;
+            fakes.did();
+            let began = Instant::now();
+            fakes.switch("fan", false).await.unwrap();
+            assert!(began.elapsed() < Duration::from_secs(1));
+            assert_eq!(fakes.did(), ["fan.fan_set_enabled", "fan.resume"]);
+            assert_eq!(fakes.saved("fan")["pending"], true);
+            seconds(60).await;
+            assert_eq!(fakes.did(), ["fan.unload", "fan.withdraw"]);
+            assert_eq!(fakes.saved("fan"), json!({"enabled": false}));
+        });
+    }
+
+    #[test]
+    fn a_slow_switch_holds_back_only_its_module() {
+        run(async {
+            let fakes = started().await;
+            takes(&fakes, Name::Wifi, "withdraw", 30);
+            let began = Instant::now();
+            let (off, other) = tokio::join!(fakes.switch("wifi", false), async {
+                seconds(1).await;
+                let refused = fakes.call("wifi_get_status", vec![]).await.unwrap_err();
+                fakes.call("get_settings", vec![]).await.unwrap();
+                fakes.switch("rgb", false).await.unwrap();
+                (refused, began.elapsed())
+            });
+            off.unwrap();
+            assert_eq!(other.0, DISABLED);
+            assert!(other.1 < Duration::from_secs(2));
+            assert_eq!(fakes.status("wifi")["enabled"], false);
+        });
+    }
+
+    #[test]
+    fn wrong_arguments_are_refused() {
+        run(async {
+            let fakes = started().await;
+            for args in [
+                vec![json!("x"), json!(true)],
+                vec![json!("tdp"), json!(1)],
+                vec![],
+            ] {
+                let refused = fakes.call("modules_set_enabled", args).await.unwrap_err();
+                assert_eq!(refused, "Invalid module or enabled value.");
+            }
+        });
+    }
+
+    #[test]
+    fn lost_or_invalid_choices_start_nothing_by_themselves() {
+        run(async {
+            let fakes = Fakes::new();
+            fakes.root.write("settings/module_settings.json", "{");
+            fakes.core.start().await;
+            assert!(fakes.did().is_empty());
+            assert_eq!(fakes.status("fan")["error"], LOST_CHOICES);
+
+            let fakes = Fakes::new();
+            fakes.save_choices(
+                json!({"tdp": {"enabled": true, "resume": 1}, "fan": {"enabled": "yes"},
+                "rgb": {"enabled": true}}),
+            );
+            fakes.core.start().await;
+            let did = fakes.did();
+            assert!(has(&did, "rgb.start") && has(&did, "wifi.start"));
+            assert!(!has(&did, "tdp.start") && !has(&did, "fan.start"));
+            assert_eq!(fakes.status("tdp")["error"], INVALID_CHOICE);
+        });
+    }
+}
+
+mod band {
+    use super::*;
+
+    fn updated() -> Fakes {
+        let fakes = Fakes::new();
+        let resume = json!({"mode": "6ghz"});
+        fakes.save_choices(json!({"wifi": {"enabled": true, "update": true, "resume": resume}}));
+        fakes
+    }
+
+    fn refuse(fakes: &Fakes, code: &'static str) {
+        let wifi = fakes.module(Name::Wifi);
+        wifi.on("restore", move |_, _| async move {
+            let answer = json!({"ok": false, "error": "Not connected.", "state": {"error": code}});
+            crate::core::require_ok(&answer).map(|()| Value::Null)
+        });
+    }
+
+    fn tries(fakes: &Fakes) -> usize {
+        ending(&fakes.did(), "wifi.restore")
+    }
+
+    #[test]
+    fn the_policy_is_tried_again_until_wifi_is_back() {
+        run(async {
+            let fakes = updated();
+            refuse(&fakes, "no_wifi");
+            fakes.core.start().await;
+            seconds(50).await;
+            assert_eq!(tries(&fakes), 3);
+            assert_eq!(fakes.status("wifi")["ready"], true, "it works meanwhile");
+            fakes.module(Name::Wifi).works("restore");
+            seconds(20).await;
+            assert_eq!(fakes.saved("wifi"), json!({"enabled": true}));
+            let restored = event(&fakes, "band_policy_restored");
+            assert_eq!(restored["context"]["attempts"], 3);
+        });
+    }
+
+    #[test]
+    fn after_six_refusals_or_one_failure_the_next_start_tries() {
+        run(async {
+            for (code, expected) in [("no_wifi", 7), ("apply_failed", 1)] {
+                let fakes = updated();
+                refuse(&fakes, code);
+                fakes.core.start().await;
+                seconds(600).await;
+                assert_eq!(tries(&fakes), expected, "{code}");
+                assert!(event(&fakes, "band_policy_restore_postponed").is_object());
+                assert_eq!(fakes.saved("wifi")["update"], true);
+            }
+        });
+    }
+
+    #[test]
+    fn a_new_choice_of_the_user_replaces_it() {
+        run(async {
+            let fakes = updated();
+            refuse(&fakes, "no_wifi");
+            fakes.core.start().await;
+            seconds(1).await;
+            let wifi = fakes.module(Name::Wifi);
+            wifi.on("wifi_set_band_policy", |_, _| async {
+                Ok(dk::rpc::ok(None))
+            });
+            let args = vec![json!("auto"), json!(false)];
+            fakes.call("wifi_set_band_policy", args).await.unwrap();
+            assert_eq!(fakes.saved("wifi"), json!({"enabled": true}));
+            tries(&fakes);
+            seconds(600).await;
+            assert_eq!(tries(&fakes), 0);
+        });
+    }
+
+    #[test]
+    fn an_uninstall_keeps_it_for_the_updated_plugin() {
+        run(async {
+            let fakes = started().await;
+            let wifi = fakes.module(Name::Wifi);
+            wifi.on("resume", |_, _| async { Ok(json!({"mode": "6ghz"})) });
+            fakes.core.unload().await;
+            fakes.core.uninstall().await;
+            let kept = json!({"enabled": true, "update": true, "resume": {"mode": "6ghz"}});
+            assert_eq!(fakes.saved("wifi"), kept);
+        });
+    }
+}
+
+mod stopping {
+    use super::*;
+
+    /// 2.5.0 waited for the running Wi-Fi change before it put anything back, and was killed after 5 s.
+    #[test]
+    fn a_running_wifi_change_holds_back_no_other_module() {
+        run(async {
+            let fakes = started().await;
+            takes(&fakes, Name::Wifi, "wifi_rescan_and_reconnect", 60);
+            let _call = begin(&fakes, "wifi_rescan_and_reconnect", "high");
+            seconds(1).await;
+            fakes.did();
+            let began = Instant::now();
+            fakes.core.unload().await;
+            let did = fakes.did();
+            assert_eq!(did[0], "fan.closing");
+            let first = did.iter().find(|d| d.ends_with(".unload")).unwrap();
+            assert_eq!(first, "fan.unload");
+            assert_eq!(ending(&did, ".unload"), 8, "all but Wi-Fi: {did:?}");
+            assert!(began.elapsed() >= STOP_LIMIT);
+            let late = event(&fakes, "module_stop_timeout");
+            assert_eq!(late["context"]["modules"], "wifi");
+            fakes.core.uninstall().await;
+            let took = began.elapsed();
+            assert!(took < Duration::from_millis(4800), "{took:?}");
+            assert_eq!(ending(&fakes.did(), ".uninstall"), 8);
+            let late = event(&fakes, "module_uninstall_timeout");
+            assert_eq!(late["context"]["modules"], "wifi");
+        });
+    }
+
+    #[test]
+    fn a_change_that_listens_to_the_stop_is_unloaded_in_time() {
+        run(async {
+            let fakes = started().await;
+            let wifi = fakes.module(Name::Wifi);
+            wifi.on("wifi_rescan_and_reconnect", |op, _| async move {
+                op.sleep(Duration::from_secs(60)).await?;
+                Ok(Value::Null)
+            });
+            let call = begin(&fakes, "wifi_rescan_and_reconnect", "high");
+            seconds(1).await;
+            fakes.did();
+            let began = Instant::now();
+            fakes.core.unload().await;
+            assert!(began.elapsed() < Duration::from_secs(1));
+            assert_eq!(ending(&fakes.did(), ".unload"), 9);
+            let error = call.await.unwrap().unwrap_err();
+            assert_eq!(error.message(), "Companion is stopping.");
+            let late = fakes.call("get_settings", vec![]).await.unwrap_err();
+            let text = "Companion is paused. Restart Decky or the console to resume safely.";
+            assert_eq!(late, text);
+        });
+    }
+
+    #[test]
+    fn a_hung_start_is_never_unloaded_beside_itself() {
+        run(async {
+            let fakes = Fakes::new();
+            takes(&fakes, Name::Fan, "start", 60);
+            fakes.core.start().await;
+            fakes.did();
+            fakes.core.unload().await;
+            assert_eq!(ending(&fakes.did(), ".unload"), 8);
+            seconds(60).await;
+            assert_eq!(fakes.did(), ["fan.unload"]);
+        });
+    }
+
+    #[test]
+    fn a_stop_during_startup_starts_nothing_more() {
+        run(async {
+            let fakes = Fakes::new();
+            fakes.module(Name::Fan).on("start", |op, _| async move {
+                op.sleep(Duration::from_secs(10)).await?;
+                Ok(Value::Null)
+            });
+            let began = Instant::now();
+            tokio::join!(fakes.core.start(), async {
+                seconds(1).await;
+                fakes.core.unload().await;
+            });
+            assert!(began.elapsed() < Duration::from_secs(2));
+            let did = fakes.did();
+            assert!(
+                !has(&did, "vibration.start") && has(&did, "fan.unload"),
+                "{did:?}"
+            );
+            assert!(event(&fakes, "module_start_failed").is_null());
+            assert!(event(&fakes, "module_start_stopped").is_object());
+        });
+    }
+
+    #[test]
+    fn a_restore_cut_short_is_done_at_the_next_start() {
+        run(async {
+            let fakes = Fakes::new();
+            let saved = json!({"enabled": true, "update": true, "resume": {"mode": "6ghz"}});
+            fakes.save_choices(json!({"wifi": saved}));
+            fakes.module(Name::Wifi).on("restore", |op, _| async move {
+                op.sleep(Duration::from_secs(60)).await?;
+                Ok(Value::Null)
+            });
+            fakes.core.start().await;
+            seconds(1).await;
+            fakes.core.unload().await;
+            fakes.core.uninstall().await;
+            assert_eq!(fakes.saved("wifi"), saved);
+            let fakes = fakes.restart();
+            fakes.core.start().await;
+            seconds(1).await;
+            assert!(has(&fakes.did(), "wifi.restore"));
+            assert_eq!(fakes.saved("wifi"), json!({"enabled": true}));
+        });
+    }
+
+    #[test]
+    fn an_uninstall_finishes_what_is_pending_and_leaves_what_is_off() {
+        run(async {
+            let fakes = started().await;
+            fakes.switch("rgb", false).await.unwrap();
+            fakes.module(Name::Battery).fails("withdraw", "No.");
+            fakes.switch("battery", false).await.unwrap();
+            fakes.module(Name::Battery).works("withdraw");
+            fakes.module(Name::Tdp).fails("uninstall", "No.");
+            fakes.core.unload().await;
+            fakes.did();
+            fakes.core.uninstall().await;
+            let did = fakes.did();
+            assert!(!did.iter().any(|d| d.starts_with("rgb.")));
+            assert!(has(&did, "battery.withdraw"));
+            assert!(has(&did, "controller.uninstall"), "a failure stays alone");
+            assert_eq!(fakes.saved("battery"), json!({"enabled": false}));
+            assert_eq!(event(&fakes, "module_stage_failed")["component"], "tdp");
+        });
+    }
+
+    #[test]
+    fn threads_end_before_their_module_is_given_back() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        run(async {
+            let fakes = started().await;
+            let ended = Arc::new(AtomicBool::new(false));
+            let done = ended.clone();
+            let rgb = fakes.module(Name::Rgb);
+            rgb.on("unload", move |op, _| {
+                let done = done.clone();
+                tokio::task::spawn_local(async move {
+                    let work = op.blocking(move |_| {
+                        std::thread::sleep(Duration::from_millis(80));
+                        done.store(true, Ordering::SeqCst);
+                        Ok(())
+                    });
+                    work.await
+                });
+                // the module does not wait for it
+                async {
+                    tokio::task::yield_now().await;
+                    Ok(Value::Null)
+                }
+            });
+            let seen = Rc::new(Cell::new(false));
+            let saw = seen.clone();
+            rgb.on("withdraw", move |_, _| {
+                saw.set(ended.load(Ordering::SeqCst));
+                async { Ok(Value::Null) }
+            });
+            fakes.switch("rgb", false).await.unwrap();
+            assert!(seen.get());
+        });
+    }
+}
+
+mod guard {
+    use super::*;
+
+    const CONFLICT: &str = "All Companion modules are paused. Uninstall LeGoTDP in Decky Settings, then restart Decky \
+                            or the console.";
+
+    #[test]
+    fn with_a_predecessor_installed_nothing_starts_until_a_restart() {
+        run(async {
+            let fakes = Fakes::new();
+            install_predecessor(&fakes);
+            fakes.core.start().await;
+            let status = fakes.call("get_version", vec![]).await.unwrap();
+            assert_eq!(status["blocked"], true);
+            assert_eq!(status["standalone_plugins"], json!(["LeGoTDP"]));
+            assert_eq!(status["message"], CONFLICT);
+            for rpc in [
+                "get_settings",
+                "modules_set_enabled",
+                "updates_check",
+                "save_device_report",
+            ] {
+                let refused = fakes.call(rpc, vec![]).await.unwrap_err();
+                assert_eq!(refused, CONFLICT, "{rpc}");
+            }
+            let firmware = fakes.call("firmware_get_status", vec![]).await;
+            assert_ne!(
+                firmware,
+                Err(CONFLICT.to_owned()),
+                "how an update went is always told"
+            );
+            std::fs::remove_dir(fakes.root.0.join("plugins/LeGoTDP")).unwrap();
+            seconds(6).await;
+            let status = fakes.core.status();
+            assert_eq!(status["blocked"], true);
+            assert_eq!(status["restart_required"], true);
+            fakes.core.unload().await;
+            fakes.core.uninstall().await;
+            let did = fakes.did();
+            assert_eq!(
+                ending(&did, ".closing"),
+                did.len(),
+                "it owned nothing: {did:?}"
+            );
+        });
+    }
+
+    #[test]
+    fn a_predecessor_installed_later_stops_every_module_once() {
+        run(async {
+            let fakes = started().await;
+            install_predecessor(&fakes);
+            seconds(6).await;
+            let did = fakes.did();
+            assert_eq!(did[0], "fan.closing");
+            assert_eq!(ending(&did, ".unload"), 9);
+            let refused = fakes.call("get_settings", vec![]).await.unwrap_err();
+            assert_eq!(refused, CONFLICT);
+            seconds(20).await;
+            assert!(fakes.did().is_empty());
+            let sent = fakes.sent.lock().unwrap();
+            assert!(sent.iter().all(|(event, _)| event == "companion_guard"));
+            let blocked = sent.iter().filter(|(_, s)| s["blocked"] == true);
+            assert_eq!(blocked.count(), 1);
+        });
+    }
+
+    #[test]
+    fn a_failing_scan_closes_the_calls_and_three_stop_the_modules() {
+        run(async {
+            let fakes = started().await;
+            let (plugins, away) = (fakes.root.0.join("plugins"), fakes.root.0.join("away"));
+            std::fs::rename(&plugins, &away).unwrap();
+            seconds(6).await;
+            let refused = fakes.call("get_settings", vec![]).await.unwrap_err();
+            let start = "Companion is paused: installed plugins could not be verified. ";
+            assert!(refused.starts_with(start), "{refused}");
+            assert!(fakes.did().is_empty());
+            std::fs::rename(&away, &plugins).unwrap();
+            seconds(6).await;
+            fakes.call("get_settings", vec![]).await.unwrap();
+            fakes.did();
+            std::fs::rename(&plugins, &away).unwrap();
+            seconds(20).await;
+            assert_eq!(ending(&fakes.did(), ".unload"), 9);
+            std::fs::rename(&away, &plugins).unwrap();
+            seconds(6).await;
+            assert_eq!(fakes.core.status()["latched"], true);
+        });
+    }
+}
+
+mod admission {
+    use super::*;
+
+    #[test]
+    fn every_call_belongs_to_the_module_it_did_in_2_5_0() {
+        let owners = vectors("owners");
+        assert_eq!(owners.len(), 80);
+        for case in owners {
+            let rpc = case["rpc"].as_str().unwrap();
+            let module = calls::owner(rpc).map(Name::as_str);
+            assert_eq!(module, case["module"].as_str(), "{rpc}");
+        }
+    }
+
+    /// When each of these calls, made at once, ended.
+    async fn ends<const N: usize>(fakes: &Fakes, rpcs: [&'static str; N]) -> Vec<u64> {
+        let began = Instant::now();
+        let calls = rpcs.map(|rpc| begin(fakes, rpc, "x"));
+        let mut ends = vec![];
+        for call in calls {
+            let ended = tokio::task::spawn_local(async move {
+                call.await.unwrap().unwrap();
+                began.elapsed().as_secs()
+            });
+            ends.push(ended);
+        }
+        let mut seconds = vec![];
+        for end in ends {
+            seconds.push(end.await.unwrap());
+        }
+        seconds
+    }
+
+    #[test]
+    fn a_modules_calls_are_serial_and_those_of_others_are_not() {
+        run(async {
+            let fakes = started().await;
+            takes(&fakes, Name::Wifi, "wifi_get_status", 10);
+            let rpcs = ["wifi_get_status", "wifi_get_status", "rgb_get_status"];
+            assert_eq!(ends(&fakes, rpcs).await, [10, 20, 0]);
+            // the pads' battery levels and the remapper use the same device
+            takes(
+                &fakes,
+                Name::Controller,
+                "battery_get_controller_levels",
+                10,
+            );
+            let rpcs = [
+                "battery_get_controller_levels",
+                "remap_get_status",
+                "battery_get_status",
+            ];
+            assert_eq!(ends(&fakes, rpcs).await, [10, 10, 0]);
+            // a download runs beside the limits
+            takes(&fakes, Name::Tdp, "retry_extras", 10);
+            assert_eq!(
+                ends(&fakes, ["retry_extras", "get_settings"]).await,
+                [10, 0]
+            );
+        });
+    }
+
+    #[test]
+    fn a_call_goes_on_when_its_caller_goes_away() {
+        run(async {
+            let fakes = started().await;
+            let done = Rc::new(Cell::new(false));
+            let end = done.clone();
+            fakes.module(Name::Rgb).on("rgb_set_effect", move |_, _| {
+                let end = end.clone();
+                async move {
+                    seconds(5).await;
+                    end.set(true);
+                    Ok(Value::Null)
+                }
+            });
+            let call = fakes.call("rgb_set_effect", vec![json!("solid")]);
+            let left = tokio::time::timeout(Duration::from_secs(1), call).await;
+            assert!(left.is_err());
+            fakes.call("rgb_get_status", vec![]).await.unwrap();
+            assert!(done.get(), "the next call waited for it");
+        });
+    }
+
+    #[test]
+    fn without_controllers_their_battery_levels_say_why() {
+        run(async {
+            let fakes = Fakes::new();
+            fakes.module(Name::Controller).applies.set(false);
+            fakes.core.start().await;
+            let levels = fakes.call("battery_get_controller_levels", vec![]).await;
+            let levels = levels.unwrap();
+            assert_eq!(
+                levels["reason"],
+                "This console has no supported controllers."
+            );
+            assert_eq!(levels["left"], Value::Null);
+        });
+    }
+
+    #[test]
+    fn the_panel_is_open_while_either_frontend_says_so() {
+        run(async {
+            let fakes = started().await;
+            let seen: Rc<RefCell<Vec<Value>>> = Rc::default();
+            let active = seen.clone();
+            fakes
+                .module(Name::Tdp)
+                .on("set_panel_active", move |_, args| {
+                    active.borrow_mut().extend(args);
+                    async { Ok(Value::Null) }
+                });
+            let say = async |source, active: Value| {
+                let args = vec![active];
+                fakes.core.call(source, "set_panel_active", args).await
+            };
+            say(Source::Decky, json!(true)).await.unwrap();
+            say(Source::Desktop, json!(true)).await.unwrap();
+            say(Source::Decky, json!(false)).await.unwrap();
+            seconds(91).await;
+            say(Source::Decky, json!(false)).await.unwrap();
+            assert_eq!(*seen.borrow(), [true, true, true, false].map(Value::from));
+            let error = say(Source::Decky, json!(1)).await.unwrap_err();
+            assert_eq!(error.message(), "active must be a boolean");
+        });
+    }
+
+    #[test]
+    fn maintenance_waits_for_the_controllers_then_closes_them() {
+        run(async {
+            let fakes = started().await;
+            takes(&fakes, Name::Rgb, "rgb_set_effect", 2);
+            let _call = begin(&fakes, "rgb_set_effect", "solid");
+            seconds(1).await;
+            let (old, _) = op(&fakes.core.env, Name::Rgb, Kind::Work);
+            let began = Instant::now();
+            let maintenance = fakes.core.maintenance().await.unwrap();
+            assert_eq!(began.elapsed().as_secs(), 1);
+            for rpc in ["remap_get_status", "battery_get_controller_levels"] {
+                assert_eq!(fakes.call(rpc, vec![]).await.unwrap_err(), PAUSED_TEXT);
+            }
+            let refused = fakes.switch("controller", false).await.unwrap_err();
+            assert_eq!(refused, PAUSED_TEXT);
+            fakes.call("battery_get_status", vec![]).await.unwrap();
+            fakes.switch("wifi", false).await.unwrap();
+            assert!(fakes.core.controllers_open().is_err());
+            assert!(fakes.core.maintenance().await.is_err());
+            drop(maintenance);
+            fakes.call("remap_get_status", vec![]).await.unwrap();
+            assert!(old.check().is_err(), "work from before it may not go on");
+        });
+    }
+
+    #[test]
+    fn maintenance_gives_up_when_the_controllers_stay_busy() {
+        run(async {
+            let fakes = started().await;
+            takes(&fakes, Name::Rgb, "rgb_set_effect", 60);
+            let _call = begin(&fakes, "rgb_set_effect", "solid");
+            seconds(1).await;
+            let error = fakes.core.maintenance().await.err().unwrap();
+            let text = "Controller settings are still being applied. Try again.";
+            assert_eq!(error.message(), text);
+            fakes.call("remap_get_status", vec![]).await.unwrap();
+        });
+    }
+}
+
+mod answers {
+    use super::*;
+
+    #[test]
+    fn changes_are_logged_with_how_they_went() {
+        run(async {
+            let fakes = started().await;
+            let rgb = fakes.module(Name::Rgb);
+            rgb.on("rgb_set_effect", |_, args| async move {
+                match args[0].as_str().unwrap() {
+                    "good" => Ok(dk::rpc::ok(None)),
+                    "plain" => Ok(json!(1)),
+                    "bad" => Ok(dk::rpc::fail("Not confirmed.", None)),
+                    "refused" => {
+                        Ok(json!({"ok": false, "error": "No.", "state": {"error": "no_wifi"}}))
+                    }
+                    "stopped" => Err(Error::new(STOPPED, "Companion is stopping.").into_refusal()),
+                    _ => Err(Error::new("ModeConflict", "Two modes.")),
+                }
+            });
+            let cases = [
+                ("good", "rpc_completed", "succeeded"),
+                ("plain", "rpc_completed", "returned"),
+                ("bad", "rpc_failed", "not_confirmed"),
+                ("refused", "rpc_completed", "refused"),
+                ("stopped", "rpc_completed", "refused"),
+                ("private", "rpc_failed", "not_confirmed"),
+            ];
+            for (how, action, outcome) in cases {
+                let before = fakes.core.env.diag.records().len();
+                let _ = fakes.call("rgb_set_effect", vec![json!(how)]).await;
+                let records = fakes.core.env.diag.records().split_off(before);
+                let names: Vec<&Value> = records.iter().map(|r| &r["event"]).collect();
+                assert_eq!(names, ["rpc_started", action], "{how}");
+                assert_eq!(records[1]["context"]["outcome"], outcome, "{how}");
+                assert_eq!(records[0]["operation_id"], records[1]["operation_id"]);
+                assert!(
+                    !format!("{records:?}").contains("private"),
+                    "no argument is logged"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn reads_are_logged_only_when_they_begin_to_fail_or_work_again() {
+        run(async {
+            let fakes = started().await;
+            let rgb = fakes.module(Name::Rgb);
+            for _ in 0..3 {
+                fakes.call("rgb_get_status", vec![]).await.unwrap();
+            }
+            rgb.fails("rgb_get_status", "No rings.");
+            for _ in 0..3 {
+                fakes.call("rgb_get_status", vec![]).await.unwrap_err();
+            }
+            rgb.works("rgb_get_status");
+            fakes.call("rgb_get_status", vec![]).await.unwrap();
+            let records = fakes.core.env.diag.records().into_iter();
+            let health: Vec<Value> = records
+                .filter(|r| r["event"] == "rpc_health")
+                .map(|r| r["context"]["status"].clone())
+                .collect();
+            assert_eq!(health, ["failed", "ok"]);
+        });
+    }
+}

@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Wi-Fi rules and texts, shared by the Desktop app and the Decky panel (src/wifi.tsx imports this file).
 
 const POLICY_LABELS = { off: "Automatic", five_six_no_24: "Prefer 5/6 GHz", five_six_only: "Only 5/6 GHz", six_ghz_only: "Only 6 GHz" };

@@ -829,16 +829,21 @@ protocol provenance and the limits of the hardware evidence.
 
 The [Desktop app](#desktop-app) is written in **C++17 and Qt Quick/QML** and ships in the plugin
 ZIP. It links SteamOS's system Qt (6.9 or newer) instead of bundling Qt, and calls the same
-Python backend as the Decky panel over an authenticated loopback connection. See the
+backend as the Decky panel over an authenticated loopback connection. See the
 [Desktop app notes](DESKTOP_UI.md) for its architecture, lifecycle, build and tests.
 
-Requires Node.js 24, Git and Python 3.14 (the version Decky Loader 3.3.1 and SteamOS use). The native
-Desktop build additionally requires CMake, Ninja, a C++17 compiler and a Qt 6.9 SDK.
+The backend is written in Rust (`backend/`, shared parts from [DeckyKit-RS](https://github.com/Rayekkk/DeckyKit-RS));
+`main.py` only starts the compiled program. Its structure and how to write a module are at the top of
+`backend/src/core.rs`.
+
+Requires Node.js 24, Git, Rust (rustup installs the pinned toolchain) and Python 3.14 (build scripts and
+repository tests). On Windows the Linux tests run in WSL. The native Desktop build additionally requires CMake, Ninja, a C++17 compiler and a Qt 6.9 SDK.
 
 ```bash
 npm ci
 python scripts/build-native.py --qt /path/to/Qt/6.9.1/gcc_64 --build /tmp/companion-native --test --bundle dist/desktop
-npm run check          # types, backend and frontend tests, build, then the package below
+npm run test:rust      # format, clippy, Rust tests on this PC and on Linux, licenses
+npm run check          # types, repository and frontend tests, build, then the package below
 npm run package        # artifacts/LegionGo2Companion-<version>.zip and its .sha256, checked
 ```
 
@@ -848,13 +853,13 @@ updaters of earlier releases accept it. The same files give a byte-identical ZIP
 `npm run package -- --release` also refuses uncommitted changes. Install the result through Decky; a
 source checkout with `node_modules` is not an installation package.
 
-GitHub Actions runs the backend tests on Linux and Windows with Python 3.14, plus frontend tests,
-build and package validation on Node.js 24 LTS. The native app is built against Qt 6.9.1 and its
+GitHub Actions runs the Rust checks on Linux, the repository tests with Python 3.14, plus frontend
+tests, build and package validation on Node.js 24 LTS. The native app is built against Qt 6.9.1 and its
 tests run again on the newest Qt 6. Linux-specific checks skip on
 Windows. Hardware calls are mocked; device testing is still required for startup, wake, game
 transitions and native Steam UI behaviour. CI does not publish releases.
 
-The archive includes frontend source/build inputs, license notices and bundled pyudev source.
+The archive includes frontend source/build inputs, license notices and the sources of the Rust libraries that need them.
 RyzenAdj is downloaded separately and verified against its pinned hash before every use. It is
 kept in `/var/lib/legiongo2companion-tdp/`, outside Decky's plugin folder, so updates keep it;
 uninstalling leaves it there. A Wi-Fi band change keeps a short rollback journal in
@@ -871,7 +876,7 @@ uninstalling. See
 - [HueSync](https://github.com/honjow/HueSync) by honjow and Steam Deck Homebrew - reference for the lighting interface and Go 2 sysfs controls
 - [Rodpad/LeGo2-Fan-Control](https://github.com/Rodpad/LeGo2-Fan-Control) - published fan protocol/register facts used by Companion's independent implementation; no reference implementation was copied or adapted
 - Armada Control - fan-editor UX reference; Companion's editor is independently designed and implemented, with no Armada code incorporated. See [SOURCE.md](../SOURCE.md#fan-control-hardware-facts-and-independent-implementation)
-- [RyzenAdj](https://github.com/FlyGoat/RyzenAdj), [pyudev](https://github.com/pyudev/pyudev), [InputPlumber](https://github.com/ShadowBlip/InputPlumber) and [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) - the supporting tools and interfaces
+- [RyzenAdj](https://github.com/FlyGoat/RyzenAdj), [InputPlumber](https://github.com/ShadowBlip/InputPlumber) and [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) - the supporting tools and interfaces
 
 Component licenses are recorded in [NOTICE](../NOTICE); implementation and hardware-reference
 provenance are described in [SOURCE.md](../SOURCE.md).

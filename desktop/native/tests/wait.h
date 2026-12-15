@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 #pragma once
 #include <QtTest>
 // QTRY_* expand to QtTest internals that changed signature in Qt 6.11. CI also runs

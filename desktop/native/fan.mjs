@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Fan Control texts and curve editing, shared by the Desktop app and the Decky panel (src/fan.tsx imports this file).
 
 export const STARTING_STUCK_MS = 30000;

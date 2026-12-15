@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Update check and device report texts, shared by the Desktop app and the Decky panel (src/updates.tsx imports this file).
 
 export const DEVICE_REPORT_TITLE = "Save device report";

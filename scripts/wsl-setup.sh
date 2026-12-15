@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 # One-time WSL2 (Ubuntu 24.04) dev setup matching CI: Python 3.14, Node 24, native Qt build deps.
 # Run inside WSL: bash scripts/wsl-setup.sh   (asks for your Linux sudo password)
 set -euo pipefail

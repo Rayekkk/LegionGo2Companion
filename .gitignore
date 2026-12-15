@@ -3,6 +3,7 @@
 /dist/
 /build/
 /bin/
+/backend/target/
 /artifacts/
 *.zip
 *.zip.sha256
@@ -16,20 +17,15 @@ htmlcov/
 .venv/
 venv/
 
-# Private console maintenance helpers (not needed to build or run the plugin)
-/scripts/*_live.py
-
 # Local configuration, credentials and runtime data
 .env
 .env.*
 !.env.example
 *.pem
-!/tests/tls/*.pem
 *.key
 *.log
 /*settings.json
 /*settings.json.bak
-/.wifi-backend-ready
 
 # Editor and operating-system files
 .idea/

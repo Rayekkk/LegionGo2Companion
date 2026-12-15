@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Battery rules and texts, shared by the Desktop app and the Decky panel (src/battery.tsx imports this file).
 
 /** A reported percentage, or a dash for a missing or impossible value. */

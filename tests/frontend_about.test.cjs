@@ -1,4 +1,6 @@
-// About: info first, the device report, Updates last (DeckyKit about.tsx, whose own guarantees are tested in DeckyKit);
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
+// About: info first, the device report, Updates last (DeckyKit-RS's about.tsx, whose own guarantees are tested there);
 // here the plugin's wiring: the update RPCs and their D2 answers, ~/ paths, one updater per plugin load.
 const { assert, run, settle: wait, mount, find, nodes, button: findButton } = require('./legion_harness.cjs');
 const settle = () => wait(12);
@@ -17,13 +19,13 @@ run(async () => {
   find(h.render(props), n => n.props?.title === 'About' && n.props?.onOpen).props.onOpen();
   const about = find(h.render(props), n => n.type?.name === 'AboutPage');
   assert.ok(about, 'About is the shared AboutPage');
-  assert.equal(about.props.license, 'BSD-3-Clause');
+  assert.equal(about.props.license, 'GPL-3.0-or-later');
   assert.equal(about.props.home, '/home/deck');
   const page = about.type(about.props).props.children.filter(Boolean);
   assert.deepEqual([...page].map(n => n.type?.name ?? n.type), ['PanelSection', 'DeviceReportSection', 'StoreSection', 'UpdateSection'], 'info, the device report, the store, Updates last');
 
   // The updater asks the plugin's own RPCs and reads their D2 answers.
-  const view = mount('about.tsx', { component: 'UpdateSection' });
+  const view = mount('@rayek/deckykit/frontend/about', { component: 'UpdateSection' });
   const section = () => view.render({ controller: about.props.updates, version: '0.6.2', home: '/home/deck' });
   h.respond('updates_check', { ok: false }); await settle();  // the check at load
   button(section(), 'Check for updates').props.onClick();

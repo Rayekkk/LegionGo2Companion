@@ -1,9 +1,15 @@
 Legion Go 2 Companion
 Copyright (c) 2026 Rayek
 
-This product is licensed under the BSD 3-Clause License. See LICENSE for the
-full text. Parts of the vibration module are inherited from an earlier
-MIT-licensed project and remain under those terms; see LICENSE.MIT.
+Legion Go 2 Companion is licensed under the GNU General Public License, version 3
+or (at your option) any later version, see LICENSE, with the additional terms in
+ADDITIONAL-TERMS.md. Versions up to 2.5.0 stay under the BSD 3-Clause License they
+were released with. The source of every release, including that of the programs in
+bin/ and dist/desktop/, is at its tag in https://github.com/Rayekkk/LegionGo2Companion.
+
+Parts of the vibration module are inherited from an earlier MIT-licensed project
+and remain under those terms; see LICENSE.MIT. Parts by others that came to the
+project under the BSD 3-Clause License keep it; see LICENSE.BSD.
 
 ================================================================================
 Provenance
@@ -11,11 +17,15 @@ Provenance
 
 This plugin combines code from LeGoTDP, LeGo Vibe Control,
 LeGo2BrightnessFix and WiFi Optimizer Go 2 by Rayek. The WiFi module is based
-on Arcada Labs' WiFi Optimizer under the same BSD-3-Clause terms. LeGo Vibe
+on Arcada Labs' WiFi Optimizer under the BSD-3-Clause terms in LICENSE.BSD. LeGo Vibe
 Control began as Ally Vibe Control by
 piyush-tyagi-13 (https://github.com/piyush-tyagi-13/ally-vibe-control, MIT), and
 M4ttiA contributed its original per-game profiles. Inherited code remains under
 the MIT notice distributed in LICENSE.MIT.
+
+Andrii Dmytrenko contributed the 8AHP2 / 83N1 joystick RGB support (pull request
+#2) and Cory Albert the left and right mouse click button actions (pull request
+#17), both under the BSD 3-Clause License in LICENSE.BSD.
 
 The RGB module's interface design and Legion Go 2 sysfs implementation were
 informed by HueSync 3.9.0 by honjow and Steam Deck Homebrew
@@ -32,9 +42,19 @@ Third-party components
 Copyright (c) 2024 Steam Deck Homebrew
 License: BSD-3-Clause; see LICENSE.DECKY-ROLLUP
 
-The local Rollup configuration retains the Decky preset's globals and source-map
-policy while replacing its glob-based output cleanup with Node's filesystem API.
-The preset package and its deletion dependencies are not installed or bundled.
+rollup.config.js uses the Rollup configuration of DeckyKit-RS, which contains parts
+of that preset. The preset package is not installed or bundled.
+
+DeckyKit-RS 0.3.0
+Copyright (c) 2026 Rayek
+https://github.com/Rayekkk/DeckyKit-RS
+License: GPL-3.0-or-later
+
+main.py is its shim, a modified version of DeckyReloaded's (Copyright (c) 2026
+DeckyReloaded contributors, MIT OR Apache-2.0). The backend program links its
+crates deckykit and dk-plugin, other Rust crates, the Rust standard library and
+musl; their licences, and the MIT and Apache-2.0 texts of the code dk-plugin was
+forked from, are in third_party/rust/THIRD-PARTY-LICENSES.txt.
 
 RyzenAdj 0.19.0
 Copyright (C) 2018-2024 Jiaxun Yang and contributors
@@ -46,15 +66,6 @@ TDP backend checks for the pinned official binary locally and downloads it over
 HTTPS in the background if it is missing, or when Extras is retried. Firmware
 controls can start before the download finishes. The helper is invoked as a
 separate process.
-
-pyudev 0.24.4 (the pyudev/ directory)
-Copyright (C) 2010-2015 Sebastian Wiesner and contributors
-https://github.com/pyudev/pyudev
-License: GNU Lesser General Public License v2.1 or later
-
-pyudev is bundled unmodified in source form and dynamically imported by the
-vibration module. Its source headers carry the license notice and it may be
-replaced by another compatible copy.
 
 @decky/api 1.2.0
 Copyright SteamDeckHomebrew Team
@@ -94,3 +105,21 @@ OpenSSL (external system executable, not bundled)
 https://www.openssl.org/
 Experimental controller firmware preparation calls the system OpenSSL verifier
 for RSA-PSS signatures. No OpenSSL binary or library is redistributed here.
+
+================================================================================
+Artwork
+================================================================================
+
+The logo, icon and banner images listed here are not covered by the GNU General Public License:
+Copyright (c) 2026 Rayek. All rights reserved.
+
+  docs/banner.png
+  docs/logo.png
+  desktop/icon.svg
+
+You may copy and redistribute them unchanged together with unmodified versions of Legion Go 2 Companion, including builds made from
+its unmodified source, and show them to refer to Legion Go 2 Companion, for example in an article or a plugin store. A modified
+version must use its own artwork: replace these files before you distribute it. A fork on GitHub may keep them while it is
+used only to prepare changes for this repository.
+
+Screenshots may show the Steam interface and game artwork, which belong to their owners.

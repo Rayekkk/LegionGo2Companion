@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 
 
@@ -6,9 +7,9 @@ import { callable } from "@decky/api";
 import { ButtonItem, PanelSection, PanelSectionRow } from "@decky/ui";
 import { FC, useEffect, useRef, useState } from "react";
 import { DEVICE_REPORT_DESCRIPTION, DEVICE_REPORT_TITLE, type DeviceReport, deviceReportResult } from "../desktop/native/updates.mjs";
-import { homePath } from "./about";
-import { settle, type Result } from "./result";
-import { infoRow } from "./ui";
+import { homePath } from "@rayek/deckykit/frontend/about";
+import { settle, type Result } from "@rayek/deckykit/frontend/result";
+import { infoRow } from "@rayek/deckykit/frontend/ui";
 
 const saveDeviceReport = callable<[], Result<DeviceReport>>("save_device_report");
 

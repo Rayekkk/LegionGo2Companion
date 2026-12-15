@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Execute the actual FanPage with controlled React hooks/RPC timing.
 const { assert, run, settle, mount, find, label, button, nodes: walk } = require('./legion_harness.cjs');
 const curve=[[50,3000],[57,3120],[64,3540],[71,3960],[78,4440],[85,4800],[93,4800],[100,4800]];

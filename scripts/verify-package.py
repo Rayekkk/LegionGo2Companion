@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 """Verify an experimental or release ZIP against the current local build."""
 import hashlib
 import json
@@ -11,15 +12,14 @@ import zipfile
 root = Path(__file__).resolve().parents[1]
 manifest = json.loads((root / 'plugin.json').read_text(encoding='utf-8'))
 archive = Path(sys.argv[1]) if len(sys.argv) > 1 else root / 'artifacts' / f"LegionGo2Companion-{manifest['version']}.zip"
-required = {'main.py', 'dk_fs.py', 'dk_process.py', 'desktop_bridge.py', 'desktop_install.py', 'desktop/launch.py',
-            'diagnostics.py', 'diagnostics_reader.py', 'controller_firmware.py', 'controller_firmware_catalog.py',
-            'src/firmware.tsx', 'docs/CONTROLLER_FIRMWARE.md',
+required = {'main.py', 'bin/backend-x86_64', 'desktop/launch.py', 'src/firmware.tsx', 'docs/CONTROLLER_FIRMWARE.md',
             'dist/index.js', 'dist/desktop/legiongo2companion', 'dist/desktop/native-manifest.json',
             'dist/desktop/rpc-methods.json',
             'desktop/native/CMakeLists.txt', 'desktop/native/Main.qml',
-            'plugin.json', 'LICENSE', 'NOTICE', 'SOURCE.md', 'third_party/decky-api/LICENSE'}
+            'plugin.json', 'LICENSE', 'ADDITIONAL-TERMS.md', 'LICENSE.BSD', 'NOTICE', 'SOURCE.md',
+            'third_party/decky-api/LICENSE', 'third_party/rust/THIRD-PARTY-LICENSES.txt'}
 forbidden = {'.git', '.github', 'node_modules', '__pycache__', 'tests', 'artifacts',
-             'build', 'bin', '.venv', 'venv', '.local-validation'}
+             'build', '.venv', 'venv', '.local-validation'}
 with zipfile.ZipFile(archive) as payload:
     assert payload.testzip() is None, 'Corrupt ZIP member'
     names = payload.namelist()
@@ -43,13 +43,17 @@ with zipfile.ZipFile(archive) as payload:
                                        'session.json')) and '.corrupt-' not in path.name
         if member.is_dir():
             continue
+        files += 1
         relative = path.relative_to('LegionGo2Companion')
+        if relative.parts[:2] == ('third_party', 'rust'):
+            continue  # written by package.mjs from Cargo.lock
         if relative.parts[:2] == ('third_party', 'decky-api'):
             source = root / 'node_modules/@decky/api' / Path(*relative.parts[2:])
+        elif relative.parts[:2] == ('third_party', 'rayek-deckykit'):
+            source = root / 'node_modules/@rayek/deckykit' / Path(*relative.parts[2:])
         else:
             source = root / Path(*relative.parts)
         assert source.is_file() and payload.read(member) == source.read_bytes(), f'Stale/unexpected file: {path}'
-        files += 1
 digest = hashlib.sha256(archive.read_bytes()).hexdigest()
 checksum = archive.with_name(archive.name + '.sha256')
 assert checksum.read_text(encoding='utf-8') == f'{digest}  {archive.name}\n', 'Stale/missing checksum file'

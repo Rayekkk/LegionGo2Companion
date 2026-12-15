@@ -2,6 +2,13 @@
 
 All notable changes to Legion Go 2 Companion, newest first.
 
+## [3.0.0] - 2026-12-15
+
+### 🔧 Changed
+
+- **Plugin:** the license is GPL-3.0-or-later with additional terms instead of BSD 3-Clause; older versions keep theirs.
+- **Plugin:** the backend is a native program instead of Python. The functions, settings and the panel stay as they were.
+
 ## [2.5.0] - 2026-12-08
 
 ### ✨ Added

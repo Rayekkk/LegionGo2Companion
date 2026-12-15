@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 """Check that a release ZIP is accepted by the in-plugin updaters users already run.
 
 Usage: python scripts/check-legacy-updaters.py [artifacts/LegionGo2Companion-X.Y.Z.zip]

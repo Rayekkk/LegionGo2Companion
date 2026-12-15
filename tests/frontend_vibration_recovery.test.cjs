@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Execute the actual TSX with controlled RPC completion and browser timers.
 const { assert, run, settle: wait, deferred, mount: load } = require('./legion_harness.cjs');
 const settle = () => wait(24);

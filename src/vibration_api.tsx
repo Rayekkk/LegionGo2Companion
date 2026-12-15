@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: BSD-3-Clause AND MIT
+// SPDX-License-Identifier: GPL-3.0-or-later AND MIT
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 // Portions copyright (c) 2026 piyush-tyagi-13 and M4ttiA, MIT - see LICENSE.MIT
 // https://github.com/Rayekkk/LeGo-Vibe-Control
@@ -7,8 +8,8 @@
 import { callable } from "@decky/api";
 import { useCallback, useEffect, useRef } from "react";
 import { errorText, rpc, runningApp, watchRunningApp, CALL_LIMIT_MS, type RunningApp } from "./shared";
-import { notify as toast } from "./ui";
-import { settle, type Result } from "./result";
+import { notify as toast } from "@rayek/deckykit/frontend/ui";
+import { settle, type Result } from "@rayek/deckykit/frontend/result";
 import { failureText } from "../desktop/native/vibration.mjs";
 
 // ── Types ─────────────────────────────────────────────────────────────────────

@@ -1,0 +1,37 @@
+# cargo deny rules for DeckyKit-RS and, as a checked copy in backend/deny.toml, for every plugin.
+# Licences a plugin may ship, plus the crates a backend without a C compiler never takes.
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+
+[licenses]
+version = 2
+confidence-threshold = 0.9
+allow = ["GPL-3.0-or-later", "MIT", "Apache-2.0", "Unicode-3.0", "Zlib", "Unlicense", "ISC", "BSD-3-Clause", "CDLA-Permissive-2.0"]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+# a static plugin backend builds without a C compiler and links no system C library (STANDARD, Rust)
+deny = [
+    { crate = "ring" },
+    { crate = "aws-lc-rs" },
+    { crate = "aws-lc-sys" },
+    { crate = "openssl-sys" },
+    { crate = "xz2" },
+    { crate = "lzma-sys" },
+    { crate = "libudev-sys" },
+    { crate = "x11" },
+    { crate = "x11-dl" },
+    { crate = "cc" },
+    { crate = "rustix" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-git = ["https://github.com/Rayekkk/DeckyKit-RS"]

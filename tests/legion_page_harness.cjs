@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Shared page harness for the per-page frontend tests: real src/*.tsx pages with deferred RPCs, a fake clock and QAM visibility.
 const { assert, run, settle: wait, mount, label: find, button: findButton } = require('./legion_harness.cjs');
 const settle = () => wait(16);

@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: BSD-3-Clause AND MIT
+// SPDX-License-Identifier: GPL-3.0-or-later AND MIT
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 // Portions copyright (c) 2026 piyush-tyagi-13 and M4ttiA, MIT - see LICENSE.MIT
 // https://github.com/Rayekkk/LeGo-Vibe-Control
@@ -13,7 +14,7 @@ import {
 import { addEventListener, removeEventListener, useQuickAccessVisible } from "@decky/api";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { errorText, mutationQueue } from "./shared";
-import { detailsRows, infoRow, statusPlaceholder } from "./ui";
+import { detailsRows, infoRow, statusPlaceholder } from "@rayek/deckykit/frontend/ui";
 import { betaText, driverNotice, FALLBACK_MODES, LEVELS_SHORT, modeShort, touchpadStrengthEditable } from "../desktop/native/vibration.mjs";
 import {
   AppWatcher, checkResult, DEFAULT_APP, getCapabilities, getDriverStatus, getSettings, isReady, notify, notifyFailure,

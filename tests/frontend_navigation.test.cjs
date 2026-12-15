@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 const { assert, run, mount, find } = require('./legion_harness.cjs');
 const rpcCalls = [];
 let visible = true, modules = {}, refNode = null;
@@ -10,7 +12,7 @@ const h = mount('index.tsx', {
     k.startsWith('get') ? async () => { rpcCalls.push(k); return {}; } : /^(start|stop)/.test(k) ? () => {} : k.endsWith('Summary') ? () => '' : k }) : undefined,
   onRender: tree => { if (refNode) find(tree, n => n.props?.ref).props.ref.current = refNode; },
 });
-const { UPDATE_WATCH_MS } = mount('about.tsx').exports;  // the updater's own timer is not the panel's
+const { UPDATE_WATCH_MS } = mount('@rayek/deckykit/frontend/about').exports;  // the updater's own timer is not the panel's
 const timers = { get size() { return h.intervals().filter(t => t.delay !== UPDATE_WATCH_MS).length; } };
 let plugin;
 // A module page is named by the L1/R1 bar, About and Manage modules by their header.

@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 import QtQuick
 import QtQuick.Controls
 // The one confirmation dialog: same titles, texts and OK labels as the Decky panel.

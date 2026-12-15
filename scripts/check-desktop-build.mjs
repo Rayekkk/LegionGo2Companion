@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 import assert from 'node:assert/strict';
 import {readFileSync,readdirSync} from 'node:fs';
 import {resolve} from 'node:path';
@@ -9,7 +10,8 @@ const read=name=>readFileSync(resolve(root,name),'utf8');
 const methods=JSON.parse(read('desktop/native/rpc-methods.json'));
 assert.equal(methods.length,new Set(methods).size);
 assert.deepEqual(JSON.parse(read('dist/desktop/rpc-methods.json')),methods,'Run npm run build to refresh dist/desktop');
-for(const name of methods) assert.ok(read('main.py').includes(`async def ${name}(`),`Missing shared RPC: ${name}`);
+const registered=new Set([...read('backend/src/rpcs.rs').matchAll(/\.rpc\(\s*&?[\w.]+\s*,\s*"(\w+)"/g)].map(match=>match[1]));
+for(const name of methods) assert.ok(registered.has(name),`Missing shared RPC: ${name}`);
 if(process.argv.includes('--runtime')) {
   // The payload is the executable alone; Qt comes from the system (SteamOS).
   const bundle=resolve(root,'dist/desktop');

@@ -1,5 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 const { assert, run, settle, find, harness, findSection, rgb, remap, display, wifi } = require('./legion_page_harness.cjs');
-const { UPDATE_WATCH_MS } = require('./legion_harness.cjs').mount('about.tsx').exports;
+const { UPDATE_WATCH_MS } = require('./legion_harness.cjs').mount('@rayek/deckykit/frontend/about').exports;
 run(async () => {
   const overviewFailures = [];
   const modules = Object.fromEntries(['tdp', 'fan', 'vibration', 'display', 'wifi', 'rgb', 'remap', 'battery', 'controller']

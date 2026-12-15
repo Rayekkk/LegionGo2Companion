@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Types of remap.mjs for the Decky panel (the Desktop app imports the module from QML).
 type Status = { supported?: boolean; enabled?: boolean; active?: boolean };
 export const BUTTONS: { id: "desktop" | "page"; label: string; note: string }[];

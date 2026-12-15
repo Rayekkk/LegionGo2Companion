@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Edits accepted by one page instance are ordered against reads and mutations of the next.
 const { assert, run, settle, find, harness, rgb, remap, display } = require('./legion_page_harness.cjs');
 // A page change's D2 reply with the new status.
