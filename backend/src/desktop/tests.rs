@@ -285,3 +285,51 @@ fn http_bridge_serves_desktop_context_logs_and_enforces_security_headers() {
         stop.notify_waiters();
     });
 }
+
+#[test]
+fn uninstall_after_close_still_removes_shortcuts_and_keeps_private_binary() {
+    run(async {
+        let scratch = Scratch::new();
+        let mut e = env(&scratch);
+        let home = scratch.root().path("home/deck");
+        fs::create_dir_all(&home).unwrap();
+        let _ = seed_bundle(&e.plugin);
+        e.account = Some(crate::core::Account {
+            name: "deck".into(),
+            home: home.clone(),
+            uid: 1000,
+            gid: 1000,
+        });
+
+        let desktop = super::Desktop::new(&e);
+        desktop
+            .install
+            .as_ref()
+            .unwrap()
+            .install("http://127.0.0.1:42424", &new_token(), None)
+            .unwrap();
+
+        let private = home.join(".local/share").join(APP_ID);
+        let app_shortcut = home
+            .join(".local/share/applications")
+            .join(format!("{APP_ID}.desktop"));
+        let autostart = home
+            .join(".config/autostart")
+            .join(format!("{APP_ID}.desktop"));
+        assert!(private.join("session.json").is_file());
+        assert!(app_shortcut.is_file());
+        assert!(autostart.is_file());
+
+        // close() removes only session.json; shortcuts remain.
+        desktop.close().await;
+        assert!(!private.join("session.json").exists());
+        assert!(app_shortcut.is_file());
+
+        // uninstall() called AFTER close() must still remove both shortcuts while keeping the binary.
+        desktop.uninstall().await;
+        assert!(!app_shortcut.exists());
+        assert!(!autostart.exists());
+        assert!(private.join(APP_ID).is_file());
+        assert!(private.join("runtime.json").is_file());
+    });
+}

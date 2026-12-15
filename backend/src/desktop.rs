@@ -99,26 +99,33 @@ struct BridgeState {
     closing: Arc<AtomicBool>,
     stop: Arc<Notify>,
     clients: Arc<AtomicUsize>,
-    install: Option<DesktopInstall>,
 }
 
 /// The bridge and what it installed for the user.
 pub struct Desktop {
     state: RefCell<Option<BridgeState>>,
+    install: Option<DesktopInstall>,
 }
 
 impl Desktop {
     /// Nothing is opened before [`Desktop::start`].
-    pub fn new(_env: &Env) -> Self {
+    pub fn new(env: &Env) -> Self {
+        let install = env.account.as_ref().and_then(|acc| {
+            if acc.uid == 0 {
+                return None;
+            }
+            DesktopInstall::new(env.plugin.clone(), acc.home.clone(), acc.uid, acc.gid).ok()
+        });
         Self {
             state: RefCell::new(None),
+            install,
         }
     }
 
     /// Serve the app: after the modules had their turn, also while a conflict keeps the plugin closed. Calls go through
     /// [`crate::rpcs::Table::answer`] with [`crate::core::Source::Desktop`]. A failure is logged, nothing more.
     pub async fn start(&self, core: &Rc<Core>) {
-        if self.state.borrow().is_some() {
+        if self.state.borrow().is_some() || core.closing().requested() {
             return;
         }
         // In test roots, skip binding a host TCP socket unless explicitly started in desktop tests.
@@ -144,13 +151,7 @@ impl Desktop {
         let stop = Arc::new(Notify::new());
         let clients = Arc::new(AtomicUsize::new(0));
 
-        let inst = core.env.account.as_ref().and_then(|acc| {
-            if acc.uid == 0 {
-                return None;
-            }
-            DesktopInstall::new(core.env.plugin.clone(), acc.home.clone(), acc.uid, acc.gid).ok()
-        });
-        if let Some(ref i) = inst {
+        if let Some(ref i) = self.install {
             let i_clone = i.clone();
             let orig = origin.clone();
             let tok = token.clone();
@@ -163,6 +164,16 @@ impl Desktop {
                     .warning()
                     .error(&exc)
                     .log();
+                return;
+            }
+            if core.closing().requested() {
+                let i_rm = i.clone();
+                let _ = dk::blocking(move || {
+                    i_rm.remove(false);
+                    Ok(())
+                })
+                .await;
+                return;
             }
         }
 
@@ -185,39 +196,36 @@ impl Desktop {
             closing,
             stop,
             clients,
-            install: inst,
         });
     }
 
     /// The plugin stops: end the bridge and remove the session file.
     pub async fn close(&self) {
-        let st = self.state.borrow_mut().take();
-        if let Some(s) = st {
+        if let Some(s) = self.state.borrow_mut().take() {
             s.closing.store(true, Ordering::SeqCst);
             s.stop.notify_waiters();
-            if let Some(inst) = s.install {
-                let _ = dk::blocking(move || {
-                    inst.remove(false);
-                    Ok(())
-                })
-                .await;
-            }
+        }
+        if let Some(inst) = self.install.clone() {
+            let _ = dk::blocking(move || {
+                inst.remove(false);
+                Ok(())
+            })
+            .await;
         }
     }
 
     /// The plugin is uninstalled: remove the shortcuts too, keeping the running binary intact (DESK 2).
     pub async fn uninstall(&self) {
-        let st = self.state.borrow_mut().take();
-        if let Some(s) = st {
+        if let Some(s) = self.state.borrow_mut().take() {
             s.closing.store(true, Ordering::SeqCst);
             s.stop.notify_waiters();
-            if let Some(inst) = s.install {
-                let _ = dk::blocking(move || {
-                    inst.remove(true);
-                    Ok(())
-                })
-                .await;
-            }
+        }
+        if let Some(inst) = self.install.clone() {
+            let _ = dk::blocking(move || {
+                inst.remove(true);
+                Ok(())
+            })
+            .await;
         }
     }
 }
