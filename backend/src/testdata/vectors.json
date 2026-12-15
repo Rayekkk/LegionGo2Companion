@@ -1327,5 +1327,109 @@
     "ok": false
    }
   ]
+ },
+ "vibe_pure": {
+  "ids": [
+   {
+    "path": "/sys/devices/0003:17EF:61EB.0013",
+    "out": [
+     "17ef",
+     "61eb"
+    ]
+   },
+   {
+    "path": "/sys/devices/0003:1a86:e310.0001",
+    "out": [
+     "1a86",
+     "e310"
+    ]
+   },
+   {
+    "path": "/sys/devices/not-a-hid",
+    "out": null
+   }
+  ],
+  "profiles": [
+   {
+    "raw": null,
+    "out": {
+     "level": 2,
+     "mode": 0,
+     "touchpadIntensity": 2,
+     "touchpadEnabled": true
+    }
+   },
+   {
+    "raw": {
+     "level": 9,
+     "mode": -2,
+     "touchpadIntensity": "1",
+     "touchpadEnabled": "no"
+    },
+    "out": {
+     "level": 3,
+     "mode": 0,
+     "touchpadIntensity": 1,
+     "touchpadEnabled": false
+    }
+   },
+   {
+    "raw": {
+     "level": "bad",
+     "mode": 3,
+     "touchpadIntensity": 0,
+     "touchpadEnabled": 1
+    },
+    "out": {
+     "level": 2,
+     "mode": 3,
+     "touchpadIntensity": 0,
+     "touchpadEnabled": true
+    }
+   }
+  ],
+  "frames": [
+   {
+    "setting": "strength",
+    "value": 0,
+    "ok": true,
+    "hex": "08010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+   },
+   {
+    "setting": "strength",
+    "value": 3,
+    "ok": true,
+    "hex": "08010300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+   },
+   {
+    "setting": "strength",
+    "value": 4,
+    "ok": false
+   },
+   {
+    "setting": "touchpad",
+    "value": 0,
+    "ok": true,
+    "hex": "08030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+   },
+   {
+    "setting": "touchpad",
+    "value": 1,
+    "ok": true,
+    "hex": "08030100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+   },
+   {
+    "setting": "touchpad",
+    "value": 2,
+    "ok": false
+   },
+   {
+    "setting": "other",
+    "value": 1,
+    "ok": false
+   }
+  ],
+  "ff_effect": "5000ffff000000000000f40100000000f5a8f5a800000000000000000000000000000000000000000000000000000000",
+  "input_event": "00f153650000000040e20100000000001500070001000000"
  }
 }

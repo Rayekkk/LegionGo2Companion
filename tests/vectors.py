@@ -200,12 +200,40 @@ def rgb_pure():
     return {"normalise": normalise, "snapshots": snapshots, "states": states, "seeds": seeds, "dsdt": dsdt_cases}
 
 
+def vibe_pure():
+    import struct
+    import support  # noqa: F401
+    import vibration_backend as v
+
+    ids = [
+        {"path": "/sys/devices/0003:17EF:61EB.0013", "out": list(v._device_ids("/sys/devices/0003:17EF:61EB.0013"))},
+        {"path": "/sys/devices/0003:1a86:e310.0001", "out": list(v._device_ids("/sys/devices/0003:1a86:e310.0001"))},
+        {"path": "/sys/devices/not-a-hid", "out": v._device_ids("/sys/devices/not-a-hid")},
+    ]
+    profiles = [
+        {"raw": None, "out": v._coerce_profile(None)},
+        {"raw": {"level": 9, "mode": -2, "touchpadIntensity": "1", "touchpadEnabled": "no"},
+         "out": v._coerce_profile({"level": 9, "mode": -2, "touchpadIntensity": "1", "touchpadEnabled": "no"})},
+        {"raw": {"level": "bad", "mode": 3, "touchpadIntensity": 0, "touchpadEnabled": 1},
+         "out": v._coerce_profile({"level": "bad", "mode": 3, "touchpadIntensity": 0, "touchpadEnabled": 1})},
+    ]
+    frames = []
+    for setting, val in [("strength", 0), ("strength", 3), ("strength", 4), ("touchpad", 0), ("touchpad", 1), ("touchpad", 2), ("other", 1)]:
+        try:
+            frames.append({"setting": setting, "value": val, "ok": True, "hex": v._go_s_frame(setting, val).hex()})
+        except ValueError:
+            frames.append({"setting": setting, "value": val, "ok": False})
+    ff = struct.pack('<HhHHHHHxxHH28x', v._FF_RUMBLE, -1, 0, 0, 0, 500, 0, 43253, 43253).hex()
+    ev = struct.pack('<qqHHi', 1700000000, 123456, v._EV_FF, 7, 1).hex()
+    return {"ids": ids, "profiles": profiles, "frames": frames, "ff_effect": ff, "input_event": ev}
+
+
 def main(reference):
     sys.dont_write_bytecode = True
     sys.path[:0] = [str(Path(reference, folder).resolve()) for folder in (".", "tests")]
     vectors = {"app_ids": app_ids(), "safe_texts": safe_texts(), "predecessors": predecessors(),
                "owners": owners(), "battery_modes": battery_modes(), "battery_states": battery_states(),
-               "rgb_pure": rgb_pure()}
+               "rgb_pure": rgb_pure(), "vibe_pure": vibe_pure()}
     target = Path(__file__).resolve().parents[1] / "backend/src/testdata/vectors.json"
     target.write_text(json.dumps(vectors, indent=1) + "\n", encoding="utf-8", newline="\n")
 
