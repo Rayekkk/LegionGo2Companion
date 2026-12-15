@@ -134,11 +134,78 @@ def battery_states():
     return out
 
 
+def rgb_pure():
+    import support  # noqa: F401
+    import rgb_backend as r
+
+    norm_cases = [
+        ("brightness", " 50 "), ("brightness", "1_00"), ("brightness", "bad"),
+        ("profile", "3\n"), ("speed", " 0 "), ("effect", "  MonoColor  "),
+        ("multi_intensity", " 10   20  30 "),
+    ]
+    normalise = []
+    for attr, val in norm_cases:
+        try:
+            normalise.append({"attr": attr, "value": val, "ok": True, "out": r._normalise_attr(attr, val)})
+        except ValueError:
+            normalise.append({"attr": attr, "value": val, "ok": False})
+
+    snap_cases = [
+        {"profile": 3, "mode": "Custom", "effect": "MonoColor", "brightness": 50, "brightness_max": 100,
+         "rgb": [10, 20, 30], "rgb_max": [255, 255, 255], "speed": 50, "enabled": True},
+        {"profile": None, "mode": "dynamic", "effect": "rainbow", "brightness": 0, "brightness_max": 100,
+         "rgb": [0, 0, 0], "rgb_max": [255, 255, 255], "speed": 0, "enabled": False},
+        {"profile": 4, "mode": "custom", "effect": "monocolor", "brightness": 50, "brightness_max": 100,
+         "rgb": [10, 20, 30], "rgb_max": [255, 255, 255], "speed": 50, "enabled": True},
+        {"profile": 1, "mode": "custom", "effect": "monocolor", "brightness": 50, "brightness_max": 100,
+         "rgb": [10, 20, 30], "rgb_max": [255, 255, 255], "speed": 50, "enabled": 1},
+    ]
+    snapshots = [{"raw": s, "out": r._sanitize_snapshot(s)} for s in snap_cases]
+
+    state_cases = [
+        {},
+        {"control_enabled": True, "power_led_managed": True, "hue": 999, "saturation": -5, "brightness": "75", "speed": True},
+        {"control_enabled": True, "original_rgb": snap_cases[0], "power_led_managed": True, "power_led_original_enabled": False},
+    ]
+    states = [{"raw": s, "out": r._sanitize_state(s)} for s in state_cases]
+
+    seed_snaps = [
+        {"profile": 1, "mode": "custom", "effect": "monocolor", "brightness": 80, "brightness_max": 100,
+         "rgb": [128, 64, 32], "rgb_max": [255, 255, 255], "speed": 40, "enabled": True},
+        {"profile": 2, "mode": "dynamic", "effect": "rainbow", "brightness": 50, "brightness_max": 100,
+         "rgb": [0, 0, 0], "rgb_max": [255, 255, 255], "speed": 75, "enabled": True},
+    ]
+    seeds = []
+    for snap in seed_snaps:
+        st = dict(r.DEFAULT_STATE)
+        r._seed_from_snapshot(st, snap)
+        seeds.append({"snapshot": snap, "hue": st["hue"], "saturation": st["saturation"],
+                      "brightness": st["brightness"], "speed": st["speed"], "effect": st["effect"]})
+
+    # Minimal valid DSDT for Go 2 LPBL at ERAM 0xFEEC2300 offset 0x10 bit 6
+    opregion = b"\x5b\x80ERAM\x00\x0c" + (0xFEEC2300).to_bytes(4, "little") + b"\x0b" + (0x100).to_bytes(2, "little")
+    # Field(ERAM, ByteAcc, NoLock, Preserve) { Offset(0x10), , 6, LPBL, 1 }
+    # Reserved 0x10*8 + 6 = 134 bits -> pkglen for 134 = 0x46, 0x08 (6 | (8 << 4) = 134)
+    field_body = b"ERAM\x01\x00\x46\x08LPBL\x01"
+    field_pkg = bytes([len(field_body) + 1]) + field_body
+    body = opregion + b"\x5b\x81" + field_pkg
+    dsdt_ok = b"DSDT" + (36 + len(body)).to_bytes(4, "little") + b"\x00" * 28 + body
+    dsdt_bad_bit = dsdt_ok.replace(b"\x00\x46\x08LPBL\x01", b"\x00\x45\x08LPBL\x01")
+    dsdt_cases = [
+        {"dsdt_hex": dsdt_ok.hex(), "ok": r._power_led_layout_ok(dsdt_ok, r.POWER_LED_GO2)},
+        {"dsdt_hex": dsdt_bad_bit.hex(), "ok": r._power_led_layout_ok(dsdt_bad_bit, r.POWER_LED_GO2)},
+        {"dsdt_hex": b"XXXX".hex(), "ok": r._power_led_layout_ok(b"XXXX", r.POWER_LED_GO2)},
+    ]
+
+    return {"normalise": normalise, "snapshots": snapshots, "states": states, "seeds": seeds, "dsdt": dsdt_cases}
+
+
 def main(reference):
     sys.dont_write_bytecode = True
     sys.path[:0] = [str(Path(reference, folder).resolve()) for folder in (".", "tests")]
     vectors = {"app_ids": app_ids(), "safe_texts": safe_texts(), "predecessors": predecessors(),
-               "owners": owners(), "battery_modes": battery_modes(), "battery_states": battery_states()}
+               "owners": owners(), "battery_modes": battery_modes(), "battery_states": battery_states(),
+               "rgb_pure": rgb_pure()}
     target = Path(__file__).resolve().parents[1] / "backend/src/testdata/vectors.json"
     target.write_text(json.dumps(vectors, indent=1) + "\n", encoding="utf-8", newline="\n")
 

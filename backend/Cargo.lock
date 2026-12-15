@@ -354,6 +354,9 @@ dependencies = [
 [[package]]
 name = "legion-sys"
 version = "3.0.0"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "libc"

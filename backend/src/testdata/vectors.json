@@ -981,5 +981,351 @@
    "ok": false,
    "error": "Saved battery settings lack a valid restoration state."
   }
- ]
+ ],
+ "rgb_pure": {
+  "normalise": [
+   {
+    "attr": "brightness",
+    "value": " 50 ",
+    "ok": true,
+    "out": "50"
+   },
+   {
+    "attr": "brightness",
+    "value": "1_00",
+    "ok": true,
+    "out": "100"
+   },
+   {
+    "attr": "brightness",
+    "value": "bad",
+    "ok": false
+   },
+   {
+    "attr": "profile",
+    "value": "3\n",
+    "ok": true,
+    "out": "3"
+   },
+   {
+    "attr": "speed",
+    "value": " 0 ",
+    "ok": true,
+    "out": "0"
+   },
+   {
+    "attr": "effect",
+    "value": "  MonoColor  ",
+    "ok": true,
+    "out": "monocolor"
+   },
+   {
+    "attr": "multi_intensity",
+    "value": " 10   20  30 ",
+    "ok": true,
+    "out": "10 20 30"
+   }
+  ],
+  "snapshots": [
+   {
+    "raw": {
+     "profile": 3,
+     "mode": "Custom",
+     "effect": "MonoColor",
+     "brightness": 50,
+     "brightness_max": 100,
+     "rgb": [
+      10,
+      20,
+      30
+     ],
+     "rgb_max": [
+      255,
+      255,
+      255
+     ],
+     "speed": 50,
+     "enabled": true
+    },
+    "out": {
+     "profile": 3,
+     "mode": "custom",
+     "effect": "monocolor",
+     "brightness": 50,
+     "brightness_max": 100,
+     "rgb": [
+      10,
+      20,
+      30
+     ],
+     "rgb_max": [
+      255,
+      255,
+      255
+     ],
+     "speed": 50,
+     "enabled": true
+    }
+   },
+   {
+    "raw": {
+     "profile": null,
+     "mode": "dynamic",
+     "effect": "rainbow",
+     "brightness": 0,
+     "brightness_max": 100,
+     "rgb": [
+      0,
+      0,
+      0
+     ],
+     "rgb_max": [
+      255,
+      255,
+      255
+     ],
+     "speed": 0,
+     "enabled": false
+    },
+    "out": {
+     "profile": null,
+     "mode": "dynamic",
+     "effect": "rainbow",
+     "brightness": 0,
+     "brightness_max": 100,
+     "rgb": [
+      0,
+      0,
+      0
+     ],
+     "rgb_max": [
+      255,
+      255,
+      255
+     ],
+     "speed": 0,
+     "enabled": false
+    }
+   },
+   {
+    "raw": {
+     "profile": 4,
+     "mode": "custom",
+     "effect": "monocolor",
+     "brightness": 50,
+     "brightness_max": 100,
+     "rgb": [
+      10,
+      20,
+      30
+     ],
+     "rgb_max": [
+      255,
+      255,
+      255
+     ],
+     "speed": 50,
+     "enabled": true
+    },
+    "out": null
+   },
+   {
+    "raw": {
+     "profile": 1,
+     "mode": "custom",
+     "effect": "monocolor",
+     "brightness": 50,
+     "brightness_max": 100,
+     "rgb": [
+      10,
+      20,
+      30
+     ],
+     "rgb_max": [
+      255,
+      255,
+      255
+     ],
+     "speed": 50,
+     "enabled": 1
+    },
+    "out": null
+   }
+  ],
+  "states": [
+   {
+    "raw": {},
+    "out": {
+     "schema_version": 1,
+     "configured": false,
+     "control_enabled": false,
+     "rings_enabled": false,
+     "effect": "monocolor",
+     "hue": 186,
+     "saturation": 99,
+     "brightness": 50,
+     "speed": 50,
+     "original_rgb": null,
+     "power_led_managed": false,
+     "power_led_enabled": true,
+     "power_led_original_enabled": null,
+     "pending": null
+    }
+   },
+   {
+    "raw": {
+     "control_enabled": true,
+     "power_led_managed": true,
+     "hue": 999,
+     "saturation": -5,
+     "brightness": "75",
+     "speed": true
+    },
+    "out": {
+     "schema_version": 1,
+     "configured": false,
+     "control_enabled": false,
+     "rings_enabled": false,
+     "effect": "monocolor",
+     "hue": 359,
+     "saturation": 0,
+     "brightness": 75,
+     "speed": 50,
+     "original_rgb": null,
+     "power_led_managed": false,
+     "power_led_enabled": true,
+     "power_led_original_enabled": null,
+     "pending": null
+    }
+   },
+   {
+    "raw": {
+     "control_enabled": true,
+     "original_rgb": {
+      "profile": 3,
+      "mode": "Custom",
+      "effect": "MonoColor",
+      "brightness": 50,
+      "brightness_max": 100,
+      "rgb": [
+       10,
+       20,
+       30
+      ],
+      "rgb_max": [
+       255,
+       255,
+       255
+      ],
+      "speed": 50,
+      "enabled": true
+     },
+     "power_led_managed": true,
+     "power_led_original_enabled": false
+    },
+    "out": {
+     "schema_version": 1,
+     "configured": false,
+     "control_enabled": true,
+     "rings_enabled": false,
+     "effect": "monocolor",
+     "hue": 186,
+     "saturation": 99,
+     "brightness": 50,
+     "speed": 50,
+     "original_rgb": {
+      "profile": 3,
+      "mode": "custom",
+      "effect": "monocolor",
+      "brightness": 50,
+      "brightness_max": 100,
+      "rgb": [
+       10,
+       20,
+       30
+      ],
+      "rgb_max": [
+       255,
+       255,
+       255
+      ],
+      "speed": 50,
+      "enabled": true
+     },
+     "power_led_managed": true,
+     "power_led_enabled": true,
+     "power_led_original_enabled": false,
+     "pending": null
+    }
+   }
+  ],
+  "seeds": [
+   {
+    "snapshot": {
+     "profile": 1,
+     "mode": "custom",
+     "effect": "monocolor",
+     "brightness": 80,
+     "brightness_max": 100,
+     "rgb": [
+      128,
+      64,
+      32
+     ],
+     "rgb_max": [
+      255,
+      255,
+      255
+     ],
+     "speed": 40,
+     "enabled": true
+    },
+    "hue": 20,
+    "saturation": 75,
+    "brightness": 40,
+    "speed": 40,
+    "effect": "monocolor"
+   },
+   {
+    "snapshot": {
+     "profile": 2,
+     "mode": "dynamic",
+     "effect": "rainbow",
+     "brightness": 50,
+     "brightness_max": 100,
+     "rgb": [
+      0,
+      0,
+      0
+     ],
+     "rgb_max": [
+      255,
+      255,
+      255
+     ],
+     "speed": 75,
+     "enabled": true
+    },
+    "hue": 0,
+    "saturation": 0,
+    "brightness": 50,
+    "speed": 75,
+    "effect": "rainbow"
+   }
+  ],
+  "dsdt": [
+   {
+    "dsdt_hex": "4453445443000000000000000000000000000000000000000000000000000000000000005b804552414d000c0023ecfe0b00015b810e4552414d010046084c50424c01",
+    "ok": true
+   },
+   {
+    "dsdt_hex": "4453445443000000000000000000000000000000000000000000000000000000000000005b804552414d000c0023ecfe0b00015b810e4552414d010045084c50424c01",
+    "ok": false
+   },
+   {
+    "dsdt_hex": "58585858",
+    "ok": false
+   }
+  ]
+ }
 }
