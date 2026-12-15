@@ -154,6 +154,16 @@ fn concurrent_save_device_report_coalesces_into_one_file() {
         let v2 = r2.unwrap();
         assert_eq!(v1["ok"], json!(true));
         assert_eq!(v1["state"]["path"], v2["state"]["path"]);
+
+        // Dropping an in-flight save future must clear `inflight` so later calls never wedge.
+        {
+            let fut = report.save(&core);
+            tokio::pin!(fut);
+            let _ = tokio::time::timeout(Duration::from_nanos(1), &mut fut).await;
+        }
+        assert!(report.inflight.borrow().is_none());
+        let after = report.save(&core).await.unwrap();
+        assert_eq!(after["ok"], json!(true));
     });
 }
 

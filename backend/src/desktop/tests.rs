@@ -103,8 +103,14 @@ fn uninstall_keeps_private_binary_and_runtime_for_open_desktop_app_across_update
 fn token_generation_and_constant_time_compare() {
     let t1 = new_token();
     let t2 = new_token();
-    assert_eq!(t1.len(), 64);
-    assert_eq!(t2.len(), 64);
+    // Must match rpcclient.cpp's `^[A-Za-z0-9_-]{43}$` capability regex.
+    let is_valid_cap = |s: &str| {
+        s.len() == 43
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    };
+    assert!(is_valid_cap(&t1), "bad token: {t1}");
+    assert!(is_valid_cap(&t2), "bad token: {t2}");
     assert_ne!(t1, t2);
     assert!(ct_eq(&t1, &t1));
     assert!(!ct_eq(&t1, &t2));
@@ -208,12 +214,34 @@ fn http_bridge_serves_desktop_context_logs_and_enforces_security_headers() {
         assert!(res["result"]["app_id"].is_string());
         assert_eq!(res["result"]["gamescope"], json!(true));
 
-        // 2. desktop_get_logs returns structured log snapshot
+        // 2. desktop_get_logs returns structured log snapshot matching logviewer.cpp
         let body = r#"{"method":"desktop_get_logs","args":[]}"#;
         let (st, res) = send_raw(port, &post(body, &token, &origin, &host, "same-origin")).await;
         assert_eq!(st, 200);
         assert!(res["result"]["events"].is_array());
         assert!(res["result"]["warnings"].is_array());
+        assert!(res["result"]["available_sources"].is_array());
+
+        // 2b. QAM-only RPCs are rejected in Desktop Mode
+        let qam_body = r#"{"method":"set_active_app","args":["12345"]}"#;
+        let (st, res) =
+            send_raw(port, &post(qam_body, &token, &origin, &host, "same-origin")).await;
+        assert_eq!(st, 409);
+        assert!(
+            res["error"]
+                .as_str()
+                .unwrap()
+                .contains("not available in Desktop Mode")
+        );
+
+        // 2c. Signed Content-Length (+5) is rejected as malformed
+        let plus_req = format!(
+            "POST /rpc HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\n\
+             Authorization: Bearer {token}\r\nContent-Type: application/json\r\n\
+             Content-Length: +5\r\n\r\nhello"
+        );
+        let (st, _) = send_raw(port, &plus_req).await;
+        assert_eq!(st, 400);
 
         // 3. Wrong Bearer token -> 403
         let (st, _) = send_raw(port, &post(body, "wrong", &origin, &host, "same-origin")).await;

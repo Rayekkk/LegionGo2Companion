@@ -453,6 +453,14 @@ pub(crate) fn save_report_file(
 
 type InflightTx = broadcast::Sender<Result<(String, String), String>>;
 
+struct ClearInflight<'a>(&'a RefCell<Option<InflightTx>>);
+
+impl Drop for ClearInflight<'_> {
+    fn drop(&mut self) {
+        let _ = self.0.borrow_mut().take();
+    }
+}
+
 /// The running report.
 pub struct Report {
     inflight: RefCell<Option<InflightTx>>,
@@ -485,6 +493,7 @@ impl Report {
 
         let (tx, _) = broadcast::channel(1);
         *self.inflight.borrow_mut() = Some(tx.clone());
+        let _clear = ClearInflight(&self.inflight);
 
         let root = core.env.root.clone();
         let log_dir = core.env.root.path("var/log/legiongo2companion");
@@ -508,7 +517,7 @@ impl Report {
         })
         .await;
 
-        let _ = self.inflight.borrow_mut().take();
+        drop(_clear);
         match result {
             Ok(saved) => {
                 let full = saved.to_string_lossy().into_owned();

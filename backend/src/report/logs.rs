@@ -83,7 +83,7 @@ impl LogSnapshot {
         json!({
             "events": self.events,
             "warnings": self.warnings,
-            "sources": self.sources,
+            "available_sources": self.sources,
             "truncated": self.truncated,
         })
     }

@@ -35,18 +35,36 @@ const MAX_CLIENTS: usize = 24;
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
 const RPC_TIMEOUT: Duration = Duration::from_secs(150);
 
+const BASE64URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+/// Encode 32 bytes as 43-character URL-safe base64 without padding (matches `secrets.token_urlsafe(32)`
+/// and `rpcclient.cpp`'s `^[A-Za-z0-9_-]{43}$` capability regex).
+fn encode_base64url_32(raw: &[u8; 32]) -> String {
+    let mut out = String::with_capacity(43);
+    for chunk in raw.chunks(3) {
+        let b0 = u32::from(chunk[0]);
+        let b1 = u32::from(*chunk.get(1).unwrap_or(&0));
+        let b2 = u32::from(*chunk.get(2).unwrap_or(&0));
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(BASE64URL[((n >> 18) & 0x3F) as usize] as char);
+        out.push(BASE64URL[((n >> 12) & 0x3F) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(BASE64URL[((n >> 6) & 0x3F) as usize] as char);
+        }
+        if chunk.len() > 2 {
+            out.push(BASE64URL[(n & 0x3F) as usize] as char);
+        }
+    }
+    out
+}
+
 fn new_token() -> String {
     #[cfg(unix)]
     {
         if let Ok(mut f) = fs::File::open("/dev/urandom") {
             let mut raw = [0u8; 32];
             if f.read_exact(&mut raw).is_ok() {
-                let mut hex = String::with_capacity(64);
-                for b in raw {
-                    use std::fmt::Write;
-                    let _ = write!(&mut hex, "{b:02x}");
-                }
-                return hex;
+                return encode_base64url_32(&raw);
             }
         }
     }
@@ -56,7 +74,12 @@ fn new_token() -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    dk::fs::sha256(format!("desktop-{seq}-{now}-{}", std::process::id()).as_bytes())
+    let hex = dk::fs::sha256(format!("desktop-{seq}-{now}-{}", std::process::id()).as_bytes());
+    let mut raw = [0u8; 32];
+    for (i, slot) in raw.iter_mut().enumerate() {
+        *slot = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap_or(0);
+    }
+    encode_base64url_32(&raw)
 }
 
 fn ct_eq(a: &str, b: &str) -> bool {
@@ -336,6 +359,10 @@ async fn handle_client(
         .get("content-length")
         .map(String::as_str)
         .unwrap_or("0");
+    if len_str.is_empty() || len_str.len() > 6 || !len_str.bytes().all(|b| b.is_ascii_digit()) {
+        let _ = send_json(&mut stream, 400, &json!({"error": "Malformed request."})).await;
+        return;
+    }
     let Ok(content_len) = len_str.parse::<usize>() else {
         let _ = send_json(&mut stream, 400, &json!({"error": "Malformed request."})).await;
         return;
@@ -460,11 +487,13 @@ async fn dispatch(
         return Ok(snap);
     }
     if method == "desktop_context" && args.is_empty() {
-        let guard_blocked = match table.answer(Source::Desktop, "get_guard_status", vec![]) {
+        let guard_blocked = match table.answer(Source::Desktop, "get_version", vec![]) {
             Some(fut) => match fut.await {
                 Ok(v) => {
-                    v.get("blocked") == Some(&Value::Bool(true))
-                        || v.get("error")
+                    let state = v.get("state").unwrap_or(&v);
+                    state.get("blocked") == Some(&Value::Bool(true))
+                        || state
+                            .get("error")
                             .and_then(Value::as_str)
                             .is_some_and(|s| !s.is_empty())
                 }
@@ -491,6 +520,9 @@ async fn dispatch(
             "app_id": app_id,
             "gamescope": gamescope,
         }));
+    }
+    if matches!(method, "set_active_app" | "vibe_set_active_app") {
+        return Err("RPC is not available in Desktop Mode.".into());
     }
     let Some(answer) = table.answer(Source::Desktop, method, args) else {
         return Err("RPC is not available in Desktop Mode.".into());

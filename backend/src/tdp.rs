@@ -2176,6 +2176,8 @@ impl Module for Tdp {
                     op.blocking(move |op| {
                         let _guard = worker.mutation_lock.lock().unwrap_or_else(|e| e.into_inner());
                         let mut state = worker.load_settings(&op.env)?;
+                        let prev_state = state.clone();
+                        let prev_applied = worker.lock().applied_mw;
                         state.insert("separate_battery_presets".into(), json!(enabled));
                         if state.get("enabled") == Some(&Value::Bool(true)) {
                             let app = worker.running_appid(&op.env);
@@ -2196,7 +2198,12 @@ impl Module for Tdp {
                             state.insert("active_sppt".into(), json!(target.1));
                             state.insert("active_fppt".into(), json!(target.2));
                         }
-                        worker.write_keys(&op.env, &[(SETTINGS_KEY_SETTINGS, Value::Object(state))])?;
+                        worker.write_keys_or_rollback(
+                            op,
+                            &[(SETTINGS_KEY_SETTINGS, Value::Object(state))],
+                            &prev_state,
+                            prev_applied,
+                        )?;
                         Ok(ok(None))
                     })
                     .await
@@ -2209,6 +2216,8 @@ impl Module for Tdp {
                     op.blocking(move |op| {
                         let _guard = worker.mutation_lock.lock().unwrap_or_else(|e| e.into_inner());
                         let mut state = worker.load_settings(&op.env)?;
+                        let prev_state = state.clone();
+                        let prev_applied = worker.lock().applied_mw;
                         state.insert("enabled".into(), json!(enabled));
                         let (res, cpu_errs) = if enabled {
                             let app = worker.running_appid(&op.env);
@@ -2237,7 +2246,12 @@ impl Module for Tdp {
                         if !res.success {
                             return Ok(answer(&res, None));
                         }
-                        worker.write_keys(&op.env, &[(SETTINGS_KEY_SETTINGS, Value::Object(state))])?;
+                        worker.write_keys_or_rollback(
+                            op,
+                            &[(SETTINGS_KEY_SETTINGS, Value::Object(state))],
+                            &prev_state,
+                            prev_applied,
+                        )?;
                         let mut extra = Map::new();
                         extra.insert("cpu_power_errors".into(), json!(cpu_errs));
                         Ok(answer(&res, Some(extra)))
@@ -2423,6 +2437,8 @@ impl Module for Tdp {
                         } else {
                             worker.battery_target(&s, req, &eff_preset, ac, ceilings)
                         };
+                        let prev_state = s.clone();
+                        let prev_applied = worker.lock().applied_mw;
                         let (res, errs) = worker.apply_limits_with_cpu(op, &s, want.0, want.1, want.2, None);
                         if !res.success {
                             return Ok(answer(&res, None));
@@ -2448,7 +2464,7 @@ impl Module for Tdp {
                         if !app.is_empty() {
                             writes.push((SETTINGS_KEY_GAME_PROFILES, Value::Object(profiles)));
                         }
-                        worker.write_keys(&op.env, &writes)?;
+                        worker.write_keys_or_rollback(op, &writes, &prev_state, prev_applied)?;
                         let mut extra = Map::new();
                         extra.insert("applied".into(), json!(true));
                         extra.insert("saved_only".into(), json!(false));
