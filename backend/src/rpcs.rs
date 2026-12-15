@@ -304,10 +304,7 @@ mod tests {
             assert_eq!(table.names().count(), 80);
             core.start().await;
             let answer = table.answer(Source::Decky, "save_device_report", vec![]);
-            assert_eq!(
-                answer.unwrap().await.unwrap(),
-                json!({"ok": false, "error": "The device report is not implemented yet."})
-            );
+            assert_eq!(answer.unwrap().await.unwrap()["ok"], json!(true));
             assert!(table.answer(Source::Desktop, "nothing", vec![]).is_none());
             let answer = table.answer(Source::Desktop, "rgb_set_color", vec![json!(1)]);
             let answer = answer.unwrap().await.unwrap();
