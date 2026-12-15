@@ -32,6 +32,10 @@ Errors of 2.5.0 that are fixed, each with the test that fails on its behaviour:
 | After a controller pad reconnected, gyro recovery waited up to 60 seconds and raised a false external-change conflict. | Controller events wake the gyro watch immediately and re-apply baseline-reset pads without conflict. | `controller_event_restores_gyro_promptly_without_false_conflict` |
 | In `combined` gyro mode, reconnecting a single pad left one side at baseline and one applied, triggering a permanent conflict. | Left and right IMU bypass states are checked independently against applied and baseline values. | `combined_mode_single_pad_reconnect_restores_without_conflict` |
 | A stale controller error remained in status after a healthy watch check, especially when gyro source was `system`. | Any healthy watch check clears stale error and conflict flags, including in `system` mode. | `healthy_watch_check_clears_stale_error_including_system_mode` |
+| On Go S, loading settings clamped saved limits to the last temporary firmware ceiling, permanently overwriting saved profiles on any subsequent write. | Loading clamps only to the hard safety bounds; live firmware ceilings are applied only when writing to hardware or turning Extras off. | `temporary_firmware_ceiling_never_mutates_saved_limits_on_go_s` |
+| On the RyzenAdj path, a 6 W drift tolerance was applied to all three limits, hiding reverted SPPT and FPPT values in Extras. | The 6 W tolerance applies only to SPL (STAPM); SPPT and FPPT use the 1 W tolerance. | `ryzenadj_drift_detects_reverted_sppt_within_6w_band` |
+| After reopening the panel after a long idle period, the first RAPL package power reading divided a stale energy delta across minutes. | RAPL samples older than 10 seconds or from before suspend are dropped so the next sample starts fresh. | `stale_rapl_sample_is_dropped_after_long_gap` |
+| One offline CPU policy returning `EBUSY` disabled all of EPP and CPU Boost. | Offline CPU policies (`EBUSY`/`ENODEV`/`ENOENT`) are skipped while online policies remain readable and writable. | `offline_cpu_policy_returning_ebusy_does_not_disable_epp` |
 
 Differences that are intended:
 
