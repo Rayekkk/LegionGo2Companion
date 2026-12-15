@@ -195,3 +195,23 @@ fn wake_coinciding_with_hid_event_does_not_double_window_or_drop_settled() {
         assert!(due.is_none());
     });
 }
+
+#[test]
+fn run_cmd_drains_large_stdout_without_pipe_deadlock() {
+    #[cfg(unix)]
+    let out = run_cmd(
+        "/bin/sh",
+        &["-c", "awk 'BEGIN{for(i=0;i<160000;i++) printf \"A\"}'"],
+        Duration::from_secs(5),
+    )
+    .unwrap();
+    #[cfg(windows)]
+    let out = run_cmd(
+        "powershell",
+        &["-NoProfile", "-Command", "[Console]::Write('A' * 160000)"],
+        Duration::from_secs(10),
+    )
+    .unwrap();
+    assert_eq!(out.code, 0);
+    assert_eq!(out.stdout.len(), 160_000);
+}

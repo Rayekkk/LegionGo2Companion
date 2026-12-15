@@ -2028,10 +2028,52 @@ impl Worker {
                 == Some(BAND_POLICY_HIGH_ONLY)
             && state.and_then(|s| s.get("owns_iwd")) == Some(&Value::Bool(true))
     }
+    /// Perform a single high-band discovery pass when stuck on 2.4 GHz (or after resume):
+    /// scan for 5/6 GHz BSSs on the active SSID and trigger an iwd/NM reselect if one is visible.
+    fn attempt_high_band_reselect(&self, _env: &Env) -> bool {
+        let Ok(_gate) = self.gate.try_lock() else {
+            return false;
+        };
+        let Some(iface) = self.wifi_interface() else {
+            return false;
+        };
+        let Some(uuid) = self.active_connection_uuid(Some(&iface), true) else {
+            return false;
+        };
+        let Some(ssid) = self.profile_ssid(&uuid) else {
+            return false;
+        };
+        let _ = self.hw.run_cmd(
+            &["/usr/bin/iw", "dev", &iface, "scan", "ssid", &ssid],
+            Duration::from_secs(10),
+            false,
+        );
+        let dump = self.hw.run_cmd(
+            &["/usr/bin/iw", "dev", &iface, "scan", "dump"],
+            Duration::from_secs(5),
+            true,
+        );
+        if !dump.success {
+            return false;
+        }
+        let has_high = iw_scan_bss(&dump.stdout, &ssid)
+            .into_iter()
+            .any(|b| b.frequency.is_some_and(|f| f >= 5000));
+        if !has_high {
+            return false;
+        }
+        let up = self.hw.run_cmd(
+            &["/usr/bin/nmcli", "connection", "up", "uuid", &uuid],
+            Duration::from_secs(15),
+            false,
+        );
+        up.success
+    }
 }
 
 async fn high_band_monitor(op: Op, worker: Worker) -> Result<(), Error> {
     let mut resume = ResumeWatch::new(&op.env.clock);
+    let mut last_reselect: Option<Duration> = None;
     loop {
         let w = worker.clone();
         let enabled = op
@@ -2041,7 +2083,7 @@ async fn high_band_monitor(op: Op, worker: Worker) -> Result<(), Error> {
         if !enabled {
             return Ok(());
         }
-        let _ = resume.resumed();
+        let woke = resume.resumed();
         let w = worker.clone();
         let backend = op
             .blocking(move |op| Ok(w.current_backend(&op.env.root)))
@@ -2058,7 +2100,17 @@ async fn high_band_monitor(op: Op, worker: Worker) -> Result<(), Error> {
             .await
             .ok()
             .flatten();
-        let wait = if freq.is_some_and(|f| f >= 5925) {
+        let now = op.env.clock.now();
+        let cooldown_ok =
+            last_reselect.is_none_or(|t| now.saturating_sub(t) >= HIGH_BAND_IDLE_INTERVAL);
+        if freq.is_some_and(|f| f < 5000) && (woke || cooldown_ok) {
+            last_reselect = Some(now);
+            let w = worker.clone();
+            let _ = op
+                .blocking(move |op| Ok(w.attempt_high_band_reselect(&op.env)))
+                .await;
+        }
+        let wait = if freq.is_some_and(|f| f >= 5000) {
             HIGH_BAND_IDLE_INTERVAL
         } else {
             HIGH_BAND_MONITOR_INTERVAL
@@ -2280,17 +2332,51 @@ impl Module for Wifi {
     }
 }
 
+fn is_trusted_guard_path(path: &Path) -> bool {
+    if path != Path::new(BAND_POLICY_JOURNAL_FILE) {
+        return false;
+    }
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    let Ok(pmeta) = std::fs::symlink_metadata(parent) else {
+        return false;
+    };
+    if pmeta.file_type().is_symlink() || !pmeta.is_dir() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if pmeta.uid() != 0 || (pmeta.mode() & 0o022) != 0 {
+            return false;
+        }
+        if let Ok(fmeta) = std::fs::symlink_metadata(path)
+            && (fmeta.file_type().is_symlink()
+                || !fmeta.is_file()
+                || fmeta.uid() != 0
+                || (fmeta.mode() & 0o022) != 0)
+        {
+            return false;
+        }
+    }
+    true
+}
+
 /// The process that undoes a band change when the plugin dies during it (`wifi-guard --rollback-band-policy <path>`).
 pub fn guard(args: &[String]) -> i32 {
     if args.len() != 2 || args[0] != "--rollback-band-policy" {
         return 2;
     }
     let raw_path = Path::new(&args[1]);
-    if raw_path.file_name().and_then(|s| s.to_str()) != Some("band-policy-transaction.json") {
+    if raw_path != Path::new(BAND_POLICY_JOURNAL_FILE) {
         return 2;
     }
     if !raw_path.exists() {
         return 0;
+    }
+    if !is_trusted_guard_path(raw_path) {
+        return 2;
     }
     let root = Root::system();
     let hw: Arc<dyn WifiHw> = Arc::new(RealHw);

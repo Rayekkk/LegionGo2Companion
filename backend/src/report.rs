@@ -7,15 +7,17 @@ pub(crate) mod logs;
 #[cfg(test)]
 mod tests;
 
+use std::cell::RefCell;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use dk::rpc::ok;
 use dk::{Error, Value};
 use regex_lite::Regex;
 use serde_json::json;
+use tokio::sync::broadcast;
 
 use crate::core::root::{Root, read_text};
 use crate::core::{Core, Env};
@@ -149,9 +151,27 @@ fn read_value(root: &Root, path: &str, limit: u64) -> String {
     }
 }
 
-fn collect_report(root: &Root, log_dir: &Path, version: &str, user: &str) -> String {
+fn sorted_entries(dir: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    out.sort();
+    out
+}
+
+fn collect_report(
+    root: &Root,
+    log_dir: &Path,
+    version: &str,
+    user: &str,
+    deadline: Instant,
+) -> String {
     let (created, _) = format_utc_now();
     let mut body = Vec::new();
+    let expired = || Instant::now() >= deadline;
 
     body.push(String::new());
     body.push("== DMI ==".into());
@@ -180,9 +200,170 @@ fn collect_report(root: &Root, log_dir: &Path, version: &str, user: &str) -> Str
         Err(e) => body.push(format!("os-release: unavailable: {e}")),
     }
 
-    body.push(String::new());
-    body.push("== Companion events, last 24 hours ==".into());
-    body.extend(events_section(log_dir));
+    if !expired() {
+        body.push(String::new());
+        body.push("== Firmware attributes ==".into());
+        let fw_base = root.path("sys/class/firmware-attributes");
+        let mut found = false;
+        for entry in sorted_entries(&fw_base) {
+            let name = entry.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            if !name.starts_with("lenovo-wmi-") {
+                continue;
+            }
+            for attr in sorted_entries(&entry.join("attributes")) {
+                let aname = attr.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                if aname.is_empty() {
+                    continue;
+                }
+                found = true;
+                let cur = read_text(&attr.join("current_value"), 64).unwrap_or_else(|_| "?".into());
+                let lo = read_text(&attr.join("min_value"), 64).unwrap_or_else(|_| "?".into());
+                let hi = read_text(&attr.join("max_value"), 64).unwrap_or_else(|_| "?".into());
+                body.push(format!("{name}/{aname}: {cur} (min={lo}, max={hi})"));
+            }
+        }
+        if !found {
+            body.push("none".into());
+        }
+    }
+
+    if !expired() {
+        body.push(String::new());
+        body.push("== Battery and power ==".into());
+        let ps_base = root.path("sys/class/power_supply");
+        let mut found = false;
+        for entry in sorted_entries(&ps_base) {
+            let name = entry.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            if name.is_empty() {
+                continue;
+            }
+            found = true;
+            let mut parts = Vec::new();
+            for field in ["type", "status", "online", "capacity", "charge_types"] {
+                if let Ok(val) = read_text(&entry.join(field), 128)
+                    && !val.is_empty()
+                {
+                    parts.push(format!("{field}={val}"));
+                }
+            }
+            body.push(format!("{name}: {}", parts.join(", ")));
+        }
+        if !found {
+            body.push("none".into());
+        }
+    }
+
+    if !expired() {
+        body.push(String::new());
+        body.push("== Platform profile ==".into());
+        let pp_base = root.path("sys/class/platform-profile");
+        let mut found = false;
+        for entry in sorted_entries(&pp_base) {
+            let name = entry.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            if name.is_empty() {
+                continue;
+            }
+            found = true;
+            let prof = read_text(&entry.join("profile"), 64).unwrap_or_else(|_| "?".into());
+            let choices = read_text(&entry.join("choices"), 256).unwrap_or_else(|_| "?".into());
+            body.push(format!("{name}: profile={prof}, choices={choices}"));
+        }
+        if !found {
+            body.push("none".into());
+        }
+    }
+
+    if !expired() {
+        body.push(String::new());
+        body.push("== Controllers and input ==".into());
+        let leds_base = root.path("sys/class/leds");
+        let mut found = false;
+        for entry in sorted_entries(&leds_base) {
+            let name = entry.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            if name.starts_with("go:") || name.starts_with("go_s:") {
+                found = true;
+                body.push(format!("led: {name}"));
+            }
+        }
+        if !found {
+            body.push("none".into());
+        }
+    }
+
+    if !expired() {
+        body.push(String::new());
+        body.push("== Fan sensors ==".into());
+        let hw_base = root.path("sys/class/hwmon");
+        let mut found = false;
+        for entry in sorted_entries(&hw_base) {
+            let hname = read_text(&entry.join("name"), 64).unwrap_or_default();
+            if hname.is_empty() {
+                continue;
+            }
+            let mut vals = Vec::new();
+            for leaf in ["fan1_input", "fan2_input", "temp1_input", "pwm1"] {
+                if let Ok(v) = read_text(&entry.join(leaf), 64)
+                    && !v.is_empty()
+                {
+                    vals.push(format!("{leaf}={v}"));
+                }
+            }
+            if !vals.is_empty() {
+                found = true;
+                body.push(format!("{hname}: {}", vals.join(", ")));
+            }
+        }
+        if !found {
+            body.push("none".into());
+        }
+    }
+
+    if !expired() {
+        body.push(String::new());
+        body.push("== Display ==".into());
+        let drm_base = root.path("sys/class/drm");
+        let mut found = false;
+        for entry in sorted_entries(&drm_base) {
+            let name = entry.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            if let Ok(status) = read_text(&entry.join("status"), 64)
+                && !status.is_empty()
+            {
+                found = true;
+                body.push(format!("{name}: status={status}"));
+            }
+        }
+        if !found {
+            body.push("none".into());
+        }
+    }
+
+    if !expired() {
+        body.push(String::new());
+        body.push("== Network ==".into());
+        let net_base = root.path("sys/class/net");
+        let mut found = false;
+        for entry in sorted_entries(&net_base) {
+            let name = entry.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            if name.is_empty() || name == "lo" {
+                continue;
+            }
+            found = true;
+            let op = read_text(&entry.join("operstate"), 64).unwrap_or_else(|_| "?".into());
+            body.push(format!("{name}: operstate={op}"));
+        }
+        if !found {
+            body.push("none".into());
+        }
+    }
+
+    if !expired() {
+        body.push(String::new());
+        body.push("== Companion events, last 24 hours ==".into());
+        body.extend(events_section(log_dir));
+    } else {
+        body.push(String::new());
+        body.push("(stopped: time budget reached)".into());
+    }
 
     let header = format!(
         "Legion Go Companion device report\nCompanion version: {version}\nCreated: {created}\n{PRIVACY_NOTE}\n"
@@ -190,8 +371,45 @@ fn collect_report(root: &Root, log_dir: &Path, version: &str, user: &str) -> Str
     header + &scrub(&body.join("\n"), user)
 }
 
-fn save_report_file(dir: &Path, text: &str) -> Result<PathBuf, Error> {
-    fs::create_dir_all(dir)?;
+#[cfg(unix)]
+fn chown_if_root(path: &Path, owner: Option<(u32, u32)>) -> Result<(), Error> {
+    if let Some((uid, gid)) = owner
+        && nix::unistd::geteuid().is_root()
+    {
+        nix::unistd::chown(
+            path,
+            Some(nix::unistd::Uid::from_raw(uid)),
+            Some(nix::unistd::Gid::from_raw(gid)),
+        )
+        .map_err(|e| Error::os(Some(e as i32), &format!("chown failed: {e}")))?;
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn chown_if_root(_path: &Path, _owner: Option<(u32, u32)>) -> Result<(), Error> {
+    Ok(())
+}
+
+pub(crate) fn save_report_file(
+    dir: &Path,
+    text: &str,
+    owner: Option<(u32, u32)>,
+) -> Result<PathBuf, Error> {
+    match fs::symlink_metadata(dir) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                return Err(Error::refusal(
+                    "Refusing to write report to an unsafe path.",
+                ));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir_all(dir)?;
+            chown_if_root(dir, owner)?;
+        }
+        Err(e) => return Err(Error::from(e)),
+    }
     let (_, stamp) = format_utc_now();
     let stem = format!("LegionGoCompanion-device-report-{stamp}");
     for attempt in 1..=10 {
@@ -201,16 +419,25 @@ fn save_report_file(dir: &Path, text: &str) -> Result<PathBuf, Error> {
             format!("{stem}-{attempt}.txt")
         };
         let path = dir.join(&name);
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
         {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o644)
+                .custom_flags(nix::fcntl::OFlag::O_NOFOLLOW.bits());
+        }
+        match opts.open(&path) {
             Ok(mut f) => {
                 use std::io::Write;
                 if let Err(e) = f.write_all(text.as_bytes()).and_then(|()| f.sync_all()) {
                     let _ = fs::remove_file(&path);
                     return Err(Error::from(e));
+                }
+                drop(f);
+                if let Err(e) = chown_if_root(&path, owner) {
+                    let _ = fs::remove_file(&path);
+                    return Err(e);
                 }
                 return Ok(path);
             }
@@ -224,13 +451,19 @@ fn save_report_file(dir: &Path, text: &str) -> Result<PathBuf, Error> {
     ))
 }
 
+type InflightTx = broadcast::Sender<Result<(String, String), String>>;
+
 /// The running report.
-pub struct Report;
+pub struct Report {
+    inflight: RefCell<Option<InflightTx>>,
+}
 
 impl Report {
     /// Nothing is read before the first call.
     pub fn new(_env: &Env) -> Self {
-        Self
+        Self {
+            inflight: RefCell::new(None),
+        }
     }
 
     /// `save_device_report`: reads only, ends early when [`Core::closing`] says so; calls at once share one report.
@@ -238,6 +471,21 @@ impl Report {
         if core.closing().requested() {
             return Err(Error::refusal("Companion is stopping."));
         }
+        let existing = self.inflight.borrow().as_ref().map(|tx| tx.subscribe());
+        if let Some(mut rx) = existing {
+            return match rx.recv().await {
+                Ok(Ok((full, display))) => Ok(ok(Some(json!({
+                    "path": full,
+                    "display_path": display,
+                })))),
+                Ok(Err(msg)) => Err(Error::new("RuntimeError", msg)),
+                Err(_) => Err(Error::new("RuntimeError", "Device report was cancelled.")),
+            };
+        }
+
+        let (tx, _) = broadcast::channel(1);
+        *self.inflight.borrow_mut() = Some(tx.clone());
+
         let root = core.env.root.clone();
         let log_dir = core.env.root.path("var/log/legiongo2companion");
         let version = core.env.version.clone();
@@ -247,29 +495,40 @@ impl Report {
             .as_ref()
             .map(|a| a.name.clone())
             .unwrap_or_default();
+        let owner = core.env.account.as_ref().map(|a| (a.uid, a.gid));
         let home = core.env.account.as_ref().map(|a| a.home.clone());
         let desktop_dir = home
             .as_ref()
             .map(|h| h.join("Desktop"))
             .unwrap_or_else(|| core.env.settings.clone());
-        let deadline = std::time::Instant::now() + TOTAL_BUDGET;
-        let saved = dk::blocking(move || {
-            let _ = deadline;
-            let text = collect_report(&root, &log_dir, &version, &user);
-            save_report_file(&desktop_dir, &text)
+        let deadline = Instant::now() + TOTAL_BUDGET;
+        let result = dk::blocking(move || {
+            let text = collect_report(&root, &log_dir, &version, &user, deadline);
+            save_report_file(&desktop_dir, &text, owner)
         })
-        .await?;
-        let full = saved.to_string_lossy().into_owned();
-        let display = match &home {
-            Some(h) => match saved.strip_prefix(h) {
-                Ok(rel) => format!("~/{}", rel.to_string_lossy().replace('\\', "/")),
-                Err(_) => full.clone(),
-            },
-            None => full.clone(),
-        };
-        Ok(ok(Some(json!({
-            "path": full,
-            "display_path": display,
-        }))))
+        .await;
+
+        let _ = self.inflight.borrow_mut().take();
+        match result {
+            Ok(saved) => {
+                let full = saved.to_string_lossy().into_owned();
+                let display = match &home {
+                    Some(h) => match saved.strip_prefix(h) {
+                        Ok(rel) => format!("~/{}", rel.to_string_lossy().replace('\\', "/")),
+                        Err(_) => full.clone(),
+                    },
+                    None => full.clone(),
+                };
+                let _ = tx.send(Ok((full.clone(), display.clone())));
+                Ok(ok(Some(json!({
+                    "path": full,
+                    "display_path": display,
+                }))))
+            }
+            Err(exc) => {
+                let _ = tx.send(Err(exc.shown().to_owned()));
+                Err(exc)
+            }
+        }
     }
 }

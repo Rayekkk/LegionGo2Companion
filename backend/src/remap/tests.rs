@@ -316,3 +316,35 @@ fn controller_event_opens_fast_check_window_and_repairs_within_30s() {
         module.unload(o).await.unwrap();
     });
 }
+
+#[test]
+fn pure_helpers_match_2_5_0_vectors() {
+    let all: Value = serde_json::from_str(include_str!("../testdata/vectors.json")).unwrap();
+    let v = &all["remap_pure"];
+    let sample_yaml = "version: 1\nkind: DeviceProfile\nname: Legion Go 2\nmapping:\n  - name: Desktop\n    source_event:\n      gamepad:\n        button: Keyboard\n    target_events:\n      - gamepad:\n          button: Guide\n";
+    assert_eq!(
+        profile_name(sample_yaml),
+        v["profile_name"].as_str().unwrap()
+    );
+    assert_eq!(
+        valid_profile(sample_yaml),
+        v["valid_profile"].as_bool().unwrap()
+    );
+    assert_eq!(
+        valid_profile("just: text\n"),
+        v["invalid_profile"].as_bool().unwrap()
+    );
+    let state = RemapState::default();
+    assert_eq!(
+        super::profile::expected_mapping(&state, "desktop", Some("steam"))
+            .unwrap()
+            .as_deref(),
+        v["expected_steam"].as_str()
+    );
+    assert_eq!(
+        super::profile::expected_mapping(&state, "page", Some("screenshot"))
+            .unwrap()
+            .as_deref(),
+        v["expected_screenshot"].as_str()
+    );
+}

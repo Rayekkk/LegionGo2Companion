@@ -9,12 +9,14 @@ mod tests;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -33,15 +35,39 @@ const MAX_CLIENTS: usize = 24;
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
 const RPC_TIMEOUT: Duration = Duration::from_secs(150);
 
-static TOKEN_SEQ: AtomicU64 = AtomicU64::new(1);
-
 fn new_token() -> String {
-    let seq = TOKEN_SEQ.fetch_add(1, Ordering::Relaxed);
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
+    #[cfg(unix)]
+    {
+        if let Ok(mut f) = fs::File::open("/dev/urandom") {
+            let mut raw = [0u8; 32];
+            if f.read_exact(&mut raw).is_ok() {
+                let mut hex = String::with_capacity(64);
+                for b in raw {
+                    use std::fmt::Write;
+                    let _ = write!(&mut hex, "{b:02x}");
+                }
+                return hex;
+            }
+        }
+    }
+    static FALLBACK_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let seq = FALLBACK_SEQ.fetch_add(1, Ordering::Relaxed);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     dk::fs::sha256(format!("desktop-{seq}-{now}-{}", std::process::id()).as_bytes())
+}
+
+fn ct_eq(a: &str, b: &str) -> bool {
+    let (ab, bb) = (a.as_bytes(), b.as_bytes());
+    if ab.len() != bb.len() {
+        return false;
+    }
+    ab.iter()
+        .zip(bb.iter())
+        .fold(0u8, |acc, (&x, &y)| acc | (x ^ y))
+        == 0
 }
 
 struct BridgeState {
@@ -324,9 +350,10 @@ async fn handle_client(
     }
     let expected_origin = format!("http://127.0.0.1:{port}");
     let expected_auth = format!("Bearer {token}");
-    if headers.get("origin").map(String::as_str) != Some(expected_origin.as_str())
-        || headers.get("authorization").map(String::as_str) != Some(expected_auth.as_str())
-    {
+    let auth_ok = headers
+        .get("authorization")
+        .is_some_and(|v| ct_eq(v, &expected_auth));
+    if headers.get("origin").map(String::as_str) != Some(expected_origin.as_str()) || !auth_ok {
         let _ = send_json(
             &mut stream,
             403,
@@ -433,13 +460,36 @@ async fn dispatch(
         return Ok(snap);
     }
     if method == "desktop_context" && args.is_empty() {
-        let mods = core
-            .call(Source::Desktop, "modules_get_state", vec![])
-            .await
-            .unwrap_or_else(|_| json!({}));
+        let guard_blocked = match table.answer(Source::Desktop, "get_guard_status", vec![]) {
+            Some(fut) => match fut.await {
+                Ok(v) => {
+                    v.get("blocked") == Some(&Value::Bool(true))
+                        || v.get("error")
+                            .and_then(Value::as_str)
+                            .is_some_and(|s| !s.is_empty())
+                }
+                Err(_) => true,
+            },
+            None => false,
+        };
+        let root = core.env.root.clone();
+        let (app_id, gamescope) = dk::blocking(move || {
+            let app = if guard_blocked {
+                String::new()
+            } else {
+                crate::core::active_app::scan(&root)
+            };
+            let gs = crate::core::device::processes(&root).any(|dir| {
+                crate::core::root::read_text(&dir.join("comm"), 64)
+                    .is_ok_and(|c| c == "gamescope-wl")
+            });
+            Ok((app, gs))
+        })
+        .await
+        .map_err(|e| shown(&e))?;
         return Ok(json!({
-            "version": core.env.version,
-            "modules": mods,
+            "app_id": app_id,
+            "gamescope": gamescope,
         }));
     }
     let Some(answer) = table.answer(Source::Desktop, method, args) else {
@@ -482,22 +532,115 @@ async fn send_json(stream: &mut TcpStream, status: u16, data: &Value) -> std::io
     stream.flush().await
 }
 
+fn read_private_json(path: &Path) -> Result<Value, String> {
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(nix::fcntl::OFlag::O_NOFOLLOW.bits());
+    }
+    let file = opts
+        .open(path)
+        .map_err(|e| format!("Could not open Desktop configuration: {e}"))?;
+    let meta = file
+        .metadata()
+        .map_err(|_| "Invalid Desktop file permissions.".to_owned())?;
+    if !meta.is_file() || meta.len() > 4096 {
+        return Err("Invalid Desktop file permissions.".to_owned());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.uid() != nix::unistd::geteuid().as_raw() || (meta.mode() & 0o077) != 0 {
+            return Err("Invalid Desktop file permissions.".to_owned());
+        }
+    }
+    let mut buf = Vec::with_capacity(meta.len() as usize);
+    file.take(4097)
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("Could not read Desktop configuration: {e}"))?;
+    let val: Value =
+        serde_json::from_slice(&buf).map_err(|_| "Invalid Desktop configuration.".to_owned())?;
+    if !val.is_object() {
+        return Err("Invalid Desktop configuration.".to_owned());
+    }
+    Ok(val)
+}
+
+pub(crate) fn validate_launch_dir(dir: &Path, tray: bool) -> Result<Vec<String>, String> {
+    let config = read_private_json(&dir.join("runtime.json"))?;
+    let bundle = config
+        .get("bundle")
+        .and_then(Value::as_str)
+        .map(PathBuf::from)
+        .ok_or_else(|| "Invalid native application location.".to_owned())?;
+    let expected = config
+        .get("executable_sha256")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let valid_sha = expected.len() == 64
+        && expected
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    if !bundle.is_absolute() || !valid_sha {
+        return Err("Invalid native application location.".to_owned());
+    }
+    let executable = bundle.join(APP_ID);
+    let meta = fs::symlink_metadata(&executable)
+        .map_err(|_| "Native application is missing.".to_owned())?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err("Native application is missing.".to_owned());
+    }
+    let bytes = fs::read(&executable).map_err(|_| "Native application is missing.".to_owned())?;
+    if dk::fs::sha256(&bytes) != expected {
+        return Err(
+            "Native application changed. Restart Companion to refresh its registration.".to_owned(),
+        );
+    }
+    let mut argv = vec![
+        executable.to_string_lossy().into_owned(),
+        "--backend-session".to_owned(),
+        dir.join("session.json").to_string_lossy().into_owned(),
+    ];
+    if tray {
+        argv.push("--tray".to_owned());
+    }
+    Ok(argv)
+}
+
+fn show_launch_error(message: &str) -> i32 {
+    let shown_gui = Command::new("kdialog")
+        .args(["--error", message])
+        .status()
+        .is_ok();
+    if !shown_gui {
+        eprintln!("{message}");
+    }
+    1
+}
+
 /// Opens the native app as the desktop user (`desktop-launch [--tray]`).
 pub fn launch(args: &[String]) -> i32 {
     let tray = args.iter().any(|a| a == "--tray");
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/home/deck"));
-    let bin = home.join(".local/share").join(APP_ID).join(APP_ID);
-    if !bin.is_file() {
-        return 1;
-    }
-    let mut cmd = Command::new(&bin);
-    if tray {
-        cmd.arg("--tray");
-    }
+    let dir = home.join(".local/share").join(APP_ID);
+    let argv = match validate_launch_dir(&dir, tray) {
+        Ok(a) => a,
+        Err(msg) => {
+            return show_launch_error(&format!(
+                "Start Decky and Legion Go Companion, then reopen this app.\n{msg}"
+            ));
+        }
+    };
+    let mut cmd = Command::new(&argv[0]);
+    cmd.args(&argv[1..]);
     match cmd.status() {
         Ok(s) => s.code().unwrap_or(1),
-        Err(_) => 1,
+        Err(e) => show_launch_error(&format!(
+            "Start Decky and Legion Go Companion, then reopen this app.\n{e}"
+        )),
     }
 }

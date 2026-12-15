@@ -426,3 +426,94 @@ fn offline_cpu_policy_returning_ebusy_does_not_disable_epp() {
         module.unload(o).await.unwrap();
     });
 }
+
+#[test]
+fn set_advanced_tdp_control_off_immediately_syncs_custom_limits() {
+    run(async {
+        let scratch = Scratch::go2();
+        let e = env(&scratch);
+        let (hw, st, _busy) = FakeHw::new();
+        let module = Tdp::with_hw(hw);
+        let dev = Device::detect(&e.root);
+        assert!(module.applicable(&e, &dev).await.unwrap());
+        let (o, _stop) = op(&e, Name::Tdp, Kind::Work);
+        module.start(o.clone()).await.unwrap();
+
+        // Set a split custom triplet (18/25/30 W).
+        let applied = module
+            .call(
+                o.clone(),
+                "apply_tdp",
+                vec![
+                    json!(18_000),
+                    json!(25_000),
+                    json!(30_000),
+                    json!(""),
+                    json!("custom"),
+                    json!(null),
+                    json!(false),
+                ],
+            )
+            .await
+            .unwrap();
+        assert_eq!(applied["ok"], json!(true));
+        assert_eq!(st.lock().unwrap().wmi_current, (18, 25, 30));
+
+        // Turning advanced_tdp_control off immediately applies 18/18/18 W to hardware.
+        let res = module
+            .call(o.clone(), "set_advanced_tdp_control", vec![json!(false)])
+            .await
+            .unwrap();
+        assert_eq!(res["ok"], json!(true));
+        assert_eq!(st.lock().unwrap().wmi_current, (18, 18, 18));
+
+        module.unload(o).await.unwrap();
+    });
+}
+
+#[test]
+fn pure_helpers_match_2_5_0_vectors() {
+    use super::presets::{HARD_MIN_MW, canonical_epp_syntax, clamp_triplet, parse_ryzenadj_output};
+    let all: serde_json::Value =
+        serde_json::from_str(include_str!("../testdata/vectors.json")).unwrap();
+    let v = &all["tdp_pure"];
+    for case in v["clamp"].as_array().unwrap() {
+        let a = case["args"].as_array().unwrap();
+        let c = a[3].as_array().unwrap();
+        let mins = (HARD_MIN_MW, HARD_MIN_MW, HARD_MIN_MW);
+        let ceils = (
+            c[0].as_i64().unwrap(),
+            c[1].as_i64().unwrap(),
+            c[2].as_i64().unwrap(),
+        );
+        let got = clamp_triplet(
+            a[0].as_i64().unwrap(),
+            a[1].as_i64().unwrap(),
+            a[2].as_i64().unwrap(),
+            mins,
+            ceils,
+        );
+        let exp = case["out"].as_array().unwrap();
+        assert_eq!(
+            (got.0, got.1, got.2),
+            (
+                exp[0].as_i64().unwrap(),
+                exp[1].as_i64().unwrap(),
+                exp[2].as_i64().unwrap(),
+            )
+        );
+    }
+    let ryzen_out = "| STAPM LIMIT | 25.000 | stapm-limit |\n\
+                     | PPT LIMIT FAST | 35.000 | fast-limit |\n\
+                     | PPT LIMIT SLOW | 30.000 | slow-limit |\n\
+                     | STAPM VALUE | 14.500 | stapm-value |\n";
+    let parsed = parse_ryzenadj_output(ryzen_out);
+    for (k, val) in v["ryzenadj"].as_object().unwrap() {
+        assert!((parsed[k] - val.as_f64().unwrap()).abs() < 1e-6);
+    }
+    for case in v["epp"].as_array().unwrap() {
+        let got = canonical_epp_syntax(Some(&case["raw"]));
+        let exp = case["out"].as_str().map(str::to_owned);
+        assert_eq!(got, exp, "epp({:?})", case["raw"]);
+    }
+}

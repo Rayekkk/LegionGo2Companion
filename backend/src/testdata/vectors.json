@@ -1581,5 +1581,149 @@
     "out": "unverified"
    }
   ]
+ },
+ "remap_pure": {
+  "profile_name": "Legion Go 2",
+  "valid_profile": true,
+  "invalid_profile": false,
+  "expected_steam": "- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n",
+  "expected_screenshot": "- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Screenshot\n"
+ },
+ "controller_pure": {
+  "desired_filters": {
+   "combined": [
+    "Accelerometer:Left",
+    "Accelerometer:Right",
+    "Gyroscope:Left",
+    "Gyroscope:Right"
+   ],
+   "left": [
+    "Accelerometer:Center",
+    "Accelerometer:Right",
+    "Gyroscope:Center",
+    "Gyroscope:Right"
+   ],
+   "right": [
+    "Accelerometer:Center",
+    "Accelerometer:Left",
+    "Gyroscope:Center",
+    "Gyroscope:Left"
+   ]
+  },
+  "physical_empty": null,
+  "physical_sample": null,
+  "virtual_empty": null,
+  "virtual_sample": null
+ },
+ "tdp_pure": {
+  "clamp": [
+   {
+    "args": [
+     20000,
+     15000,
+     10000,
+     [
+      35000,
+      40000,
+      45000
+     ]
+    ],
+    "out": [
+     20000,
+     20000,
+     20000
+    ]
+   },
+   {
+    "args": [
+     1000,
+     60000,
+     70000,
+     [
+      35000,
+      40000,
+      45000
+     ]
+    ],
+    "out": [
+     5000,
+     40000,
+     45000
+    ]
+   },
+   {
+    "args": [
+     18000,
+     25000,
+     30000,
+     [
+      35000,
+      40000,
+      45000
+     ]
+    ],
+    "out": [
+     18000,
+     25000,
+     30000
+    ]
+   }
+  ],
+  "ryzenadj": {
+   "spl_limit": 25.0,
+   "fppt_limit": 35.0,
+   "sppt_limit": 30.0,
+   "spl_value": 14.5
+  },
+  "epp": [
+   {
+    "raw": "performance",
+    "out": "performance"
+   },
+   {
+    "raw": "balance_performance",
+    "out": "balance_performance"
+   },
+   {
+    "raw": "  Balance_Power ",
+    "out": null
+   },
+   {
+    "raw": "",
+    "out": null
+   },
+   {
+    "raw": null,
+    "out": null
+   },
+   {
+    "raw": 123,
+    "out": null
+   },
+   {
+    "raw": "bad value!",
+    "out": null
+   }
+  ]
+ },
+ "wifi_pure": {
+  "iw_link": {
+   "frequency": "5180.0",
+   "signal_dbm": "-52 dBm"
+  },
+  "channel_labels": [
+   {
+    "raw": "\tchannel 36 (5180 MHz), width: 80 MHz, center1: 5210 MHz\n",
+    "out": "36 (80 MHz)"
+   },
+   {
+    "raw": "\tchannel 1 (2412 MHz), width: 20 MHz, center1: 2412 MHz\n",
+    "out": "1 (20 MHz)"
+   },
+   {
+    "raw": "\tno channel here\n",
+    "out": null
+   }
+  ]
  }
 }

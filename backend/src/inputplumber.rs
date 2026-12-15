@@ -122,26 +122,45 @@ pub(crate) struct CmdOut {
     pub stderr: String,
 }
 
+const MAX_CMD_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
+
+pub(crate) fn drain_pipe<R: std::io::Read + Send + 'static>(
+    pipe: Option<R>,
+) -> std::thread::JoinHandle<String> {
+    std::thread::spawn(move || {
+        let Some(mut reader) = pipe else {
+            return String::new();
+        };
+        let mut out = Vec::new();
+        let mut buf = [0u8; 8192];
+        while let Ok(n) = reader.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            if out.len() < MAX_CMD_OUTPUT_BYTES {
+                let keep = n.min(MAX_CMD_OUTPUT_BYTES - out.len());
+                out.extend_from_slice(&buf[..keep]);
+            }
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    })
+}
+
 pub(crate) fn run_cmd(bin: &str, args: &[&str], timeout: Duration) -> Result<CmdOut, Error> {
-    use std::io::Read;
     let mut child = std::process::Command::new(bin)
         .args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()?;
+    let out_reader = drain_pipe(child.stdout.take());
+    let err_reader = drain_pipe(child.stderr.take());
     let deadline = std::time::Instant::now() + timeout;
     loop {
         match child.try_wait()? {
             Some(status) => {
-                let mut stdout = String::new();
-                let mut stderr = String::new();
-                if let Some(mut s) = child.stdout.take() {
-                    let _ = s.read_to_string(&mut stdout);
-                }
-                if let Some(mut s) = child.stderr.take() {
-                    let _ = s.read_to_string(&mut stderr);
-                }
+                let stdout = out_reader.join().unwrap_or_default();
+                let stderr = err_reader.join().unwrap_or_default();
                 return Ok(CmdOut {
                     code: status.code().unwrap_or(-1),
                     stdout,
@@ -151,6 +170,8 @@ pub(crate) fn run_cmd(bin: &str, args: &[&str], timeout: Duration) -> Result<Cmd
             None if std::time::Instant::now() >= deadline => {
                 let _ = child.kill();
                 let _ = child.wait();
+                let _ = out_reader.join();
+                let _ = err_reader.join();
                 return Err(Error::new("TimeoutError", "command timed out"));
             }
             None => std::thread::sleep(Duration::from_millis(15)),

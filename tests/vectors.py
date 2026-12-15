@@ -286,12 +286,110 @@ def display_pure():
     }
 
 
+def remap_pure():
+    import support  # noqa: F401
+    import remap_backend as r
+
+    sample_yaml = (
+        "version: 1\n"
+        "kind: DeviceProfile\n"
+        "name: Legion Go 2\n"
+        "mapping:\n"
+        "  - name: Desktop\n"
+        "    source_event:\n"
+        "      gamepad:\n"
+        "        button: Keyboard\n"
+        "    target_events:\n"
+        "      - gamepad:\n"
+        "          button: Guide\n"
+    )
+    return {
+        "profile_name": r._profile_name(sample_yaml),
+        "valid_profile": r._valid_profile(sample_yaml),
+        "invalid_profile": r._valid_profile("just: text\n"),
+        "expected_steam": r._expected_mapping({}, "desktop", "steam"),
+        "expected_screenshot": r._expected_mapping({}, "page", "screenshot"),
+    }
+
+
+def controller_pure():
+    import support  # noqa: F401
+    import controller_backend as c
+
+    phys_ok = bytes([0x01] * 64)
+    virt_ok = bytes([0x02] * 32)
+    return {
+        "desired_filters": {
+            src: sorted(c._desired_filters(src))
+            for src in ("combined", "left", "right")
+        },
+        "physical_empty": c.parse_physical_report(b""),
+        "physical_sample": c.parse_physical_report(phys_ok),
+        "virtual_empty": c.parse_virtual_report(b""),
+        "virtual_sample": c.parse_virtual_report(virt_ok),
+    }
+
+
+def tdp_pure():
+    import support  # noqa: F401
+    import tdp_backend as t
+
+    clamp_cases = [
+        {"args": [20000, 15000, 10000, [35000, 40000, 45000]],
+         "out": list(t._clamp_triplet(20000, 15000, 10000, (35000, 40000, 45000)))},
+        {"args": [1000, 60000, 70000, [35000, 40000, 45000]],
+         "out": list(t._clamp_triplet(1000, 60000, 70000, (35000, 40000, 45000)))},
+        {"args": [18000, 25000, 30000, [35000, 40000, 45000]],
+         "out": list(t._clamp_triplet(18000, 25000, 30000, (35000, 40000, 45000)))},
+    ]
+    ryzen_out = (
+        "| STAPM LIMIT | 25.000 | stapm-limit |\n"
+        "| PPT LIMIT FAST | 35.000 | fast-limit |\n"
+        "| PPT LIMIT SLOW | 30.000 | slow-limit |\n"
+        "| STAPM VALUE | 14.500 | stapm-value |\n"
+    )
+    epp_cases = [
+        {"raw": v, "out": t._canonical_epp_syntax(v)}
+        for v in ("performance", "balance_performance", "  Balance_Power ", "", None, 123, "bad value!")
+    ]
+    return {
+        "clamp": clamp_cases,
+        "ryzenadj": t._parse_ryzenadj_output(ryzen_out),
+        "epp": epp_cases,
+    }
+
+
+def wifi_pure():
+    import support  # noqa: F401
+    import wifi_backend as w
+
+    link_text = (
+        "Connected to aa:bb:cc:dd:ee:ff (on wlan0)\n"
+        "\tSSID: Home\\x20Net\n"
+        "\tfreq: 5180.0\n"
+        "\tsignal: -52 dBm\n"
+    )
+    info_samples = [
+        "\tchannel 36 (5180 MHz), width: 80 MHz, center1: 5210 MHz\n",
+        "\tchannel 1 (2412 MHz), width: 20 MHz, center1: 2412 MHz\n",
+        "\tno channel here\n",
+    ]
+    return {
+        "iw_link": w._iw_link_fields(link_text),
+        "channel_labels": [
+            {"raw": s, "out": w._iw_channel_label(s)} for s in info_samples
+        ],
+    }
+
+
 def main(reference):
     sys.dont_write_bytecode = True
     sys.path[:0] = [str(Path(reference, folder).resolve()) for folder in (".", "tests")]
     vectors = {"app_ids": app_ids(), "safe_texts": safe_texts(), "predecessors": predecessors(),
                "owners": owners(), "battery_modes": battery_modes(), "battery_states": battery_states(),
-               "rgb_pure": rgb_pure(), "vibe_pure": vibe_pure(), "display_pure": display_pure()}
+               "rgb_pure": rgb_pure(), "vibe_pure": vibe_pure(), "display_pure": display_pure(),
+               "remap_pure": remap_pure(), "controller_pure": controller_pure(),
+               "tdp_pure": tdp_pure(), "wifi_pure": wifi_pure()}
     target = Path(__file__).resolve().parents[1] / "backend/src/testdata/vectors.json"
     target.write_text(json.dumps(vectors, indent=1) + "\n", encoding="utf-8", newline="\n")
 

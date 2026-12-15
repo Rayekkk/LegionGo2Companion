@@ -557,3 +557,28 @@ fn sleep_timer_battery_levels_and_diagnostics_lifecycle() {
         module.unload(o).await.unwrap();
     });
 }
+
+#[test]
+fn pure_helpers_match_2_5_0_vectors() {
+    let all: Value = serde_json::from_str(include_str!("../testdata/vectors.json")).unwrap();
+    let v = &all["controller_pure"];
+    for src in ["combined", "left", "right"] {
+        let mut got = desired_filters(src);
+        got.sort();
+        let expected: Vec<String> = v["desired_filters"][src]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(got, expected, "desired_filters({src})");
+    }
+    assert_eq!(
+        parse_physical_report(b"").is_none(),
+        v["physical_empty"].is_null()
+    );
+    assert_eq!(
+        parse_virtual_report(b"").is_none(),
+        v["virtual_empty"].is_null()
+    );
+}

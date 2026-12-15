@@ -457,3 +457,44 @@ fn more_than_32_saved_networks_on_iwd_still_allows_band_policy() {
         module.unload(o).await.unwrap();
     });
 }
+
+#[test]
+fn high_band_reselect_scans_and_reconnects_and_guard_rejects_untrusted_path() {
+    let scratch = Scratch::go2();
+    let e = env(&scratch);
+    let (hw, _st) = FakeWifiHw::new();
+    let module = Wifi::with_hw(hw);
+    let worker = module.worker();
+    // FakeWifiHw advertises both 2.4 GHz and 5 GHz BSSs for HomeNet; reselect must trigger `connection up`.
+    assert!(worker.attempt_high_band_reselect(&e));
+
+    // Guard refuses any path other than the canonical BAND_POLICY_JOURNAL_FILE.
+    assert!(!super::is_trusted_guard_path(std::path::Path::new(
+        "/tmp/band-policy-transaction.json"
+    )));
+    assert_eq!(
+        guard(&[
+            "--rollback-band-policy".into(),
+            "/tmp/band-policy-transaction.json".into()
+        ]),
+        2
+    );
+}
+
+#[test]
+fn pure_helpers_match_2_5_0_vectors() {
+    use super::parse::{iw_channel_label, iw_link_fields};
+    let all: serde_json::Value =
+        serde_json::from_str(include_str!("../testdata/vectors.json")).unwrap();
+    let v = &all["wifi_pure"];
+    let link_text = "Connected to aa:bb:cc:dd:ee:ff (on wlan0)\n\tSSID: Home\\x20Net\n\tfreq: 5180.0\n\tsignal: -52 dBm\n";
+    let got = iw_link_fields(link_text);
+    for (k, val) in v["iw_link"].as_object().unwrap() {
+        assert_eq!(got.get(k).map(String::as_str), val.as_str(), "iw_link[{k}]");
+    }
+    for case in v["channel_labels"].as_array().unwrap() {
+        let raw = case["raw"].as_str().unwrap();
+        let exp = case["out"].as_str().unwrap_or("");
+        assert_eq!(iw_channel_label(raw).unwrap_or_default(), exp);
+    }
+}

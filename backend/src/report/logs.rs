@@ -111,6 +111,84 @@ fn read_bounded_tail(path: &Path) -> std::io::Result<(Vec<u8>, bool)> {
     Ok((buf, trimmed))
 }
 
+pub(crate) fn parse_journal_lines(
+    text: &str,
+    warnings: &mut BTreeSet<String>,
+    sources: &mut BTreeSet<String>,
+) -> Vec<Value> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.len() > MAX_RECORD_BYTES {
+            continue;
+        }
+        let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+        let src = val
+            .get("source")
+            .and_then(Value::as_str)
+            .or_else(|| val.get("component").and_then(Value::as_str))
+            .unwrap_or("");
+        let mapped = match src {
+            "fan" | "wifi" | "firmware" => src,
+            _ => continue,
+        };
+        match normalize_event(&val, mapped) {
+            Some(norm) => {
+                sources.insert(mapped.to_owned());
+                out.push(norm);
+            }
+            None => {
+                warnings.insert("malformed_records".to_owned());
+            }
+        }
+    }
+    out
+}
+
+#[cfg(unix)]
+fn read_worker_journal(
+    log_dir: &Path,
+    warnings: &mut BTreeSet<String>,
+    sources: &mut BTreeSet<String>,
+) -> Vec<Value> {
+    // Only query host journalctl when reading the real system log directory.
+    if log_dir != Path::new("/var/log/legiongo2companion") {
+        return Vec::new();
+    }
+    match crate::inputplumber::run_cmd(
+        "/usr/bin/journalctl",
+        &[
+            "--no-pager",
+            "--output=cat",
+            "--lines=300",
+            "-t",
+            "legiongo2companion-fan",
+            "-t",
+            "legiongo2companion-wifi",
+            "-t",
+            "legiongo2companion-firmware",
+        ],
+        std::time::Duration::from_secs(3),
+    ) {
+        Ok(out) if out.code == 0 => parse_journal_lines(&out.stdout, warnings, sources),
+        _ => {
+            warnings.insert("journal_unavailable".to_owned());
+            Vec::new()
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn read_worker_journal(
+    _log_dir: &Path,
+    _warnings: &mut BTreeSet<String>,
+    _sources: &mut BTreeSet<String>,
+) -> Vec<Value> {
+    Vec::new()
+}
+
 pub(crate) fn read_events(log_dir: &Path, limit: usize) -> LogSnapshot {
     let limit = limit.clamp(1, MAX_EVENTS);
     let mut warnings = BTreeSet::new();
@@ -178,6 +256,16 @@ pub(crate) fn read_events(log_dir: &Path, limit: usize) -> LogSnapshot {
         Err(_) => {
             warnings.insert("backend_unsafe".to_owned());
         }
+    }
+
+    let worker_events = read_worker_journal(log_dir, &mut warnings, &mut sources);
+    if !worker_events.is_empty() {
+        collected.extend(worker_events);
+        collected.sort_by(|a, b| {
+            let ta = a.get("time").and_then(Value::as_str).unwrap_or("");
+            let tb = b.get("time").and_then(Value::as_str).unwrap_or("");
+            ta.cmp(tb)
+        });
     }
 
     if collected.len() > limit {

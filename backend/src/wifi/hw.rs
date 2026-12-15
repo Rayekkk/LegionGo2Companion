@@ -90,7 +90,6 @@ struct UnixLock(#[allow(dead_code)] nix::fcntl::Flock<fs::File>);
 impl FileLockGuard for UnixLock {}
 
 fn run_sys_cmd(cmd: &[&str], timeout: Duration, preserve_stdout: bool) -> CmdResult {
-    use std::io::Read;
     let Some((&bin, args)) = cmd.split_first() else {
         return CmdResult::fail("empty command");
     };
@@ -108,18 +107,14 @@ fn run_sys_cmd(cmd: &[&str], timeout: Duration, preserve_stdout: bool) -> CmdRes
         }
         Err(e) => return CmdResult::fail(e.to_string()),
     };
+    let out_reader = crate::inputplumber::drain_pipe(child.stdout.take());
+    let err_reader = crate::inputplumber::drain_pipe(child.stderr.take());
     let deadline = std::time::Instant::now() + timeout;
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
-                let mut stdout = String::new();
-                let mut stderr = String::new();
-                if let Some(mut s) = child.stdout.take() {
-                    let _ = s.read_to_string(&mut stdout);
-                }
-                if let Some(mut s) = child.stderr.take() {
-                    let _ = s.read_to_string(&mut stderr);
-                }
+                let stdout = out_reader.join().unwrap_or_default();
+                let stderr = err_reader.join().unwrap_or_default();
                 return CmdResult {
                     success: status.success(),
                     stdout: if preserve_stdout {
@@ -134,10 +129,18 @@ fn run_sys_cmd(cmd: &[&str], timeout: Duration, preserve_stdout: bool) -> CmdRes
             Ok(None) if std::time::Instant::now() >= deadline => {
                 let _ = child.kill();
                 let _ = child.wait();
+                let _ = out_reader.join();
+                let _ = err_reader.join();
                 return CmdResult::fail("Command timed out");
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(15)),
-            Err(e) => return CmdResult::fail(e.to_string()),
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = out_reader.join();
+                let _ = err_reader.join();
+                return CmdResult::fail(e.to_string());
+            }
         }
     }
 }
@@ -165,6 +168,10 @@ fn read_bounded_regular(path: &Path) -> Result<Option<String>, Error> {
 }
 
 fn atomic_write_regular(path: &Path, content: &str, mode: u32) -> Result<(), Error> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(1);
+
     if content.len() > MAX_FILE_BYTES {
         return Err(Error::refusal("refusing to write a file larger than 1 MiB"));
     }
@@ -176,11 +183,28 @@ fn atomic_write_regular(path: &Path, content: &str, mode: u32) -> Result<(), Err
             format!("refusing to write symlink: {}", path.display()),
         ));
     }
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
+    let leaf = path.file_name().and_then(|s| s.to_str()).unwrap_or("file");
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = parent.join(format!(".{leaf}.{}.{seq}.tmp", std::process::id()));
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(mode)
+            .custom_flags(nix::fcntl::OFlag::O_NOFOLLOW.bits());
     }
-    let tmp = path.with_extension("tmp.new");
-    fs::write(&tmp, content.as_bytes())?;
+    let mut file = opts.open(&tmp)?;
+    if let Err(e) = file
+        .write_all(content.as_bytes())
+        .and_then(|()| file.sync_all())
+    {
+        let _ = fs::remove_file(&tmp);
+        return Err(Error::from(e));
+    }
+    drop(file);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -188,7 +212,14 @@ fn atomic_write_regular(path: &Path, content: &str, mode: u32) -> Result<(), Err
     }
     #[cfg(not(unix))]
     let _ = mode;
-    fs::rename(&tmp, path)?;
+    if let Err(e) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(Error::from(e));
+    }
+    #[cfg(unix)]
+    if let Ok(dir_file) = fs::File::open(parent) {
+        let _ = dir_file.sync_all();
+    }
     Ok(())
 }
 
