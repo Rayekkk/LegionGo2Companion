@@ -116,13 +116,13 @@ pub fn json_value(args: &[&str]) -> Result<Value, Error> {
         .ok_or_else(|| ip_err("InputPlumber returned an invalid D-Bus response."))
 }
 
-struct CmdOut {
-    code: i32,
-    stdout: String,
-    stderr: String,
+pub(crate) struct CmdOut {
+    pub code: i32,
+    pub stdout: String,
+    pub stderr: String,
 }
 
-fn run_cmd(bin: &str, args: &[&str], timeout: Duration) -> Result<CmdOut, Error> {
+pub(crate) fn run_cmd(bin: &str, args: &[&str], timeout: Duration) -> Result<CmdOut, Error> {
     use std::io::Read;
     let mut child = std::process::Command::new(bin)
         .args(args)

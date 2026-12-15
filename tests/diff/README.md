@@ -26,6 +26,7 @@ Errors of 2.5.0 that are fixed, each with the test that fails on its behaviour:
 | Restoring the EDID on a fresh process did not load the saved backup or discover the EDID path on its own, reporting success while leaving the EDID trimmed. | Restore loads the backup and discovers the EDID path itself (gamescope atom or pending record) and refuses to report restored when a backup exists without a path. | `withdraw_on_fresh_process_loads_backup_and_path_and_restores_edid` |
 | When InputPlumber lost the controller a second time within the 10-minute spacing window, the check dropped it without scheduling a retry when the spacing expired. | A spacing-limited check schedules a follow-up check right at the end of the 10-minute window. | `spacing_limited_restart_schedules_followup_at_end_of_spacing` |
 | After resume from suspend, HID events arrived before the sleep clock was read, starting a second 12-second settle window and dropping the `settled` callback. | The sleep clock is also read on HID events so a coinciding wake neither doubles the settle window nor suppresses `settled`. | `wake_coinciding_with_hid_event_does_not_double_window_or_drop_settled` |
+| After a controller reattached or InputPlumber reset its profile without exiting, button remapping waited up to 60 seconds for the next periodic check. | Controller events open a 30-second fast-check window with 5-second ticks and repair immediately. | `controller_event_opens_fast_check_window_and_repairs_within_30s` |
 
 Differences that are intended:
 
