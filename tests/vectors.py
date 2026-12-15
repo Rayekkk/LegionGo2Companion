@@ -228,12 +228,70 @@ def vibe_pure():
     return {"ids": ids, "profiles": profiles, "frames": frames, "ff_effect": ff, "input_event": ev}
 
 
+def display_pure():
+    import hashlib
+    import support  # noqa: F401
+    import display_backend as d
+
+    base = bytearray(128)
+    base[:8] = d.EDID_HEADER
+    base[0x7E] = 2
+    base[0x7F] = (256 - (sum(base[:0x7F]) & 0xFF)) & 0xFF
+
+    cta = bytearray(128)
+    cta[0] = d.EXT_TAG_CTA
+    cta[2] = 10  # dtd_start
+    # tag 7 (extended), size 5 -> header = (7<<5)|5 = 0xE5; ext tag 6 (HDR static), eotf=4, desc=0, max_lum_code=143 (~1107.0 nits)
+    cta[4:10] = bytes([0xE5, 0x06, 0x04, 0x00, 143, 0x00])
+    cta[0x7F] = (256 - (sum(cta[:0x7F]) & 0xFF)) & 0xFF
+
+    did = bytearray(128)
+    did[0] = d.EXT_TAG_DISPLAYID
+
+    full = bytes(base + cta + did)
+    stripped = d._strip_displayid(full)
+    props = [
+        'GAMESCOPE_DISPLAY_EDID_PATH(UTF8_STRING) = "/tmp/edid.bin"',
+        'GAMESCOPE_DISPLAY_EDID_PATH:  not found.',
+        'OTHER_ATOM(CARDINAL) = 1',
+    ]
+    prop_cases = [{"line": line, "out": list(p) if (p := d._parse_prop_line(line)) else None} for line in props]
+    path_cases = [{"raw": r, "out": d._as_path(r)} for r in ['"/tmp/edid.bin"', '""', None, 'noquotes']]
+
+    orig_sha = hashlib.sha256(full).hexdigest()
+    partial = full[:64]
+    pending = {"schema": 1, "path": "/tmp/edid.bin", "device": 1, "inode": 2,
+               "partial_sha256": hashlib.sha256(partial).hexdigest(), "original_sha256": orig_sha}
+    actions = [
+        {"name": "same_orig", "cur": full.hex(), "id": [1, 2], "pending": None, "owned": [1, 2],
+         "out": d._edid_restore_action(full, full, (1, 2), None, (1, 2))},
+        {"name": "stripped_owned", "cur": stripped.hex(), "id": [1, 2], "pending": None, "owned": [1, 2],
+         "out": d._edid_restore_action(stripped, full, (1, 2), None, (1, 2))},
+        {"name": "stripped_foreign_inode", "cur": stripped.hex(), "id": [1, 9], "pending": None, "owned": [1, 2],
+         "out": d._edid_restore_action(stripped, full, (1, 9), None, (1, 2))},
+        {"name": "pending_diff_inode", "cur": partial.hex(), "id": [1, 9], "pending": pending, "owned": [1, 2],
+         "out": d._edid_restore_action(partial, full, (1, 9), pending, (1, 2))},
+        {"name": "pending_partial_match", "cur": partial.hex(), "id": [1, 2], "pending": pending, "owned": [1, 2],
+         "out": d._edid_restore_action(partial, full, (1, 2), pending, (1, 2))},
+        {"name": "pending_partial_mismatch", "cur": b"\x00".hex(), "id": [1, 2], "pending": pending, "owned": [1, 2],
+         "out": d._edid_restore_action(b"\x00", full, (1, 2), pending, (1, 2))},
+    ]
+    return {
+        "full_hex": full.hex(),
+        "stripped_hex": stripped.hex(),
+        "nits": round(d._cta_max_luminance(full), 1),
+        "props": prop_cases,
+        "paths": path_cases,
+        "actions": actions,
+    }
+
+
 def main(reference):
     sys.dont_write_bytecode = True
     sys.path[:0] = [str(Path(reference, folder).resolve()) for folder in (".", "tests")]
     vectors = {"app_ids": app_ids(), "safe_texts": safe_texts(), "predecessors": predecessors(),
                "owners": owners(), "battery_modes": battery_modes(), "battery_states": battery_states(),
-               "rgb_pure": rgb_pure(), "vibe_pure": vibe_pure()}
+               "rgb_pure": rgb_pure(), "vibe_pure": vibe_pure(), "display_pure": display_pure()}
     target = Path(__file__).resolve().parents[1] / "backend/src/testdata/vectors.json"
     target.write_text(json.dumps(vectors, indent=1) + "\n", encoding="utf-8", newline="\n")
 
