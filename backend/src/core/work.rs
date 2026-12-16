@@ -327,6 +327,21 @@ impl Op {
         self.check()
     }
 
+    /// Wait in a monitor loop without failing on controller maintenance pause; only a stop ends it.
+    pub async fn wait_stop(&self, time: Duration) -> Result<(), Error> {
+        let sleep = tokio::time::sleep(time);
+        match self.kind {
+            Kind::Cleanup => sleep.await,
+            _ => {
+                tokio::select! { _ = sleep => {}, _ = self.stop.wait() => {} }
+            }
+        }
+        if self.stopped() {
+            return Err(stopped());
+        }
+        Ok(())
+    }
+
     /// A task that lives beside the calls (a drift check, a device watch). Keep the handle: [`Monitor::stop`] in
     /// `unload` ends it at its next await, and dropping it does too.
     pub fn monitor<F: Future<Output = Result<(), Error>> + 'static>(

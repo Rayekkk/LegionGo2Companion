@@ -23,7 +23,7 @@ use tokio::time::Instant;
 use crate::core::active_app::{DEFAULT_APP, app_id, reported, scan};
 use crate::core::device::processes;
 use crate::core::root::read_text;
-use crate::core::work::STOPPED;
+use crate::core::work::{PAUSED, STOPPED};
 use crate::core::{
     Console, Device, Env, Fut, Module, Monitor, Op, ResumeWatch, Root, Store, settled_read,
 };
@@ -325,6 +325,24 @@ trait VibeHw: Send + Sync {
     ) -> Result<bool, Error>;
     fn hhd_running(&self, root: &Root) -> bool;
     fn find_ff_device(&self, root: &Root, want: &(String, String)) -> Option<PathBuf>;
+    fn ff_matches(&self, root: &Root, node: &Path, want: &(String, String)) -> bool {
+        let Some(base) = node.file_name().and_then(|s| s.to_str()) else {
+            return false;
+        };
+        let vendor = read_text(
+            &root.path(&format!("sys/class/input/{base}/device/id/vendor")),
+            32,
+        )
+        .ok()
+        .map(|s| s.to_ascii_lowercase());
+        let product = read_text(
+            &root.path(&format!("sys/class/input/{base}/device/id/product")),
+            32,
+        )
+        .ok()
+        .map(|s| s.to_ascii_lowercase());
+        vendor.as_deref() == Some(want.0.as_str()) && product.as_deref() == Some(want.1.as_str())
+    }
     fn play_rumble(
         &self,
         node: &Path,
@@ -627,6 +645,7 @@ impl Inner {
 pub struct Vibration {
     inner: Arc<Mutex<Inner>>,
     hw: Arc<dyn VibeHw>,
+    settings_lock: Arc<Mutex<()>>,
     apply_lock: Arc<Mutex<()>>,
     ff_busy: Arc<AtomicBool>,
     monitors: RefCell<Vec<Monitor>>,
@@ -642,6 +661,7 @@ impl Vibration {
         Self {
             inner: Arc::new(Mutex::new(Inner::new())),
             hw,
+            settings_lock: Arc::new(Mutex::new(())),
             apply_lock: Arc::new(Mutex::new(())),
             ff_busy: Arc::new(AtomicBool::new(false)),
             monitors: RefCell::new(Vec::new()),
@@ -652,6 +672,7 @@ impl Vibration {
         Worker {
             inner: self.inner.clone(),
             hw: self.hw.clone(),
+            settings_lock: self.settings_lock.clone(),
             apply_lock: self.apply_lock.clone(),
         }
     }
@@ -661,12 +682,17 @@ impl Vibration {
 struct Worker {
     inner: Arc<Mutex<Inner>>,
     hw: Arc<dyn VibeHw>,
+    settings_lock: Arc<Mutex<()>>,
     apply_lock: Arc<Mutex<()>>,
 }
 
 impl Worker {
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn settings_guard(&self) -> MutexGuard<'_, ()> {
+        self.settings_lock.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn is_go_s(&self, root: &Root) -> bool {
@@ -1095,19 +1121,23 @@ impl Worker {
         new_fields: &[&str],
         verify: bool,
     ) -> Result<bool, Error> {
+        let _settings = self.settings_guard();
+        self.apply_settings_locked(op, values, sys_path, force, new_fields, verify)
+    }
+
+    fn apply_settings_locked(
+        &self,
+        op: &Op,
+        values: &Profile,
+        sys_path: Option<&Path>,
+        force: bool,
+        new_fields: &[&str],
+        verify: bool,
+    ) -> Result<bool, Error> {
         if self.is_go_s(&op.env.root) {
             return self.apply_go_s(op, values, new_fields);
         }
         let _ = self.valid_store(&op.env)?;
-        let target = sys_path
-            .map(Path::to_path_buf)
-            .or_else(|| self.get_device_path(&op.env.root));
-        if let Some(ref p) = target
-            && !self.capture_baseline(op, p)?
-        {
-            self.lock().last_applied_values = None;
-            return Ok(false);
-        }
         let _apply = self.apply_lock.lock().unwrap_or_else(|e| e.into_inner());
         let p = sys_path
             .map(Path::to_path_buf)
@@ -1116,6 +1146,10 @@ impl Worker {
             self.lock().last_applied_values = None;
             return Ok(false);
         };
+        if !self.capture_baseline(op, &p)? {
+            self.lock().last_applied_values = None;
+            return Ok(false);
+        }
         let caps = self.capabilities(&p);
         let mut all_ok = true;
         for (attr, val) in profile_targets(&caps, values) {
@@ -1132,19 +1166,28 @@ impl Worker {
     }
 
     fn restore_baseline(&self, op: &Op) -> Result<bool, Error> {
+        let _settings = self.settings_guard();
         let store = self.valid_store(&op.env)?;
         if self.is_go_s(&op.env.root) {
             return self.apply_go_s(op, &Profile::default(), &[]);
         }
-        if let Some(dev) = self.get_device_path(&op.env.root) {
-            let _ = self.capture_baseline(op, &dev)?;
-        }
-        let baseline = store.get(SETTINGS_KEY_BASELINE)?;
         let _apply = self.apply_lock.lock().unwrap_or_else(|e| e.into_inner());
         self.lock().last_applied_values = None;
         let Some(p) = self.get_device_path(&op.env.root) else {
             return Ok(false);
         };
+        if !self.capture_baseline(op, &p)? {
+            // Baseline is still pending (controller was never modified by us): do not overwrite with defaults.
+            let pending = store
+                .get(SETTINGS_KEY_BASELINE)?
+                .as_ref()
+                .and_then(Value::as_object)
+                .is_some_and(|obj| obj.get("pending") == Some(&json!(true)));
+            if pending {
+                return Ok(false);
+            }
+        }
+        let baseline = store.get(SETTINGS_KEY_BASELINE)?;
         let caps = self.capabilities(&p);
         let bool_vals = vec!["true".to_owned(), "false".to_owned()];
         let allowed: [(&str, &[String]); 5] = [
@@ -1181,6 +1224,7 @@ impl Worker {
     }
 
     fn set_active_app(&self, op: &Op, raw_app_id: Option<&Value>) -> Result<Value, Error> {
+        let _settings = self.settings_guard();
         let normalized = match raw_app_id {
             None | Some(Value::Null) => Some(DEFAULT_APP.to_owned()),
             Some(Value::String(s)) if s.is_empty() => Some(DEFAULT_APP.to_owned()),
@@ -1225,7 +1269,7 @@ impl Worker {
             return Ok(ok(Some(payload)));
         }
         let values = Profile::coerce(payload.get("settings"));
-        let applied = self.apply_settings(op, &values, None, false, &[], true)?;
+        let applied = self.apply_settings_locked(op, &values, None, false, &[], true)?;
         if applied {
             Ok(ok(Some(payload)))
         } else {
@@ -1241,6 +1285,7 @@ impl Worker {
         expected_app: Option<&Value>,
         expected_profile: Option<&Value>,
     ) -> Result<Value, Error> {
+        let _settings = self.settings_guard();
         let (mut profiles, mut payload) = self.profile_context(&op.env)?;
         let cur_app = payload["app_id"].as_str().unwrap_or(DEFAULT_APP);
         let cur_profile = payload["profile_id"].as_str().unwrap_or(DEFAULT_APP);
@@ -1266,7 +1311,7 @@ impl Worker {
         let updated = entry.settings.clone();
         self.save_profiles(&op.env, &profiles)?;
 
-        if self.apply_settings(op, &updated, None, false, &[field], false)? {
+        if self.apply_settings_locked(op, &updated, None, false, &[field], false)? {
             self.go_s_remember(&op.env, &[field])?;
             let obj = payload.as_object_mut().unwrap();
             obj.insert("settings".into(), updated.to_json());
@@ -1290,7 +1335,7 @@ impl Worker {
             entry.settings.set_field(field, &prev_field_val);
             let reverted = entry.settings.clone();
             self.save_profiles(&op.env, &profiles)?;
-            let _ = self.apply_settings(op, &reverted, None, false, &[], false);
+            let _ = self.apply_settings_locked(op, &reverted, None, false, &[], false);
             payload
                 .as_object_mut()
                 .unwrap()
@@ -1305,6 +1350,7 @@ impl Worker {
         expected_app: Option<&Value>,
         expected_profile: Option<&Value>,
     ) -> Result<Value, Error> {
+        let _settings = self.settings_guard();
         let (mut profiles, mut payload) = self.profile_context(&op.env)?;
         let cur_app = payload["app_id"].as_str().unwrap_or(DEFAULT_APP);
         let cur_profile = payload["profile_id"].as_str().unwrap_or(DEFAULT_APP);
@@ -1325,7 +1371,8 @@ impl Worker {
         entry.settings = Profile::default();
         let defaults = entry.settings.clone();
         self.save_profiles(&op.env, &profiles)?;
-        let applied = self.apply_settings(op, &defaults, None, true, &GO_S_SETTINGS, false)?;
+        let applied =
+            self.apply_settings_locked(op, &defaults, None, true, &GO_S_SETTINGS, false)?;
         let offline = !applied && self.get_device_path(&op.env.root).is_none();
         if applied || offline {
             self.go_s_remember(&op.env, &GO_S_SETTINGS)?;
@@ -1361,6 +1408,7 @@ impl Worker {
         enabled: Option<&Value>,
         name: Option<&Value>,
     ) -> Result<Value, Error> {
+        let _settings = self.settings_guard();
         let parsed_id = raw_app_id.and_then(app_id).filter(|id| id != DEFAULT_APP);
         let enabled = enabled.and_then(Value::as_bool);
         let (Some(target_id), Some(enabled)) = (parsed_id, enabled) else {
@@ -1402,7 +1450,7 @@ impl Worker {
             .get(&profile_id)
             .map(|e| e.settings.clone())
             .unwrap_or_default();
-        let applied = self.apply_settings(op, &values, None, false, &[], false)?;
+        let applied = self.apply_settings_locked(op, &values, None, false, &[], false)?;
         let state = json!({
             "settings": values.to_json(),
             "app_id": running,
@@ -1428,12 +1476,15 @@ impl Worker {
         let cached = self.lock().ff_node.clone();
         if let Some(node) = cached
             && node.exists()
+            && self.hw.ff_matches(root, &node, &want)
         {
             return Some(node);
         }
         let found = self.hw.find_ff_device(root, &want);
         if let Some(ref node) = found {
             self.lock().ff_node = Some(node.clone());
+        } else {
+            self.lock().ff_node = None;
         }
         found
     }
@@ -1479,14 +1530,27 @@ async fn drift_loop(op: Op, worker: Worker) -> Result<(), Error> {
     let periodic = !worker.is_go_s(&op.env.root);
     let mut resume = ResumeWatch::new(&op.env.clock);
     loop {
-        op.sleep(RESUME_CHECK).await?;
+        op.wait_stop(RESUME_CHECK).await?;
         if op.env.shared.paused() {
             continue;
         }
         if resume.resumed() {
-            let answer = run_reapply(&op, &worker).await?;
-            if answer["ok"] == json!(true) {
-                worker.lock().drift_interval = DRIFT_INTERVAL;
+            match run_reapply(&op, &worker).await {
+                Ok(answer) => {
+                    if answer["ok"] == json!(true) {
+                        worker.lock().drift_interval = DRIFT_INTERVAL;
+                    }
+                }
+                Err(exc) if exc.name() == STOPPED => return Err(exc),
+                Err(exc) => {
+                    if exc.name() != PAUSED {
+                        op.event("resume_reapply")
+                            .warning()
+                            .error(&exc)
+                            .repeat()
+                            .log();
+                    }
+                }
             }
             last_check = Instant::now();
             continue;
@@ -1543,11 +1607,29 @@ async fn hotplug_loop(op: Op, worker: Worker) -> Result<(), Error> {
     };
     let events = Arc::new(events);
     loop {
-        op.check()?;
+        if op.stopped() {
+            return Err(Error::new(STOPPED, "The module is stopping."));
+        }
+        if op.env.shared.paused() {
+            op.wait_stop(Duration::from_millis(500)).await?;
+            continue;
+        }
         let evs = events.clone();
-        let next = op
+        let next = match op
             .blocking(move |_| evs.next(Duration::from_millis(500)).map_err(Error::from))
-            .await?;
+            .await
+        {
+            Ok(ev) => ev,
+            Err(exc) if exc.name() == STOPPED => return Err(exc),
+            Err(exc) if exc.name() == PAUSED => {
+                op.wait_stop(Duration::from_millis(500)).await?;
+                continue;
+            }
+            Err(_) => {
+                op.wait_stop(Duration::from_millis(100)).await?;
+                continue;
+            }
+        };
         let Some(ev) = next else {
             continue;
         };
@@ -1556,45 +1638,73 @@ async fn hotplug_loop(op: Op, worker: Worker) -> Result<(), Error> {
         }
         let sys_path = op.env.root.path(&format!("sys{}", ev.path));
         if matches!(ev.action.as_str(), "remove" | "unbind") {
-            let mut inner = worker.lock();
-            if inner
-                .go_s_seen
-                .as_ref()
-                .is_some_and(|(p, _)| p == &sys_path)
-            {
-                inner.go_s_seen = None;
-            }
-            if !op.env.shared.paused()
-                && inner.device_path.as_ref() == Some(&sys_path)
-                && !worker.hw.attr_exists(&sys_path.join(SIGNATURE_ATTR))
-            {
-                inner.forget_device();
-                drop(inner);
-                worker.emit_device_status(&op.env);
+            let same_dev = {
+                let mut inner = worker.lock();
+                if inner
+                    .go_s_seen
+                    .as_ref()
+                    .is_some_and(|(p, _)| p == &sys_path)
+                {
+                    inner.go_s_seen = None;
+                }
+                inner.device_path.as_ref() == Some(&sys_path)
+            };
+            if !op.env.shared.paused() && same_dev {
+                let w = worker.clone();
+                let p = sys_path.clone();
+                let gone = op
+                    .blocking(move |_| Ok(!w.hw.attr_exists(&p.join(SIGNATURE_ATTR))))
+                    .await
+                    .unwrap_or(false);
+                if gone {
+                    worker.lock().forget_device();
+                    let w = worker.clone();
+                    let _ = op
+                        .blocking(move |op| {
+                            w.emit_device_status(&op.env);
+                            Ok(())
+                        })
+                        .await;
+                }
             }
             continue;
         }
         if op.env.shared.paused() || !matches!(ev.action.as_str(), "add" | "bind" | "change") {
             continue;
         }
-        let is_go_s = worker.is_go_s(&op.env.root);
-        let present = |w: &Worker, p: &Path| {
-            if is_go_s {
-                w.hw.discover_go_s(&op.env.root).as_deref() == Some(p)
-            } else {
-                w.hw.attr_exists(&p.join(SIGNATURE_ATTR))
-            }
+        let check_present = |op: Op, w: Worker, p: PathBuf| async move {
+            op.blocking(move |op| {
+                Ok(if w.is_go_s(&op.env.root) {
+                    w.hw.discover_go_s(&op.env.root).as_deref() == Some(p.as_path())
+                } else {
+                    w.hw.attr_exists(&p.join(SIGNATURE_ATTR))
+                })
+            })
+            .await
         };
-        if !present(&worker, &sys_path) {
+        let mut found = match check_present(op.clone(), worker.clone(), sys_path.clone()).await {
+            Ok(v) => v,
+            Err(exc) if exc.name() == STOPPED => return Err(exc),
+            Err(_) => continue,
+        };
+        if !found {
             if !matches!(ev.action.as_str(), "add" | "bind") {
                 continue;
             }
-            let mut found = false;
             for _ in 0..10 {
-                op.sleep(Duration::from_millis(100)).await?;
-                if present(&worker, &sys_path) {
-                    found = true;
-                    break;
+                match op.sleep(Duration::from_millis(100)).await {
+                    Ok(()) => {}
+                    Err(exc) if exc.name() == PAUSED => break,
+                    Err(exc) => return Err(exc),
+                }
+                match check_present(op.clone(), worker.clone(), sys_path.clone()).await {
+                    Ok(true) => {
+                        found = true;
+                        break;
+                    }
+                    Ok(false) => {}
+                    Err(exc) if exc.name() == STOPPED => return Err(exc),
+                    Err(_) => break,
                 }
             }
             if !found {
@@ -1637,7 +1747,13 @@ async fn hotplug_loop(op: Op, worker: Worker) -> Result<(), Error> {
             ev_log.warning().log();
         }
         worker.lock().drift_interval = DRIFT_INTERVAL;
-        worker.emit_device_status(&op.env);
+        let w = worker.clone();
+        let _ = op
+            .blocking(move |op| {
+                w.emit_device_status(&op.env);
+                Ok(())
+            })
+            .await;
     }
 }
 

@@ -18,6 +18,7 @@ use dk::{Error, Map, Value, json};
 use tokio::time::Instant;
 
 use crate::core::root::read_text;
+use crate::core::work::{PAUSED, STOPPED};
 use crate::core::{
     Console, Device, Env, Fut, Module, Monitor, Op, ResumeWatch, Root, Store, require_ok,
 };
@@ -1975,12 +1976,25 @@ async fn drift_loop(op: Op, worker: Worker) -> Result<(), Error> {
     let mut retry_delay = RESUME_CHECK;
     let mut resume = ResumeWatch::new(&op.env.clock);
     loop {
-        op.sleep(RESUME_CHECK).await?;
+        op.wait_stop(RESUME_CHECK).await?;
         if op.env.shared.paused() {
             continue;
         }
         if resume.resumed() {
-            let ok = reapply(&op, &worker).await?;
+            let ok = match reapply(&op, &worker).await {
+                Ok(ok) => ok,
+                Err(exc) if exc.name() == STOPPED => return Err(exc),
+                Err(exc) => {
+                    if exc.name() != PAUSED {
+                        op.event("resume_reapply")
+                            .warning()
+                            .error(&exc)
+                            .repeat()
+                            .log();
+                    }
+                    false
+                }
+            };
             retry_pending = !ok;
             retry_delay = RESUME_CHECK;
             last_check = Instant::now();

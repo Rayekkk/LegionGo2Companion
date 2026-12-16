@@ -399,6 +399,7 @@ impl Inner {
 /// Battery charging protection module.
 pub struct Battery {
     inner: Arc<Mutex<Inner>>,
+    op_lock: Arc<Mutex<()>>,
     sysfs: Arc<dyn Sysfs>,
     monitor: RefCell<Option<Monitor>>,
 }
@@ -416,6 +417,7 @@ impl Battery {
                 running: false,
                 error: String::new(),
             })),
+            op_lock: Arc::new(Mutex::new(())),
             sysfs,
             monitor: RefCell::new(None),
         }
@@ -424,6 +426,7 @@ impl Battery {
     fn worker(&self) -> Worker {
         Worker {
             inner: self.inner.clone(),
+            op_lock: self.op_lock.clone(),
             sysfs: self.sysfs.clone(),
         }
     }
@@ -432,12 +435,17 @@ impl Battery {
 #[derive(Clone)]
 struct Worker {
     inner: Arc<Mutex<Inner>>,
+    op_lock: Arc<Mutex<()>>,
     sysfs: Arc<dyn Sysfs>,
 }
 
 impl Worker {
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn op_guard(&self) -> MutexGuard<'_, ()> {
+        self.op_lock.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn store(&self, env: &Env) -> Store {
@@ -540,6 +548,11 @@ impl Worker {
     }
 
     fn status(&self, op: &Op) -> Value {
+        let _op = self.op_guard();
+        self.status_locked(op)
+    }
+
+    fn status_locked(&self, op: &Op) -> Value {
         let error = self.lock().error.clone();
         let mut out = Map::new();
         out.insert("supported".into(), json!(false));
@@ -744,6 +757,7 @@ impl Worker {
     }
 
     fn set_enabled(&self, op: &Op, arg: Option<&Value>) -> Result<Value, Error> {
+        let _op = self.op_guard();
         let Some(Value::Bool(enabled)) = arg else {
             return Err(battery_err(
                 "Battery protection must be enabled or disabled with a boolean value.",
@@ -774,7 +788,7 @@ impl Worker {
         state.last_applied = Some(target.clone());
         self.transact(op, &device, Some(&target), &state)?;
         self.lock().error.clear();
-        Ok(self.status(op))
+        Ok(self.status_locked(op))
     }
 
     fn clear_conflict(&self, op: &Op, path: &Path) -> Result<Detected, Error> {
@@ -808,11 +822,12 @@ impl Worker {
     }
 
     fn release(&self, op: &Op, keep_choice: bool) -> Result<Value, Error> {
+        let _op = self.op_guard();
         self.recover_pending(op)?;
         let state = self.load(&op.env)?;
         if !state.managed {
             self.lock().error.clear();
-            return Ok(self.status(op));
+            return Ok(self.status_locked(op));
         }
         let (device, cleared_conflict) = match detect_device(&*self.sysfs, &op.env.root, Some(op)) {
             Ok(dev) => (dev, false),
@@ -836,10 +851,11 @@ impl Worker {
         };
         self.transact(op, &device, target, &next)?;
         self.lock().error.clear();
-        Ok(self.status(op))
+        Ok(self.status_locked(op))
     }
 
     fn reset_charging_mode(&self, op: &Op) -> Result<Value, Error> {
+        let _op = self.op_guard();
         let path = match detect_device(&*self.sysfs, &op.env.root, Some(op)) {
             Err(DetectError::Conflict(path)) => path,
             Ok(_) => {
@@ -851,11 +867,16 @@ impl Worker {
         };
         self.clear_conflict(op, &path)?;
         self.lock().error.clear();
-        self.repair(op)?;
-        Ok(self.status(op))
+        self.repair_locked(op)?;
+        Ok(self.status_locked(op))
     }
 
     fn repair(&self, op: &Op) -> Result<(), Error> {
+        let _op = self.op_guard();
+        self.repair_locked(op)
+    }
+
+    fn repair_locked(&self, op: &Op) -> Result<(), Error> {
         if !self.lock().running {
             return Ok(());
         }

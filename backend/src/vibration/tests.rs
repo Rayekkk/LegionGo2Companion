@@ -147,6 +147,10 @@ impl VibeHw for FakeHw {
         self.state.lock().unwrap().ff_node.clone()
     }
 
+    fn ff_matches(&self, _root: &Root, node: &Path, _want: &(String, String)) -> bool {
+        self.state.lock().unwrap().ff_node.as_deref() == Some(node)
+    }
+
     fn play_rumble(
         &self,
         _node: &Path,
@@ -501,10 +505,9 @@ fn go_s_sends_only_changed_settings_and_respects_hhd_guard() {
 fn test_vibration_validates_level_and_plays_rumble() {
     run(async {
         let rig = Rig::go2();
+        // Give dev_dir a valid HID name (virtual path so it works on Windows NTFS too).
+        rig.hw.lock().unwrap().dev_dir = Some(PathBuf::from("/fake/0003:17EF:61EB.0001"));
         rig.module.start(rig.op(Kind::Start).0).await.unwrap();
-        // Give dev_dir a valid HID name so device_ids() parses it.
-        let hid = rig._scratch.0.join("0003-17EF-61EB");
-        std::fs::create_dir_all(&hid).unwrap();
         let ff_node = rig._scratch.0.join("event0");
         std::fs::write(&ff_node, "").unwrap();
         rig.hw.lock().unwrap().ff_node = Some(ff_node);
@@ -519,7 +522,51 @@ fn test_vibration_validates_level_and_plays_rumble() {
         // Non-zero level with valid device_ids path plays rumble.
         rig.call("vibe_set_intensity", vec![json!(3), json!("0"), json!("0")])
             .await;
+        let res = rig.call("vibe_test_vibration", vec![json!(500)]).await;
+        assert_eq!(res["ok"], json!(true), "unexpected failure: {res}");
+        assert_eq!(rig.hw.lock().unwrap().rumble_calls.len(), 1);
+        assert_eq!(rig.hw.lock().unwrap().rumble_calls[0].0, 500);
         rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
-        let _ = Duration::from_secs(0);
+    });
+}
+
+#[test]
+fn restore_baseline_skips_defaults_when_pending_capture_fails() {
+    run(async {
+        let rig = Rig::go2();
+        // Controller reads fail from the start, so baseline stays {"pending": true} and we never wrote to it.
+        rig.hw.lock().unwrap().fail_reads = true;
+        let (op, _stop) = rig.op(Kind::Cleanup);
+        let worker = rig.module.worker();
+        let restored = worker.restore_baseline(&op).unwrap();
+        assert!(!restored);
+        assert!(
+            rig.hw.lock().unwrap().writes.is_empty(),
+            "must not overwrite untouched controller with DEFAULT_PROFILE"
+        );
+    });
+}
+
+#[test]
+fn drift_loop_survives_controller_maintenance_pause() {
+    run(async {
+        let rig = Rig::go2();
+        let (op, stop) = rig.op(Kind::Work);
+        let worker = rig.module.worker();
+        // Hold maintenance pause while wait_stop runs inside drift_loop.
+        assert!(rig.env.shared.pause());
+        let handle = tokio::task::spawn_local(async move { drift_loop(op, worker).await });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(
+            !handle.is_finished(),
+            "drift_loop must survive controller maintenance pause"
+        );
+        rig.env.shared.resume();
+        stop.request();
+        let res = tokio::time::timeout(Duration::from_secs(2), handle)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(res.unwrap_err().name(), STOPPED);
     });
 }
