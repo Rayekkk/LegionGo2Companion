@@ -149,6 +149,8 @@ pub(crate) fn drain_pipe<R: std::io::Read + Send + 'static>(
 pub(crate) fn run_cmd(bin: &str, args: &[&str], timeout: Duration) -> Result<CmdOut, Error> {
     let mut child = std::process::Command::new(bin)
         .args(args)
+        .env_remove("LD_LIBRARY_PATH")
+        .env_remove("LD_PRELOAD")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())

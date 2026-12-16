@@ -459,13 +459,22 @@ fn set_advanced_tdp_control_off_immediately_syncs_custom_limits() {
         assert_eq!(applied["ok"], json!(true));
         assert_eq!(st.lock().unwrap().wmi_current, (18, 25, 30));
 
-        // Turning advanced_tdp_control off immediately applies 18/18/18 W to hardware.
+        // Turning advanced_tdp_control off applies derived (spl, spl+10W, spl+15W) = (18, 28, 33)
+        // without destroying the saved custom sppt/fppt.
         let res = module
             .call(o.clone(), "set_advanced_tdp_control", vec![json!(false)])
             .await
             .unwrap();
         assert_eq!(res["ok"], json!(true));
-        assert_eq!(st.lock().unwrap().wmi_current, (18, 18, 18));
+        assert_eq!(st.lock().unwrap().wmi_current, (18, 28, 33));
+
+        // Re-enabling advanced_tdp_control restores the saved custom (18, 25, 30).
+        let res = module
+            .call(o.clone(), "set_advanced_tdp_control", vec![json!(true)])
+            .await
+            .unwrap();
+        assert_eq!(res["ok"], json!(true));
+        assert_eq!(st.lock().unwrap().wmi_current, (18, 25, 30));
 
         module.unload(o).await.unwrap();
     });
@@ -516,4 +525,8 @@ fn pure_helpers_match_2_5_0_vectors() {
         let exp = case["out"].as_str().map(str::to_owned);
         assert_eq!(got, exp, "epp({:?})", case["raw"]);
     }
+    let bad = parse_ryzenadj_output(
+        "| STAPM LIMIT | nan | stapm-limit |\n| PPT LIMIT FAST | inf | fast-limit |\n",
+    );
+    assert!(bad.is_empty(), "NaN/inf must be ignored: {bad:?}");
 }

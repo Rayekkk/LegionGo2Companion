@@ -914,45 +914,54 @@ impl Worker {
                 return (false, down.stderr);
             }
         }
-        let owned_iface;
-        let iface = match bound_iface {
-            Some(i) => i,
-            None => match self.wifi_interface() {
-                Some(i) => {
-                    owned_iface = i;
-                    &owned_iface
-                }
-                None => {
-                    return (
-                        false,
-                        "WiFi device did not become ready before timeout.".into(),
-                    );
-                }
-            },
-        };
-        let up = self.hw.run_cmd(
-            &["/usr/bin/nmcli", "con", "up", "uuid", uuid, "ifname", iface],
-            Duration::from_secs(15),
-            false,
-        );
-        if up.success
-            && self.profile_is_active(uuid, Some(iface))
-            && self.link_frequency(Some(iface)).is_some()
-        {
-            return (true, String::new());
-        }
-        // Fallback: check if iwd autoconnected it.
-        if self.profile_is_active(uuid, Some(iface)) && self.link_frequency(Some(iface)).is_some() {
-            return (true, String::new());
-        }
-        (
-            false,
-            if up.stderr.is_empty() {
+        let mut last_err = String::new();
+        let max_attempts = if !cycle { 4 } else { 2 };
+        for attempt in 0..max_attempts {
+            let owned_iface;
+            let iface = match bound_iface {
+                Some(i) => i,
+                None => match self.wifi_interface() {
+                    Some(i) => {
+                        owned_iface = i;
+                        &owned_iface
+                    }
+                    None => {
+                        last_err = "WiFi device did not become ready before timeout.".into();
+                        if attempt + 1 < max_attempts {
+                            std::thread::sleep(Duration::from_millis(50));
+                            continue;
+                        }
+                        return (false, last_err);
+                    }
+                },
+            };
+            let up = self.hw.run_cmd(
+                &["/usr/bin/nmcli", "con", "up", "uuid", uuid, "ifname", iface],
+                Duration::from_secs(15),
+                false,
+            );
+            if up.success
+                && self.profile_is_active(uuid, Some(iface))
+                && self.link_frequency(Some(iface)).is_some()
+            {
+                return (true, String::new());
+            }
+            // Fallback: check if iwd autoconnected it.
+            if self.profile_is_active(uuid, Some(iface))
+                && self.link_frequency(Some(iface)).is_some()
+            {
+                return (true, String::new());
+            }
+            last_err = if up.stderr.is_empty() {
                 "The requested WiFi profile did not obtain a radio link before timeout.".into()
             } else {
                 up.stderr
-            },
-        )
+            };
+            if attempt + 1 < max_attempts {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        (false, last_err)
     }
 
     fn restore_transaction(
@@ -977,6 +986,7 @@ impl Worker {
             .unwrap_or_default();
         let backend = self.current_backend(root);
 
+        let mut iwd_restarted = false;
         if let Some(iwd_m) = mutations.get("iwd").and_then(Value::as_object)
             && iwd_m.get("planned") == Some(&Value::Bool(true))
         {
@@ -1003,6 +1013,8 @@ impl Worker {
                             let (ok, err) = self.restart_selected_iwd(root);
                             if !ok {
                                 conflicts.push(format!("iwd restart failed: {err}"));
+                            } else {
+                                iwd_restarted = true;
                             }
                         }
                     }
@@ -1058,12 +1070,36 @@ impl Worker {
             }
         }
 
+        if conflicts.is_empty()
+            && !uuid.is_empty()
+            && profile.get("was_active") == Some(&Value::Bool(true))
+        {
+            let (rok, rerr) = self.reconnect_profile(root, uuid, !iwd_restarted, None);
+            if !rok && !rerr.is_empty() {
+                conflicts.push(format!("WiFi reconnect after rollback failed: {rerr}"));
+            }
+        }
+
         if conflicts.is_empty() {
             if let Some(e) = env
                 && let Some(before_fields) =
                     journal.get("settings_before").and_then(Value::as_object)
             {
                 let _ = self.save_settings_fields(e, before_fields);
+            } else if env.is_none()
+                && let Some(sf) = journal.get("settings_file").and_then(Value::as_str)
+                && !sf.is_empty()
+                && let Some(before_fields) =
+                    journal.get("settings_before").and_then(Value::as_object)
+                && let Ok(Some(raw)) = self.hw.read_text(root, sf)
+                && let Ok(mut parsed) = serde_json::from_str::<Map<String, Value>>(&raw)
+            {
+                for (k, v) in before_fields {
+                    parsed.insert(k.clone(), v.clone());
+                }
+                if let Ok(text) = serde_json::to_string_pretty(&Value::Object(parsed)) {
+                    let _ = self.hw.write_text(root, sf, &text, 0o600);
+                }
             }
             if let Some(obj) = journal.as_object_mut() {
                 obj.insert("phase".into(), json!("rolled_back"));
@@ -1208,7 +1244,7 @@ impl Worker {
                 for line in res.stdout.lines() {
                     let fields = nmcli_fields(line);
                     if fields.len() == 3
-                        && decode_escaped_ssid(&fields[1]).as_deref() == Some(ssid.as_str())
+                        && fields[1] == ssid
                         && let Some(f) = parse_mhz(&fields[0])
                     {
                         if (2400..2500).contains(&f) {
@@ -1318,11 +1354,17 @@ impl Worker {
             .get("device_family")
             .and_then(Value::as_str)
             .unwrap_or("unknown");
+        let journal_unreadable = journal.is_none()
+            && self
+                .hw
+                .read_text(&env.root, &jpath)
+                .map_or(true, |o| o.is_some());
         let restore_avail = matches!(backend.as_str(), "iwd" | "wpa_supplicant")
             && is_supported_family(fam)
             && drv == "mt7921e"
             && (saved_policy != BAND_POLICY_OFF || journal.is_some())
-            && trans_err.is_empty();
+            && trans_err.is_empty()
+            && !journal_unreadable;
         live.insert("band_policy_restore_available".into(), json!(restore_avail));
 
         if !ownership_err.is_empty() {
@@ -1556,6 +1598,13 @@ impl Worker {
             ));
         }
         if is_iwd_policy(mode) {
+            if !is_iwd_policy(&current_mode) && iwd_before.modifier_present {
+                return Ok(refusal(
+                    "external_iwd_setting",
+                    "An existing BandModifier2_4GHz setting in /etc/iwd/main.conf is managed outside Legion Go 2 Companion.",
+                    Map::new(),
+                ));
+            }
             if let Some(err) = iwd_before
                 .band_modifier_error("five")
                 .or_else(|| iwd_before.band_modifier_error("six"))
@@ -1569,6 +1618,18 @@ impl Worker {
                 }
             }
         }
+        if current_mode == BAND_POLICY_SIX_ONLY
+            && mode != BAND_POLICY_SIX_ONLY
+            && !profile_uuid.is_empty()
+            && active_uuid.as_deref() != Some(profile_uuid.as_str())
+            && !self.nm_profile_gone(&profile_uuid)
+        {
+            return Ok(refusal(
+                "managed_profile_not_active",
+                "Reconnect to the managed 6 GHz WiFi network before changing its band policy.",
+                Map::new(),
+            ));
+        }
 
         let band_before = if !profile_uuid.is_empty()
             && (mode == BAND_POLICY_SIX_ONLY || current_mode == BAND_POLICY_SIX_ONLY)
@@ -1580,6 +1641,31 @@ impl Worker {
                     format!("The WiFi profile could not be read: {err}"),
                     Map::new(),
                 ));
+            }
+            if mode == BAND_POLICY_SIX_ONLY && current_mode != BAND_POLICY_SIX_ONLY {
+                if !b.is_empty() {
+                    return Ok(refusal(
+                        "external_nm_band",
+                        "This WiFi profile already has a custom band configured outside Legion Go 2 Companion.",
+                        Map::new(),
+                    ));
+                }
+                let (bssid, bok, _) = self.nmcli_get(&profile_uuid, "802-11-wireless.bssid");
+                if bok && !bssid.is_empty() {
+                    return Ok(refusal(
+                        "external_nm_bssid",
+                        "This WiFi profile already pins a specific BSSID outside Legion Go 2 Companion.",
+                        Map::new(),
+                    ));
+                }
+                let (chan, cok, _) = self.nmcli_get(&profile_uuid, "802-11-wireless.channel");
+                if cok && !chan.is_empty() && chan != "0" {
+                    return Ok(refusal(
+                        "external_nm_channel",
+                        "This WiFi profile already pins a specific channel outside Legion Go 2 Companion.",
+                        Map::new(),
+                    ));
+                }
             }
             b
         } else {
@@ -1629,18 +1715,26 @@ impl Worker {
         let unit = format!(
             "{BAND_POLICY_ROLLBACK_UNIT_PREFIX}-{}-{}",
             std::process::id(),
-            unix_now()
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis())
         );
         let settings_before = json!({
             "band_policy": current_mode,
             "band_policy_state": state,
         });
+        let settings_file = env
+            .settings
+            .join("wifi_settings.json")
+            .to_string_lossy()
+            .into_owned();
         let mut journal = json!({
             "schema": 1,
             "operation_id": unit,
             "phase": "pending",
             "created_at": unix_now(),
             "rollback_unit": unit,
+            "settings_file": settings_file,
             "settings_before": settings_before,
             "mode_before": current_mode,
             "mode_target": mode,
@@ -1741,13 +1835,22 @@ impl Worker {
                 }
                 reconnected = ok;
             }
-            let freq = self.link_frequency(iface.as_deref());
-            if mode == BAND_POLICY_SIX_ONLY && !freq.is_some_and(|f| (5925..7125).contains(&f)) {
-                return Err(wifi_err(
-                    "WiFi did not reconnect on the requested band before timeout.",
-                ));
+            let mut freq = self.link_frequency(iface.as_deref());
+            let want_band = |f: Option<u32>| match mode {
+                BAND_POLICY_SIX_ONLY => f.is_some_and(|v| (5925..7125).contains(&v)),
+                BAND_POLICY_STRICT_HIGH => f.is_some_and(|v| (4900..7125).contains(&v)),
+                _ => true,
+            };
+            if !want_band(freq) {
+                for _ in 0..4 {
+                    std::thread::sleep(Duration::from_millis(50));
+                    freq = self.link_frequency(iface.as_deref());
+                    if want_band(freq) {
+                        break;
+                    }
+                }
             }
-            if mode == BAND_POLICY_STRICT_HIGH && !freq.is_some_and(|f| (4900..7125).contains(&f)) {
+            if !want_band(freq) {
                 return Err(wifi_err(
                     "WiFi did not reconnect on the requested band before timeout.",
                 ));
@@ -1781,6 +1884,11 @@ impl Worker {
                 let mut fields = Map::new();
                 fields.insert("band_policy".into(), json!(mode));
                 fields.insert("band_policy_state".into(), next_state);
+                if let Some(obj) = journal.as_object_mut() {
+                    obj.insert("phase".into(), json!("verified"));
+                    obj.insert("settings_after".into(), Value::Object(fields.clone()));
+                }
+                let _ = self.save_journal(&env.root, &journal, &jpath);
                 self.save_settings_fields(env, &fields)?;
                 self.cancel_rollback(&journal);
                 let _ = self.hw.remove_file(&env.root, &jpath);
@@ -1838,6 +1946,13 @@ impl Worker {
             .get("band_policy")
             .and_then(Value::as_str)
             .unwrap_or(BAND_POLICY_OFF);
+        if target_band == "six" && backend != "wpa_supplicant" {
+            return Ok(refusal(
+                "six_ghz_unsupported",
+                "6 GHz reconnect requires wpa_supplicant.",
+                Map::new(),
+            ));
+        }
         if !((mode == BAND_POLICY_HIGH_ONLY && backend == "iwd")
             || (mode == BAND_POLICY_OFF && backend == "wpa_supplicant"))
         {
@@ -1856,6 +1971,22 @@ impl Worker {
                 Map::new(),
             ));
         };
+        let (cur_bssid, bok, _) = self.nmcli_get(&uuid, "802-11-wireless.bssid");
+        if bok && !cur_bssid.is_empty() {
+            return Ok(refusal(
+                "external_nm_bssid",
+                "This WiFi profile pins a specific BSSID; clear it before automatic band reconnect.",
+                Map::new(),
+            ));
+        }
+        let (cur_band, band_ok, _) = self.nmcli_get(&uuid, "802-11-wireless.band");
+        if band_ok && !cur_band.is_empty() {
+            return Ok(refusal(
+                "external_nm_band",
+                "This WiFi profile has a custom band configured; clear it before automatic band reconnect.",
+                Map::new(),
+            ));
+        }
         let min_freq = if target_band == "six" {
             5925u32
         } else {
@@ -1921,8 +2052,15 @@ impl Worker {
         let unit = format!(
             "{BAND_POLICY_ROLLBACK_UNIT_PREFIX}-manual-{}-{}",
             std::process::id(),
-            unix_now()
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis())
         );
+        let settings_file = env
+            .settings
+            .join("wifi_settings.json")
+            .to_string_lossy()
+            .into_owned();
         let mut journal = json!({
             "schema": 1,
             "operation_id": unit,
@@ -1930,6 +2068,7 @@ impl Worker {
             "phase": "pending",
             "created_at": unix_now(),
             "rollback_unit": unit,
+            "settings_file": settings_file,
             "settings_before": {"band_policy": mode, "band_policy_state": settings.get("band_policy_state").cloned().unwrap_or(json!({}))},
             "profile_before": {"uuid": uuid, "band": "", "bssid": "", "was_active": true},
             "mutations": {"nm_bssid": {"planned": true, "expected": selected.bssid, "applied": false}},
@@ -2030,50 +2169,74 @@ impl Worker {
     }
     /// Perform a single high-band discovery pass when stuck on 2.4 GHz (or after resume):
     /// scan for 5/6 GHz BSSs on the active SSID and trigger an iwd/NM reselect if one is visible.
-    fn attempt_high_band_reselect(&self, _env: &Env) -> bool {
+    fn attempt_high_band_reselect(&self, env: &Env) -> bool {
         let Ok(_gate) = self.gate.try_lock() else {
             return false;
         };
+        let Ok(_flock) = self.hw.acquire_lock(&env.root, true) else {
+            return false;
+        };
+        let jpath = journal_path_for(&env.root);
+        if self.load_journal(&env.root, &jpath).is_some() {
+            return false;
+        }
         let Some(iface) = self.wifi_interface() else {
             return false;
         };
         let Some(uuid) = self.active_connection_uuid(Some(&iface), true) else {
             return false;
         };
+        if !self.iwd_profile_conflict(&uuid, false).is_empty() {
+            return false;
+        }
+        let (cur_bssid, bok, _) = self.nmcli_get(&uuid, "802-11-wireless.bssid");
+        if bok && !cur_bssid.is_empty() {
+            return false;
+        }
+        let (cur_band, band_ok, _) = self.nmcli_get(&uuid, "802-11-wireless.band");
+        if band_ok && !cur_band.is_empty() {
+            return false;
+        }
         let Some(ssid) = self.profile_ssid(&uuid) else {
             return false;
         };
-        let _ = self.hw.run_cmd(
-            &["/usr/bin/iw", "dev", &iface, "scan", "ssid", &ssid],
-            Duration::from_secs(10),
-            false,
-        );
-        let dump = self.hw.run_cmd(
-            &["/usr/bin/iw", "dev", &iface, "scan", "dump"],
-            Duration::from_secs(5),
-            true,
-        );
-        if !dump.success {
-            return false;
-        }
-        let has_high = iw_scan_bss(&dump.stdout, &ssid)
-            .into_iter()
-            .any(|b| b.frequency.is_some_and(|f| f >= 5000));
-        if !has_high {
-            return false;
-        }
-        let up = self.hw.run_cmd(
-            &["/usr/bin/nmcli", "connection", "up", "uuid", &uuid],
-            Duration::from_secs(15),
-            false,
-        );
-        up.success
+        self.lock().high_band_pending = true;
+        let ok = (|| {
+            let _ = self.hw.run_cmd(
+                &["/usr/bin/iw", "dev", &iface, "scan", "ssid", &ssid],
+                Duration::from_secs(10),
+                false,
+            );
+            let dump = self.hw.run_cmd(
+                &["/usr/bin/iw", "dev", &iface, "scan", "dump"],
+                Duration::from_secs(5),
+                true,
+            );
+            if !dump.success {
+                return false;
+            }
+            let has_high = iw_scan_bss(&dump.stdout, &ssid)
+                .into_iter()
+                .any(|b| b.frequency.is_some_and(|f| f >= 5000));
+            if !has_high {
+                return false;
+            }
+            let up = self.hw.run_cmd(
+                &["/usr/bin/nmcli", "connection", "up", "uuid", &uuid],
+                Duration::from_secs(15),
+                false,
+            );
+            up.success
+        })();
+        self.lock().high_band_pending = false;
+        ok
     }
 }
 
 async fn high_band_monitor(op: Op, worker: Worker) -> Result<(), Error> {
     let mut resume = ResumeWatch::new(&op.env.clock);
     let mut last_reselect: Option<Duration> = None;
+    let mut attempts: u32 = 0;
     loop {
         let w = worker.clone();
         let enabled = op
@@ -2084,6 +2247,9 @@ async fn high_band_monitor(op: Op, worker: Worker) -> Result<(), Error> {
             return Ok(());
         }
         let woke = resume.resumed();
+        if woke {
+            attempts = 0;
+        }
         let w = worker.clone();
         let backend = op
             .blocking(move |op| Ok(w.current_backend(&op.env.root)))
@@ -2100,11 +2266,15 @@ async fn high_band_monitor(op: Op, worker: Worker) -> Result<(), Error> {
             .await
             .ok()
             .flatten();
+        if freq.is_some_and(|f| f >= 5000) {
+            attempts = 0;
+        }
         let now = op.env.clock.now();
         let cooldown_ok =
             last_reselect.is_none_or(|t| now.saturating_sub(t) >= HIGH_BAND_IDLE_INTERVAL);
-        if freq.is_some_and(|f| f < 5000) && (woke || cooldown_ok) {
+        if freq.is_some_and(|f| f < 5000) && attempts < 3 && (woke || cooldown_ok) {
             last_reselect = Some(now);
+            attempts += 1;
             let w = worker.clone();
             let _ = op
                 .blocking(move |op| Ok(w.attempt_high_band_reselect(&op.env)))

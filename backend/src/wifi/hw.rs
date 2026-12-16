@@ -95,6 +95,8 @@ fn run_sys_cmd(cmd: &[&str], timeout: Duration, preserve_stdout: bool) -> CmdRes
     };
     let mut c = Command::new(bin);
     c.args(args)
+        .env_remove("LD_LIBRARY_PATH")
+        .env_remove("LD_PRELOAD")
         // WIFI 3: C.UTF-8 keeps ASCII tool messages while preserving UTF-8 SSIDs intact.
         .env("LC_ALL", "C.UTF-8")
         .stdin(Stdio::null())
@@ -129,16 +131,16 @@ fn run_sys_cmd(cmd: &[&str], timeout: Duration, preserve_stdout: bool) -> CmdRes
             Ok(None) if std::time::Instant::now() >= deadline => {
                 let _ = child.kill();
                 let _ = child.wait();
-                let _ = out_reader.join();
-                let _ = err_reader.join();
+                drop(out_reader);
+                drop(err_reader);
                 return CmdResult::fail("Command timed out");
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(15)),
             Err(e) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                let _ = out_reader.join();
-                let _ = err_reader.join();
+                drop(out_reader);
+                drop(err_reader);
                 return CmdResult::fail(e.to_string());
             }
         }
@@ -146,24 +148,50 @@ fn run_sys_cmd(cmd: &[&str], timeout: Duration, preserve_stdout: bool) -> CmdRes
 }
 
 fn read_bounded_regular(path: &Path) -> Result<Option<String>, Error> {
-    let meta = match fs::symlink_metadata(path) {
-        Ok(m) => m,
+    use std::io::Read;
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(
+            (nix::fcntl::OFlag::O_NOFOLLOW
+                | nix::fcntl::OFlag::O_NONBLOCK
+                | nix::fcntl::OFlag::O_CLOEXEC)
+                .bits(),
+        );
+    }
+    let mut file = match opts.open(path) {
+        Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        #[cfg(unix)]
+        Err(e) if e.raw_os_error() == Some(nix::errno::Errno::ELOOP as i32) => {
+            return Err(Error::new(
+                "UnsafeSettingsPath",
+                format!("path is not a regular file: {}", path.display()),
+            ));
+        }
         Err(e) => return Err(Error::from(e)),
     };
-    if meta.file_type().is_symlink() || !meta.is_file() {
+    let meta = file.metadata()?;
+    if !meta.is_file() {
         return Err(Error::new(
             "UnsafeSettingsPath",
             format!("path is not a regular file: {}", path.display()),
         ));
     }
-    if meta.len() as usize > MAX_FILE_BYTES {
+    let mut raw = Vec::new();
+    file.by_ref()
+        .take(MAX_FILE_BYTES as u64 + 1)
+        .read_to_end(&mut raw)?;
+    if raw.len() > MAX_FILE_BYTES {
         return Err(Error::new(
             "ValueError",
             format!("file exceeds the {MAX_FILE_BYTES}-byte safety limit"),
         ));
     }
-    let text = fs::read_to_string(path)?;
+    let text = String::from_utf8(raw)
+        .map_err(|_| Error::new("UnicodeDecodeError", "file is not valid UTF-8"))?;
     Ok(Some(text))
 }
 
@@ -360,10 +388,21 @@ impl WifiHw for RealHw {
         let lock_path = root.path(BAND_POLICY_LOCK_FILE);
         #[cfg(unix)]
         {
-            use nix::fcntl::{Flock, FlockArg};
+            use nix::fcntl::{Flock, FlockArg, OFlag};
+            use nix::sys::stat::Mode;
+            use std::os::unix::fs::OpenOptionsExt;
+            let dir_fd = nix::fcntl::open(
+                &dir,
+                OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+                Mode::empty(),
+            )
+            .map_err(|e| Error::os(Some(e as i32), &format!("lock dir unsafe: {e}")))?;
+            let _ = nix::sys::stat::fchmod(&dir_fd, Mode::from_bits_truncate(0o700));
             let file = fs::OpenOptions::new()
                 .create(true)
                 .append(true)
+                .mode(0o600)
+                .custom_flags((OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC).bits())
                 .open(&lock_path)?;
             let arg = if nonblocking {
                 FlockArg::LockExclusiveNonblock
@@ -419,6 +458,19 @@ impl WifiHw for RealHw {
 }
 
 pub(crate) fn journal_path_for(root: &Root) -> String {
-    let _ = fs::create_dir_all(root.path(BAND_POLICY_STATE_DIR));
+    let dir = root.path(BAND_POLICY_STATE_DIR);
+    let _ = fs::create_dir_all(&dir);
+    #[cfg(unix)]
+    {
+        use nix::fcntl::OFlag;
+        use nix::sys::stat::Mode;
+        if let Ok(fd) = nix::fcntl::open(
+            &dir,
+            OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+            Mode::empty(),
+        ) {
+            let _ = nix::sys::stat::fchmod(&fd, Mode::from_bits_truncate(0o700));
+        }
+    }
     BAND_POLICY_JOURNAL_FILE.to_owned()
 }

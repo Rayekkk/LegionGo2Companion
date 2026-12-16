@@ -217,6 +217,9 @@ pub(crate) fn parse_ryzenadj_output(text: &str) -> BTreeMap<String, f64> {
         let Ok(val) = parts[2].trim().parse::<f64>() else {
             continue;
         };
+        if !val.is_finite() {
+            continue;
+        }
         if name.contains("STAPM") && name.contains("LIMIT") {
             values.insert("spl_limit".into(), val);
         } else if name.contains("STAPM") && name.contains("VALUE") {

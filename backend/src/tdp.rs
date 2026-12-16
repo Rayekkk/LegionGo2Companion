@@ -284,6 +284,8 @@ impl Worker {
             Err(exc) => {
                 if let Some((spl, sppt, fppt)) = prev_applied {
                     let _ = self.apply_limits_with_cpu(op, prev_state, spl, sppt, fppt, None);
+                } else {
+                    let _ = self.restore_defaults_locked(op);
                 }
                 Err(exc)
             }
@@ -890,7 +892,10 @@ impl Worker {
 
     fn apply_saved_cpu_power(&self, op: &Op, state: &Map<String, Value>) -> Vec<String> {
         let supported = self.lock().supported_model();
-        let (boost, epp) = self.effective_cpu_for_running(&op.env, state);
+        let (boost, epp) = self.effective_cpu_for_running(op, state);
+        if boost.is_some() || epp.is_some() {
+            self.capture_baseline(op);
+        }
         let mut errors = Vec::new();
         if let Some(b) = boost {
             let out =
@@ -910,9 +915,10 @@ impl Worker {
 
     fn effective_cpu_for_running(
         &self,
-        env: &Env,
+        op: &Op,
         state: &Map<String, Value>,
     ) -> (Option<bool>, Option<String>) {
+        let env = &op.env;
         let mut boost = state.get(FIELD_CPU_BOOST).and_then(Value::as_bool);
         let mut epp = canonical_epp_syntax(state.get(FIELD_EPP));
         if state
@@ -925,8 +931,9 @@ impl Worker {
                 && let Ok(profiles) = self.load_profiles(env)
                 && let Some(p) = profiles.get(&app).and_then(Value::as_object)
             {
-                let ac = p.get("ac_separate") == Some(&Value::Bool(true))
-                    && self.lock().current_ac_online;
+                let ac_online = self.hw.read_ac_online(op);
+                self.lock().current_ac_online = ac_online;
+                let ac = p.get("ac_separate") == Some(&Value::Bool(true)) && ac_online;
                 let (pb, pe) = effective_cpu_values(state, Some(p), ac);
                 boost = pb;
                 epp = pe;
@@ -1484,8 +1491,15 @@ impl Worker {
         let prev_state = state.clone();
         let prev_profiles = profiles.clone();
 
+        let ac_online = self.hw.read_ac_online(op);
+        self.lock().current_ac_online = ac_online;
+
         if !app.is_empty() {
-            self.prepare_cpu_profile(op, &mut state, &mut profiles, app, Some(field))?;
+            if let Err(exc) =
+                self.prepare_cpu_profile(op, &mut state, &mut profiles, app, Some(field))
+            {
+                return self.cpu_scoped_status(&op.env, app, ac_profile, Some(false), &shown(&exc));
+            }
             let p = profiles
                 .get_mut(app)
                 .and_then(Value::as_object_mut)
@@ -1500,7 +1514,6 @@ impl Worker {
             state.insert(field.to_owned(), canonical_val.clone());
         }
 
-        let ac_online = self.hw.read_ac_online(op);
         let enabled = state
             .get("enabled")
             .and_then(Value::as_bool)
@@ -1522,7 +1535,9 @@ impl Worker {
         if !app.is_empty() {
             writes.push((SETTINGS_KEY_GAME_PROFILES, Value::Object(profiles.clone())));
         }
-        self.write_keys(&op.env, &writes)?;
+        if let Err(exc) = self.write_keys(&op.env, &writes) {
+            return self.cpu_scoped_status(&op.env, app, ac_profile, Some(false), &shown(&exc));
+        }
 
         if active {
             self.capture_baseline(op);
@@ -1800,11 +1815,16 @@ async fn enforce_loop(op: Op, worker: Worker) -> Result<(), Error> {
         {
             Ok(Some(ac)) => {
                 (op.env.emit)("power_source", json!({"ac": ac}));
-                // Re-assert power limits across the firmware's AC-plug settle window (0.5, 1.5, 3.0, 6.0 s).
+                // Re-check drift across the firmware's AC-plug settle window (0.5, 1.5, 3.0, 6.0 s)
+                // without forcing redundant WMI bounces or dropping subsequent AC transitions.
                 for gap in AC_SETTLE_GAPS {
                     op.sleep(gap).await?;
                     let w = worker.clone();
-                    let _ = op.blocking(move |op| w.enforce_pass_sync(op, true)).await;
+                    if let Ok(Some(next_ac)) =
+                        op.blocking(move |op| w.enforce_pass_sync(op, false)).await
+                    {
+                        (op.env.emit)("power_source", json!({"ac": next_ac}));
+                    }
                 }
             }
             Ok(None) => {}
@@ -2029,7 +2049,11 @@ impl Module for Tdp {
                             Ok(false) => Ok(fail("Verified RyzenAdj is unavailable", None)),
                             Err(exc) => {
                                 let msg = shown(&exc);
-                                worker.lock().helper_error = msg.clone();
+                                let mut g = worker.lock();
+                                g.helper_error = msg.clone();
+                                if msg.contains(presets::RYZENADJ_UNSUPPORTED_CPU) {
+                                    g.ryzenadj_unsupported = true;
+                                }
                                 Ok(fail(msg, None))
                             }
                         }
@@ -2057,14 +2081,19 @@ impl Module for Tdp {
                                     ));
                                 }
                                 Err(exc) => {
+                                    let msg = shown(&exc);
+                                    if msg.contains(presets::RYZENADJ_UNSUPPORTED_CPU) {
+                                        worker.lock().ryzenadj_unsupported = true;
+                                    }
                                     return Ok(fail(
-                                        format!("Extras needs the verified RyzenAdj helper: {}", shown(&exc)),
+                                        format!("Extras needs the verified RyzenAdj helper: {msg}"),
                                         None,
                                     ));
                                 }
                             }
                         }
                         let mut s = worker.load_settings(&op.env)?;
+                        let prev_state = s.clone();
                         let mut profiles = worker.load_profiles(&op.env)?;
                         if enabled {
                             s.insert("extras_unlocked".into(), json!(true));
@@ -2103,7 +2132,6 @@ impl Module for Tdp {
                         } else {
                             worker.global_triplet(op, &s, ac)
                         };
-                        let prev_state = s.clone();
                         let prev_applied = worker.lock().applied_mw;
                         if s.get("enabled") == Some(&Value::Bool(true)) {
                             let (res, _) = worker.apply_limits_with_cpu(op, &s, target.0, target.1, target.2, None);
@@ -2135,28 +2163,29 @@ impl Module for Tdp {
                     op.blocking(move |op| {
                         let _guard = worker.mutation_lock.lock().unwrap_or_else(|e| e.into_inner());
                         let mut state = worker.load_settings(&op.env)?;
+                        let profiles = worker.load_profiles(&op.env)?;
                         let prev_state = state.clone();
                         let prev_applied = worker.lock().applied_mw;
                         state.insert("advanced_tdp_control".into(), json!(enabled));
-                        if !enabled
-                            && state.get("enabled") == Some(&Value::Bool(true))
-                            && state.get("active_preset").and_then(Value::as_str) == Some("custom")
-                        {
-                            let spl = state.get("spl").and_then(Value::as_i64).unwrap_or(16_000);
-                            let ceilings = worker.allowed_ceilings_mw(op, &state);
-                            let target = worker.clamp_with_caps(spl, spl, spl, ceilings);
-                            state.insert("spl".into(), json!(target.0));
-                            state.insert("sppt".into(), json!(target.1));
-                            state.insert("fppt".into(), json!(target.2));
-                            state.insert("active_spl".into(), json!(target.0));
-                            state.insert("active_sppt".into(), json!(target.1));
-                            state.insert("active_fppt".into(), json!(target.2));
+                        if state.get("enabled") == Some(&Value::Bool(true)) {
+                            let app = worker.running_appid(&op.env);
+                            let ac = worker.hw.read_ac_online(op);
+                            let target = if !app.is_empty()
+                                && let Some(p) = profiles.get(&app).and_then(Value::as_object)
+                            {
+                                worker.profile_target(op, &state, p, ac)
+                            } else {
+                                worker.global_triplet(op, &state, ac)
+                            };
                             let (res, _) = worker.apply_limits_with_cpu(
                                 op, &state, target.0, target.1, target.2, None,
                             );
                             if !res.success {
                                 return Ok(answer(&res, None));
                             }
+                            state.insert("active_spl".into(), json!(target.0));
+                            state.insert("active_sppt".into(), json!(target.1));
+                            state.insert("active_fppt".into(), json!(target.2));
                         }
                         worker.write_keys_or_rollback(
                             op,
@@ -2275,10 +2304,15 @@ impl Module for Tdp {
                         let mut g = worker.lock();
                         g.frontend_appid = norm.clone();
                         g.frontend_appid_at = Some(op.env.clock.now());
-                        g.ready && norm != g.current_game_id
+                        let effective = if norm == "0" { "" } else { norm.as_str() };
+                        g.ready && effective != g.current_game_id
                     };
-                    if need_pass {
-                        let _ = op.blocking(move |op| worker.enforce_pass_sync(op, false)).await;
+                    if need_pass
+                        && let Ok(Some(ac)) = op
+                            .blocking(move |op| worker.enforce_pass_sync(op, false))
+                            .await
+                    {
+                        (op.env.emit)("power_source", json!({"ac": ac}));
                     }
                     Ok(ok(None))
                 }
@@ -2595,11 +2629,19 @@ impl Module for Tdp {
                         if !preset_name.is_empty() {
                             p.insert("ac_preset".into(), json!(preset_name));
                         }
+                        let prev_state = state.clone();
+                        let prev_applied = worker.lock().applied_mw;
                         if !stored && worker.hw.read_ac_online(op) {
                             let want = if ac_sep {
                                 ac
                             } else {
-                                worker.profile_target(op, &state, p, false)
+                                let p_spl = p.get("spl").and_then(Value::as_i64).unwrap_or(16_000);
+                                let p_sppt = p.get("sppt").and_then(Value::as_i64).unwrap_or(25_000);
+                                let p_fppt = p.get("fppt").and_then(Value::as_i64).unwrap_or(30_000);
+                                let p_preset = p.get("preset").and_then(Value::as_str).unwrap_or("");
+                                worker.target_for_preset(
+                                    &state, p_spl, p_sppt, p_fppt, p_preset, ceilings,
+                                )
                             };
                             let (res, _) = worker.apply_limits_with_cpu(op, &state, want.0, want.1, want.2, None);
                             if !res.success {
@@ -2609,12 +2651,14 @@ impl Module for Tdp {
                             state.insert("active_sppt".into(), json!(want.1));
                             state.insert("active_fppt".into(), json!(want.2));
                         }
-                        worker.write_keys(
-                            &op.env,
+                        worker.write_keys_or_rollback(
+                            op,
                             &[
                                 (SETTINGS_KEY_SETTINGS, Value::Object(state)),
                                 (SETTINGS_KEY_GAME_PROFILES, Value::Object(profiles)),
                             ],
+                            &prev_state,
+                            prev_applied,
                         )?;
                         Ok(ok(None))
                     })
@@ -2631,6 +2675,8 @@ impl Module for Tdp {
                         profiles.remove(&id);
                         inactive.remove(&id);
                         let mut state = worker.load_settings(&op.env)?;
+                        let prev_state = state.clone();
+                        let prev_applied = worker.lock().applied_mw;
                         if state.get("enabled") == Some(&Value::Bool(true))
                             && worker.running_appid(&op.env) == id
                         {
@@ -2644,13 +2690,15 @@ impl Module for Tdp {
                             state.insert("active_sppt".into(), json!(target.1));
                             state.insert("active_fppt".into(), json!(target.2));
                         }
-                        worker.write_keys(
-                            &op.env,
+                        worker.write_keys_or_rollback(
+                            op,
                             &[
                                 (SETTINGS_KEY_SETTINGS, Value::Object(state)),
                                 (SETTINGS_KEY_GAME_PROFILES, Value::Object(profiles)),
                                 (SETTINGS_KEY_INACTIVE_PROFILES, Value::Object(inactive)),
                             ],
+                            &prev_state,
+                            prev_applied,
                         )?;
                         Ok(ok(None))
                     })
@@ -2666,6 +2714,8 @@ impl Module for Tdp {
                     op.blocking(move |op| {
                         let _guard = worker.mutation_lock.lock().unwrap_or_else(|e| e.into_inner());
                         let mut state = worker.load_settings(&op.env)?;
+                        let prev_state = state.clone();
+                        let prev_applied = worker.lock().applied_mw;
                         let mut profiles = worker.load_profiles(&op.env)?;
                         let mut inactive = worker.load_inactive_profiles(&op.env)?;
                         if !active {
@@ -2706,13 +2756,15 @@ impl Module for Tdp {
                             state.insert("active_sppt".into(), json!(target.1));
                             state.insert("active_fppt".into(), json!(target.2));
                         }
-                        worker.write_keys(
-                            &op.env,
+                        worker.write_keys_or_rollback(
+                            op,
                             &[
                                 (SETTINGS_KEY_SETTINGS, Value::Object(state)),
                                 (SETTINGS_KEY_GAME_PROFILES, Value::Object(profiles)),
                                 (SETTINGS_KEY_INACTIVE_PROFILES, Value::Object(inactive)),
                             ],
+                            &prev_state,
+                            prev_applied,
                         )?;
                         Ok(ok(None))
                     })
