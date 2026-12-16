@@ -72,6 +72,10 @@ impl ImuStatus {
 
 pub(crate) trait PacketReader: Send {
     fn read_packet(&mut self, timeout: Duration) -> Result<Option<Vec<u8>>, Error>;
+    #[cfg(unix)]
+    fn borrowed_fd(&self) -> Option<std::os::fd::BorrowedFd<'_>> {
+        None
+    }
 }
 
 pub(crate) trait ControllerHw: Send + Sync {
@@ -399,6 +403,11 @@ impl PacketReader for HidrawReader {
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
             Err(e) => Err(Error::from(e)),
         }
+    }
+
+    fn borrowed_fd(&self) -> Option<std::os::fd::BorrowedFd<'_>> {
+        use std::os::fd::AsFd;
+        Some(self.file.as_fd())
     }
 }
 

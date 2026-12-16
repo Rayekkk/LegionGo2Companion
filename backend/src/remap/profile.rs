@@ -47,7 +47,7 @@ pub(crate) const ACTION_LABELS: [(&str, &str); 30] = [
 ];
 
 pub(crate) fn remap_err(msg: impl Into<String>) -> Error {
-    Error::new("RemapError", msg)
+    Error::new("RemapError", msg).into_refusal()
 }
 
 pub(crate) fn button_source(button: &str) -> Option<&'static str> {

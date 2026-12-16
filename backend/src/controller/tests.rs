@@ -582,3 +582,10 @@ fn pure_helpers_match_2_5_0_vectors() {
         v["virtual_empty"].is_null()
     );
 }
+
+#[test]
+fn user_errors_are_refusals_and_unload_does_not_block_withdraw() {
+    assert!(ctl_err("x").is_refusal());
+    assert!(super::packets::imu_err("x").is_refusal());
+    assert!(super::packets::sleep_pending_err("x").is_refusal());
+}

@@ -318,9 +318,8 @@ impl Worker {
 
     fn capture_service(&self, env: &Env) {
         let hw = self.hw.clone();
-        let g = self.lock();
-        g.service_watch
-            .capture(&env.root, |args| hw.busctl_json(args), None);
+        let watch = self.lock().service_watch.clone();
+        watch.capture(&env.root, |args| hw.busctl_json(args), None);
     }
 
     fn apply_state(
@@ -619,7 +618,10 @@ async fn watch(
                 sleep?;
                 false
             }
-            _ = wake.notified() => true,
+            _ = wake.notified() => {
+                op.check()?;
+                true
+            }
         };
         if op.env.shared.paused() {
             continue;
@@ -821,7 +823,7 @@ impl Module for Remap {
                         .with(Key::Pending, true)
                         .with(Key::Restored, false)
                         .log();
-                    Err(exc)
+                    Ok(())
                 }
             }
         })

@@ -607,12 +607,18 @@ pub async fn watch(core: Rc<Core>) {
                 let next =
                     dk::blocking(move || evs.next(Duration::from_millis(500)).map_err(Error::from))
                         .await;
-                if let Ok(Some(ev)) = next
-                    && ev.subsystem() == "hid"
-                    && let Some(leaf) = ev.path.rsplit('/').next()
-                    && is_controller_hid(leaf)
-                {
-                    w.notify_one();
+                match next {
+                    Ok(Some(ev))
+                        if ev.subsystem() == "hid"
+                            && ev.path.rsplit('/').next().is_some_and(is_controller_hid) =>
+                    {
+                        w.notify_one();
+                    }
+                    Ok(_) => {}
+                    Err(_) => {
+                        w.notify_one();
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
                 }
             }
         });

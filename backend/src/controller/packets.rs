@@ -20,15 +20,15 @@ pub(crate) const IMU_KEYS: [&str; 6] = [
 ];
 
 pub(crate) fn ctl_err(msg: impl Into<String>) -> Error {
-    Error::new("ControllerError", msg)
+    Error::new("ControllerError", msg).into_refusal()
 }
 
 pub(crate) fn imu_err(msg: impl Into<String>) -> Error {
-    Error::new("ImuError", msg)
+    Error::new("ImuError", msg).into_refusal()
 }
 
 pub(crate) fn sleep_pending_err(msg: impl Into<String>) -> Error {
-    Error::new("SleepPending", msg)
+    Error::new("SleepPending", msg).into_refusal()
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -347,4 +347,5 @@ fn pure_helpers_match_2_5_0_vectors() {
             .as_deref(),
         v["expected_screenshot"].as_str()
     );
+    assert!(super::profile::remap_err("x").is_refusal());
 }

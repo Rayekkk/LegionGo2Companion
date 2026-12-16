@@ -524,8 +524,8 @@ impl Worker {
 
     fn capture_service(&self, env: &Env, owner: &str) {
         let hw = self.hw.clone();
-        let g = self.lock();
-        g.service_watch.capture(
+        let watch = self.lock().service_watch.clone();
+        watch.capture(
             &env.root,
             |args| hw.busctl_json(args),
             (!owner.is_empty()).then_some(owner),
@@ -542,6 +542,11 @@ impl Worker {
         let owner = state.ownership.as_ref().ok_or_else(|| {
             ctl_err("The controller required for motion recovery is unavailable.")
         })?;
+        if owner.identity != device.identity {
+            return Err(ctl_err(
+                "The controller required for motion recovery is unavailable.",
+            ));
+        }
         let current = imu_values(&self.filters(&device.path)?, &device.source);
         if current == owner.applied {
             self.write_owned(op, device, &current, &owner.previous)?;
@@ -867,8 +872,15 @@ impl Worker {
             .to_json(),
         )?;
 
-        if changed {
-            self.write_owned(op, &device, &current, &owner.baseline)?;
+        if changed && let Err(exc) = self.write_owned(op, &device, &current, &owner.baseline) {
+            if let Ok(after) = self
+                .filters(&device.path)
+                .map(|f| imu_values(&f, &device.source))
+                && self.write_owned(op, &device, &after, &current).is_ok()
+            {
+                let _ = self.save_key(&op.env, "state", old.to_json());
+            }
+            return Err(exc);
         }
 
         let imu_err_out = match (imu_res, imu_plan) {
@@ -1348,12 +1360,49 @@ impl Worker {
                     break;
                 }
             }
+            #[cfg(unix)]
+            let ready_mask: Option<Vec<bool>> = {
+                use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+                let all_fd = readers.iter().all(|(_, r)| r.borrowed_fd().is_some());
+                if all_fd && !readers.is_empty() {
+                    let mut pfds: Vec<PollFd<'_>> = readers
+                        .iter()
+                        .filter_map(|(_, r)| r.borrowed_fd())
+                        .map(|fd| PollFd::new(fd, PollFlags::POLLIN))
+                        .collect();
+                    let _ = poll(&mut pfds, PollTimeout::from(50u16));
+                    Some(
+                        pfds.iter()
+                            .map(|p| p.revents().is_some_and(|f| !f.is_empty()))
+                            .collect(),
+                    )
+                } else {
+                    None
+                }
+            };
+            #[cfg(not(unix))]
+            let ready_mask: Option<Vec<bool>> = None;
+
             let mut idx = 0;
+            let mut orig_idx = 0;
             while idx < readers.len() {
+                if let Some(ref mask) = ready_mask
+                    && !mask.get(orig_idx).copied().unwrap_or(false)
+                {
+                    idx += 1;
+                    orig_idx += 1;
+                    continue;
+                }
+                let read_timeout = if ready_mask.is_some() {
+                    Duration::ZERO
+                } else {
+                    Duration::from_millis(5)
+                };
                 let (kind, reader) = &mut readers[idx];
-                match reader.read_packet(Duration::from_millis(50)) {
+                match reader.read_packet(read_timeout) {
                     Ok(None) => {
                         idx += 1;
+                        orig_idx += 1;
                     }
                     Ok(Some(pkt)) => {
                         let sample = if *kind == "physical" {
@@ -1382,6 +1431,7 @@ impl Worker {
                             }
                         }
                         idx += 1;
+                        orig_idx += 1;
                     }
                     Err(exc) => {
                         let mut cap = self.capture.lock().unwrap_or_else(|e| e.into_inner());
@@ -1394,6 +1444,7 @@ impl Worker {
                             s.error = shown(&exc);
                         }
                         readers.remove(idx);
+                        orig_idx += 1;
                     }
                 }
             }
@@ -1784,7 +1835,6 @@ impl Module for Controller {
                     .with(Key::Pending, true)
                     .with(Key::Restored, false)
                     .log();
-                return Err(exc);
             }
             Ok(())
         })

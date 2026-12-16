@@ -255,20 +255,26 @@ impl DisplayHw for RealHw {
                 }
             }
             let mut child = cmd.spawn().ok()?;
+            let mut stdout = child.stdout.take()?;
+            let reader = std::thread::spawn(move || {
+                let mut buf = Vec::new();
+                let _ = stdout.by_ref().take(1024 * 1024).read_to_end(&mut buf);
+                buf
+            });
             let deadline = std::time::Instant::now() + timeout;
             loop {
                 match child.try_wait().ok()? {
                     Some(status) => {
+                        let out = reader.join().ok()?;
                         if !status.success() {
                             return None;
                         }
-                        let mut out = String::new();
-                        child.stdout.take()?.read_to_string(&mut out).ok()?;
-                        return Some(out);
+                        return String::from_utf8(out).ok();
                     }
                     None if std::time::Instant::now() >= deadline => {
                         let _ = child.kill();
                         let _ = child.wait();
+                        drop(reader);
                         return None;
                     }
                     None => std::thread::sleep(Duration::from_millis(20)),
@@ -329,7 +335,19 @@ impl DisplayHw for RealHw {
         expected_id: Option<FileIdentity>,
     ) -> Result<RewriteStatus, Error> {
         let mut file = Self::open_regular(path, true)?;
-        let opened_id = Self::meta_identity(&file.metadata()?);
+        let meta = file.metadata()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let euid = nix::unistd::geteuid().as_raw();
+            if euid == 0 && meta.uid() == 0 {
+                return Ok(RewriteStatus::Changed);
+            }
+            if euid != 0 && meta.uid() != euid {
+                return Ok(RewriteStatus::Changed);
+            }
+        }
+        let opened_id = Self::meta_identity(&meta);
         if expected_id.is_some_and(|e| e != opened_id) {
             return Ok(RewriteStatus::Changed);
         }
@@ -337,8 +355,9 @@ impl DisplayHw for RealHw {
             return Ok(RewriteStatus::Changed);
         }
         let still_published = || {
-            std::fs::metadata(path)
+            std::fs::symlink_metadata(path)
                 .ok()
+                .filter(|m| m.is_file())
                 .map(|m| Self::meta_identity(&m))
                 == Some(opened_id)
         };
@@ -382,7 +401,19 @@ impl DisplayHw for RealHw {
             if let Some(mut stdin) = child.stdin.take() {
                 let _ = stdin.write_all(data);
             }
-            child.wait().ok().and_then(|s| s.code()).unwrap_or(1)
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            loop {
+                match child.try_wait() {
+                    Ok(Some(status)) => return status.code().unwrap_or(1),
+                    Ok(None) if std::time::Instant::now() >= deadline => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return 1;
+                    }
+                    Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+                    Err(_) => return 1,
+                }
+            }
         }
         #[cfg(not(unix))]
         {
@@ -571,9 +602,17 @@ impl Worker {
     fn load_edid_backup(&self, env: &Env) -> Option<Vec<u8>> {
         let primary = Self::backup_path(env);
         let read_valid = |p: &Path| {
-            std::fs::read(p)
-                .ok()
-                .filter(|b| b.len() <= MAX_FILE_BYTES && valid_edid(b))
+            let mut file = RealHw::open_regular(p, false).ok()?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                let meta = file.metadata().ok()?;
+                if meta.uid() != nix::unistd::geteuid().as_raw() {
+                    return None;
+                }
+            }
+            let data = RealHw::read_capped(&mut file).ok()?;
+            valid_edid(&data).then_some(data)
         };
         let mut data = read_valid(&primary);
         let old_path = Self::old_backup_path(env);
@@ -600,8 +639,22 @@ impl Worker {
             }
             #[cfg(unix)]
             {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+                use nix::fcntl::OFlag;
+                use nix::sys::stat::Mode;
+                let Ok(fd) = nix::fcntl::open(
+                    dir,
+                    OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+                    Mode::empty(),
+                ) else {
+                    return false;
+                };
+                let Ok(st) = nix::sys::stat::fstat(&fd) else {
+                    return false;
+                };
+                if st.st_uid != nix::unistd::geteuid().as_raw() {
+                    return false;
+                }
+                let _ = nix::sys::stat::fchmod(&fd, Mode::from_bits_truncate(0o700));
             }
         }
         write_file(&env.diag, &primary, data, Replace::default()).is_ok()
@@ -789,7 +842,18 @@ impl Worker {
         let scripts_dir = config_dir.join("gamescope/scripts");
         let installed = scripts_dir.join(SCRIPT_NAME);
         let backup = scripts_dir.join(format!("{SCRIPT_NAME}.backup"));
-        let read_opt = |p: &Path| std::fs::read(p).ok().filter(|b| b.len() <= MAX_FILE_BYTES);
+        let read_opt = |p: &Path| {
+            let mut file = RealHw::open_regular(p, false).ok()?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                let uid = file.metadata().ok()?.uid();
+                if uid != account.uid && uid != 0 {
+                    return None;
+                }
+            }
+            RealHw::read_capped(&mut file).ok()
+        };
         let current = read_opt(&installed);
         if current.is_none() && std::fs::symlink_metadata(&installed).is_ok() {
             return true;
@@ -886,6 +950,13 @@ impl Worker {
         if expected_id.is_some_and(|e| e != id) {
             return RewriteStatusOrFail::Changed;
         }
+        let prev_pending = self
+            .lock()
+            .store(&op.env)
+            .get("edid_write_pending")
+            .ok()
+            .flatten()
+            .filter(|v| !v.is_null());
         let orig_bytes = self
             .lock()
             .edid_original
@@ -918,13 +989,20 @@ impl Worker {
             }
             Err(_) => {
                 // Attempt rollback to expected bytes on the same inode.
-                if let Ok((cur, _)) = self.hw.read_edid_file(path) {
-                    if self
-                        .hw
-                        .overwrite_in_place(path, &cur, expected, Some(id))
-                        .is_ok()
-                    {
-                        self.clear_pending(op);
+                if let Ok((cur, cur_id)) = self.hw.read_edid_file(path)
+                    && cur_id == id
+                {
+                    if matches!(
+                        self.hw.overwrite_in_place(path, &cur, expected, Some(id)),
+                        Ok(RewriteStatus::Written)
+                    ) {
+                        if let Some(prev) = prev_pending {
+                            let mut map = Map::new();
+                            map.insert("edid_write_pending".into(), prev);
+                            let _ = self.store_settings(&op.env, map, true);
+                        } else {
+                            self.clear_pending(op);
+                        }
                         return RewriteStatusOrFail::Failed;
                     }
                     let mut p = pending_val;
@@ -1145,6 +1223,9 @@ impl Worker {
                 return;
             }
             let _re = self.edid_lock.lock().unwrap_or_else(|e| e.into_inner());
+            if op.stopped() || !self.lock().state.edid_fix {
+                return;
+            }
             self.edid_pass_locked(op);
             return;
         }
@@ -1369,11 +1450,24 @@ async fn watch_properties(op: Op, worker: Worker) -> Result<(), Error> {
             inner.prop_cache_ready = !initial.is_empty();
         }
 
-        let bin = if Path::new("/usr/bin/xprop").exists() {
-            "/usr/bin/xprop"
-        } else {
-            "xprop"
-        };
+        let w = worker.clone();
+        let d = display.clone();
+        let (bin, owner_env) = op
+            .blocking(move |op| {
+                let bin = if Path::new("/usr/bin/xprop").exists() {
+                    "/usr/bin/xprop"
+                } else {
+                    "xprop"
+                };
+                let owner = w.hw.display_owner(&op.env.root, &d).and_then(|uid| {
+                    nix::unistd::User::from_uid(nix::unistd::Uid::from_raw(uid))
+                        .ok()
+                        .flatten()
+                        .map(|u| (uid, u.gid.as_raw(), u.dir, u.name))
+                });
+                Ok((bin, owner))
+            })
+            .await?;
         let mut cmd = tokio::process::Command::new(bin);
         cmd.args(["-spy", "-root", ATOM_EDID_PATH])
             .env_clear()
@@ -1383,15 +1477,13 @@ async fn watch_properties(op: Op, worker: Worker) -> Result<(), Error> {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
             .kill_on_drop(true);
-        if let Some(uid) = worker.hw.display_owner(&op.env.root, &display)
-            && let Ok(Some(user)) = nix::unistd::User::from_uid(nix::unistd::Uid::from_raw(uid))
-        {
-            cmd.env("HOME", &user.dir)
-                .env("USER", &user.name)
-                .env("LOGNAME", &user.name)
+        if let Some((uid, gid, dir, name)) = owner_env {
+            cmd.env("HOME", &dir)
+                .env("USER", &name)
+                .env("LOGNAME", &name)
                 .env("XDG_RUNTIME_DIR", format!("/run/user/{uid}"));
             if nix::unistd::geteuid().is_root() && uid != 0 {
-                cmd.uid(uid).gid(user.gid.as_raw());
+                cmd.uid(uid).gid(gid);
             }
         }
         if let Ok(mut child) = cmd.spawn()
