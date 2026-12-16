@@ -20,7 +20,7 @@ use serde_json::json;
 use tokio::sync::broadcast;
 
 use crate::core::root::{Root, read_text};
-use crate::core::{Core, Env};
+use crate::core::{Core, Env, Stop};
 
 const PRIVACY_NOTE: &str =
     "Read-only report. No serial numbers, MAC addresses, network names or user names.";
@@ -114,12 +114,23 @@ fn replace_word(text: &str, word: &str, replacement: &str) -> String {
 /// REP 1: never claim "no warnings or errors" when the diagnostics log could not be read.
 pub(crate) fn events_section(log_dir: &Path) -> Vec<String> {
     let snap = logs::read_events(log_dir, logs::MAX_EVENTS);
+    let now_epoch = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let cutoff = now_epoch - 86_400;
     let mut lines = Vec::new();
     let mut noteworthy = Vec::new();
     for ev in &snap.events {
         let level = ev.get("level").and_then(Value::as_str).unwrap_or("info");
         if matches!(level, "warning" | "error" | "critical") {
             let t = ev.get("time").and_then(Value::as_str).unwrap_or("");
+            let Some((epoch, _)) = logs::parse_utc_timestamp(t) else {
+                continue;
+            };
+            if epoch < cutoff {
+                continue;
+            }
             let comp = ev.get("component").and_then(Value::as_str).unwrap_or("");
             let act = ev.get("event").and_then(Value::as_str).unwrap_or("");
             noteworthy.push(format!("{t} [{level}] {comp}.{act}"));
@@ -127,6 +138,9 @@ pub(crate) fn events_section(log_dir: &Path) -> Vec<String> {
     }
     if !noteworthy.is_empty() {
         lines.extend(noteworthy);
+        if snap.truncated {
+            lines.push("truncated: older events omitted".to_owned());
+        }
         if !snap.warnings.is_empty() {
             lines.push(format!("log read warnings: {}", snap.warnings.join(", ")));
         }
@@ -139,8 +153,33 @@ pub(crate) fn events_section(log_dir: &Path) -> Vec<String> {
         lines.push(format!("unavailable: log could not be read ({reason})"));
     } else {
         lines.push("no warnings or errors".to_owned());
+        if snap.truncated {
+            lines.push("truncated: older events omitted".to_owned());
+        }
     }
     lines
+}
+
+fn is_known_system_supply(name: &str) -> bool {
+    name.starts_with("BAT")
+        || name.starts_with("AC")
+        || name.starts_with("ADP")
+        || name.starts_with("ACAD")
+        || name.starts_with("ucsi-source-psy-")
+        || name.starts_with("usb")
+}
+
+fn is_known_hwmon_name(name: &str) -> bool {
+    matches!(
+        name,
+        "amdgpu" | "k10temp" | "zenpower" | "acpitz" | "nvme" | "spd5118" | "cros_ec" | "thinkpad"
+    ) || name.starts_with("mt7921")
+        || name.starts_with("iwlwifi")
+        || name.starts_with("BAT")
+        || name.starts_with("AC")
+        || name.starts_with("lenovo")
+        || name.starts_with("legion")
+        || name.starts_with("asus")
 }
 
 fn read_value(root: &Root, path: &str, limit: u64) -> String {
@@ -168,10 +207,11 @@ fn collect_report(
     version: &str,
     user: &str,
     deadline: Instant,
+    closing: Option<&Stop>,
 ) -> String {
     let (created, _) = format_utc_now();
     let mut body = Vec::new();
-    let expired = || Instant::now() >= deadline;
+    let expired = || Instant::now() >= deadline || closing.is_some_and(Stop::requested);
 
     body.push(String::new());
     body.push("== DMI ==".into());
@@ -232,12 +272,20 @@ fn collect_report(
         body.push("== Battery and power ==".into());
         let ps_base = root.path("sys/class/power_supply");
         let mut found = false;
+        let mut peripheral_idx = 0usize;
         for entry in sorted_entries(&ps_base) {
             let name = entry.file_name().and_then(|s| s.to_str()).unwrap_or("");
             if name.is_empty() {
                 continue;
             }
             found = true;
+            let scope = read_text(&entry.join("scope"), 32).unwrap_or_default();
+            let display_name = if scope == "Device" || !is_known_system_supply(name) {
+                peripheral_idx += 1;
+                format!("peripheral{peripheral_idx}")
+            } else {
+                name.to_owned()
+            };
             let mut parts = Vec::new();
             for field in ["type", "status", "online", "capacity", "charge_types"] {
                 if let Ok(val) = read_text(&entry.join(field), 128)
@@ -246,7 +294,7 @@ fn collect_report(
                     parts.push(format!("{field}={val}"));
                 }
             }
-            body.push(format!("{name}: {}", parts.join(", ")));
+            body.push(format!("{display_name}: {}", parts.join(", ")));
         }
         if !found {
             body.push("none".into());
@@ -310,7 +358,12 @@ fn collect_report(
             }
             if !vals.is_empty() {
                 found = true;
-                body.push(format!("{hname}: {}", vals.join(", ")));
+                let safe_name = if is_known_hwmon_name(&hname) {
+                    hname.as_str()
+                } else {
+                    "<removed>"
+                };
+                body.push(format!("{safe_name}: {}", vals.join(", ")));
             }
         }
         if !found {
@@ -372,29 +425,115 @@ fn collect_report(
 }
 
 #[cfg(unix)]
-fn chown_if_root(path: &Path, owner: Option<(u32, u32)>) -> Result<(), Error> {
-    if let Some((uid, gid)) = owner
-        && nix::unistd::geteuid().is_root()
-    {
-        nix::unistd::chown(
-            path,
-            Some(nix::unistd::Uid::from_raw(uid)),
-            Some(nix::unistd::Gid::from_raw(gid)),
-        )
-        .map_err(|e| Error::os(Some(e as i32), &format!("chown failed: {e}")))?;
-    }
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn chown_if_root(_path: &Path, _owner: Option<(u32, u32)>) -> Result<(), Error> {
-    Ok(())
-}
-
 pub(crate) fn save_report_file(
     dir: &Path,
     text: &str,
     owner: Option<(u32, u32)>,
+) -> Result<PathBuf, Error> {
+    use nix::errno::Errno;
+    use nix::fcntl::{OFlag, open, openat};
+    use nix::sys::stat::{Mode, SFlag, fstat};
+    use nix::unistd::{Gid, Uid, UnlinkatFlags, fchown, geteuid, unlinkat};
+    use std::io::Write;
+
+    let dir_flags = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
+    let dir_fd = match open(dir, dir_flags, Mode::empty()) {
+        Ok(fd) => fd,
+        Err(Errno::ENOENT) => {
+            fs::create_dir_all(dir)?;
+            let fd = open(dir, dir_flags, Mode::empty()).map_err(|e| {
+                if matches!(e, Errno::ELOOP | Errno::ENOTDIR) {
+                    Error::refusal("Refusing to write report to an unsafe path.")
+                } else {
+                    Error::os(Some(e as i32), &format!("open failed: {e}"))
+                }
+            })?;
+            if let Some((uid, gid)) = owner
+                && geteuid().is_root()
+            {
+                fchown(&fd, Some(Uid::from_raw(uid)), Some(Gid::from_raw(gid)))
+                    .map_err(|e| Error::os(Some(e as i32), &format!("fchown failed: {e}")))?;
+            }
+            fd
+        }
+        Err(Errno::ELOOP | Errno::ENOTDIR) => {
+            return Err(Error::refusal(
+                "Refusing to write report to an unsafe path.",
+            ));
+        }
+        Err(e) => return Err(Error::os(Some(e as i32), &format!("open failed: {e}"))),
+    };
+
+    let st =
+        fstat(&dir_fd).map_err(|e| Error::os(Some(e as i32), &format!("fstat failed: {e}")))?;
+    if !SFlag::from_bits_truncate(st.st_mode).contains(SFlag::S_IFDIR) {
+        return Err(Error::refusal(
+            "Refusing to write report to an unsafe path.",
+        ));
+    }
+    if let Some((uid, _)) = owner
+        && geteuid().is_root()
+        && st.st_uid != uid
+        && st.st_uid != 0
+    {
+        return Err(Error::refusal(
+            "Refusing to write report to an unsafe path.",
+        ));
+    }
+
+    let (_, stamp) = format_utc_now();
+    let stem = format!("LegionGoCompanion-device-report-{stamp}");
+    for attempt in 1..=10 {
+        let name = if attempt == 1 {
+            format!("{stem}.txt")
+        } else {
+            format!("{stem}-{attempt}.txt")
+        };
+        match openat(
+            &dir_fd,
+            name.as_str(),
+            OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+            Mode::from_bits_truncate(0o644),
+        ) {
+            Ok(fd) => {
+                let mut f = fs::File::from(fd);
+                let write_res = f
+                    .write_all(text.as_bytes())
+                    .and_then(|()| f.sync_all())
+                    .map_err(Error::from)
+                    .and_then(|()| {
+                        if let Some((uid, gid)) = owner
+                            && geteuid().is_root()
+                        {
+                            fchown(&f, Some(Uid::from_raw(uid)), Some(Gid::from_raw(gid)))
+                                .map_err(|e| {
+                                    Error::os(Some(e as i32), &format!("fchown failed: {e}"))
+                                })?;
+                        }
+                        Ok(())
+                    });
+                drop(f);
+                if let Err(e) = write_res {
+                    let _ = unlinkat(&dir_fd, name.as_str(), UnlinkatFlags::NoRemoveDir);
+                    return Err(e);
+                }
+                return Ok(dir.join(name));
+            }
+            Err(Errno::EEXIST) if attempt < 10 => continue,
+            Err(e) => return Err(Error::os(Some(e as i32), &format!("openat failed: {e}"))),
+        }
+    }
+    Err(Error::new(
+        "RuntimeError",
+        "Could not allocate report filename.",
+    ))
+}
+
+#[cfg(not(unix))]
+pub(crate) fn save_report_file(
+    dir: &Path,
+    text: &str,
+    _owner: Option<(u32, u32)>,
 ) -> Result<PathBuf, Error> {
     match fs::symlink_metadata(dir) {
         Ok(meta) => {
@@ -406,7 +545,6 @@ pub(crate) fn save_report_file(
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             fs::create_dir_all(dir)?;
-            chown_if_root(dir, owner)?;
         }
         Err(e) => return Err(Error::from(e)),
     }
@@ -419,25 +557,16 @@ pub(crate) fn save_report_file(
             format!("{stem}-{attempt}.txt")
         };
         let path = dir.join(&name);
-        let mut opts = fs::OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
         {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o644)
-                .custom_flags(nix::fcntl::OFlag::O_NOFOLLOW.bits());
-        }
-        match opts.open(&path) {
             Ok(mut f) => {
                 use std::io::Write;
                 if let Err(e) = f.write_all(text.as_bytes()).and_then(|()| f.sync_all()) {
                     let _ = fs::remove_file(&path);
                     return Err(Error::from(e));
-                }
-                drop(f);
-                if let Err(e) = chown_if_root(&path, owner) {
-                    let _ = fs::remove_file(&path);
-                    return Err(e);
                 }
                 return Ok(path);
             }
@@ -486,10 +615,16 @@ impl Report {
                     "path": full,
                     "display_path": display,
                 })))),
-                Ok(Err(msg)) => Err(Error::new("RuntimeError", msg)),
-                Err(_) => Err(Error::new("RuntimeError", "Device report was cancelled.")),
+                Ok(Err(msg)) => Err(Error::refusal(msg)),
+                Err(_) => Err(Error::refusal("Device report was cancelled.")),
             };
         }
+
+        let Some(account) = core.env.account.as_ref() else {
+            return Err(Error::refusal(
+                "The console user is unknown, so the report cannot be saved.",
+            ));
+        };
 
         let (tx, _) = broadcast::channel(1);
         *self.inflight.borrow_mut() = Some(tx.clone());
@@ -498,21 +633,14 @@ impl Report {
         let root = core.env.root.clone();
         let log_dir = core.env.root.path("var/log/legiongo2companion");
         let version = core.env.version.clone();
-        let user = core
-            .env
-            .account
-            .as_ref()
-            .map(|a| a.name.clone())
-            .unwrap_or_default();
-        let owner = core.env.account.as_ref().map(|a| (a.uid, a.gid));
-        let home = core.env.account.as_ref().map(|a| a.home.clone());
-        let desktop_dir = home
-            .as_ref()
-            .map(|h| h.join("Desktop"))
-            .unwrap_or_else(|| core.env.settings.clone());
+        let user = account.name.clone();
+        let owner = Some((account.uid, account.gid));
+        let home = account.home.clone();
+        let desktop_dir = home.join("Desktop");
         let deadline = Instant::now() + TOTAL_BUDGET;
+        let closing = core.closing().clone();
         let result = dk::blocking(move || {
-            let text = collect_report(&root, &log_dir, &version, &user, deadline);
+            let text = collect_report(&root, &log_dir, &version, &user, deadline, Some(&closing));
             save_report_file(&desktop_dir, &text, owner)
         })
         .await;
@@ -521,12 +649,9 @@ impl Report {
         match result {
             Ok(saved) => {
                 let full = saved.to_string_lossy().into_owned();
-                let display = match &home {
-                    Some(h) => match saved.strip_prefix(h) {
-                        Ok(rel) => format!("~/{}", rel.to_string_lossy().replace('\\', "/")),
-                        Err(_) => full.clone(),
-                    },
-                    None => full.clone(),
+                let display = match saved.strip_prefix(&home) {
+                    Ok(rel) => format!("~/{}", rel.to_string_lossy().replace('\\', "/")),
+                    Err(_) => full.clone(),
                 };
                 let _ = tx.send(Ok((full.clone(), display.clone())));
                 Ok(ok(Some(json!({

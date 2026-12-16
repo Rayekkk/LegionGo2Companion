@@ -8,15 +8,15 @@ mod install;
 mod tests;
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -33,7 +33,22 @@ const MAX_BODY: usize = 64 * 1024;
 const MAX_HEADERS: usize = 8192;
 const MAX_CLIENTS: usize = 24;
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const RPC_TIMEOUT: Duration = Duration::from_secs(150);
+const KDIALOG_TIMEOUT: Duration = Duration::from_secs(30);
+
+const DESKTOP_RPC_ALLOWLIST_JSON: &str = include_str!("../../desktop/native/rpc-methods.json");
+
+fn is_allowed_desktop_rpc(method: &str) -> bool {
+    static ALLOWLIST: OnceLock<BTreeSet<String>> = OnceLock::new();
+    let allowed = ALLOWLIST.get_or_init(|| {
+        serde_json::from_str::<Vec<String>>(DESKTOP_RPC_ALLOWLIST_JSON)
+            .expect("bundled desktop/native/rpc-methods.json is valid JSON")
+            .into_iter()
+            .collect()
+    });
+    allowed.contains(method)
+}
 
 const BASE64URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
@@ -144,6 +159,9 @@ impl Desktop {
                 return;
             }
         };
+        if core.closing().requested() {
+            return;
+        }
         let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
         let token = new_token();
         let origin = format!("http://127.0.0.1:{port}");
@@ -285,12 +303,19 @@ async fn handle_client(
 ) {
     let mut buf = Vec::with_capacity(2048);
     let mut tmp = [0u8; 2048];
+    let header_deadline = tokio::time::Instant::now() + READ_TIMEOUT;
     let header_end = loop {
-        match tokio::time::timeout(READ_TIMEOUT, stream.read(&mut tmp)).await {
+        match tokio::time::timeout_at(header_deadline, stream.read(&mut tmp)).await {
             Ok(Ok(0)) => return,
             Ok(Ok(n)) => {
                 buf.extend_from_slice(&tmp[..n]);
                 if let Some(pos) = find_header_end(&buf) {
+                    if pos > MAX_HEADERS {
+                        let _ =
+                            send_json(&mut stream, 400, &json!({"error": "Malformed request."}))
+                                .await;
+                        return;
+                    }
                     break pos;
                 }
                 if buf.len() > MAX_HEADERS {
@@ -406,8 +431,9 @@ async fn handle_client(
 
     let body_start = header_end + 4;
     let mut body = buf[body_start..].to_vec();
+    let body_deadline = tokio::time::Instant::now() + READ_TIMEOUT;
     while body.len() < content_len {
-        match tokio::time::timeout(READ_TIMEOUT, stream.read(&mut tmp)).await {
+        match tokio::time::timeout_at(body_deadline, stream.read(&mut tmp)).await {
             Ok(Ok(0)) => {
                 let _ = send_json(&mut stream, 400, &json!({"error": "Malformed request."})).await;
                 return;
@@ -529,7 +555,7 @@ async fn dispatch(
             "gamescope": gamescope,
         }));
     }
-    if matches!(method, "set_active_app" | "vibe_set_active_app") {
+    if !is_allowed_desktop_rpc(method) {
         return Err("RPC is not available in Desktop Mode.".into());
     }
     let Some(answer) = table.answer(Source::Desktop, method, args) else {
@@ -567,9 +593,13 @@ async fn send_json(stream: &mut TcpStream, status: u16, data: &Value) -> std::io
          Cross-Origin-Resource-Policy: same-origin\r\n\r\n",
         body.len()
     );
-    stream.write_all(head.as_bytes()).await?;
-    stream.write_all(&body).await?;
-    stream.flush().await
+    tokio::time::timeout(WRITE_TIMEOUT, async {
+        stream.write_all(head.as_bytes()).await?;
+        stream.write_all(&body).await?;
+        stream.flush().await
+    })
+    .await
+    .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "write timed out"))?
 }
 
 fn read_private_json(path: &Path) -> Result<Value, String> {
@@ -650,10 +680,26 @@ pub(crate) fn validate_launch_dir(dir: &Path, tray: bool) -> Result<Vec<String>,
 }
 
 fn show_launch_error(message: &str) -> i32 {
-    let shown_gui = Command::new("kdialog")
-        .args(["--error", message])
-        .status()
-        .is_ok();
+    let shown_gui = match Command::new("kdialog").args(["--error", message]).spawn() {
+        Ok(mut child) => {
+            let deadline = Instant::now() + KDIALOG_TIMEOUT;
+            loop {
+                match child.try_wait() {
+                    Ok(Some(_)) => break true,
+                    Ok(None) => {
+                        if Instant::now() >= deadline {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            break true;
+                        }
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                    Err(_) => break false,
+                }
+            }
+        }
+        Err(_) => false,
+    };
     if !shown_gui {
         eprintln!("{message}");
     }

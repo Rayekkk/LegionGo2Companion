@@ -69,6 +69,46 @@ fn autostart_failure_never_disables_desktop_app_or_session() {
 }
 
 #[test]
+fn app_shortcut_conflict_never_disables_session_and_launch_py_is_installed() {
+    let scratch = Scratch::new();
+    let plugin_dir = scratch.root().path("plugin");
+    let home = scratch.root().path("home/deck");
+    fs::create_dir_all(&home).unwrap();
+    let _ = seed_bundle(&plugin_dir);
+    fs::create_dir_all(plugin_dir.join("desktop")).unwrap();
+    fs::write(
+        plugin_dir.join("desktop/launch.py"),
+        "#!/usr/bin/env python3\n# LegionGo2Companion managed Desktop launcher v1\n",
+    )
+    .unwrap();
+
+    // Plant an unrecognized file at .local/share/applications/legiongo2companion.desktop.
+    let apps_dir = home.join(".local/share/applications");
+    fs::create_dir_all(&apps_dir).unwrap();
+    let app_file = apps_dir.join(format!("{APP_ID}.desktop"));
+    fs::write(&app_file, "[Desktop Entry]\nName=User App\n").unwrap();
+
+    let inst = DesktopInstall::new(plugin_dir, home.clone(), 1000, 1000).unwrap();
+    inst.install("http://127.0.0.1:42424", "secret-token", None)
+        .unwrap();
+
+    let private = home.join(".local/share").join(APP_ID);
+    assert!(private.join("session.json").is_file());
+    assert!(private.join("launch.py").is_file());
+    let autostart_text = fs::read_to_string(
+        home.join(".config/autostart")
+            .join(format!("{APP_ID}.desktop")),
+    )
+    .unwrap();
+    assert!(autostart_text.contains("/usr/bin/python3"));
+    assert!(autostart_text.contains("X-LegionGo2Companion-Managed=true"));
+    assert_eq!(
+        fs::read_to_string(&app_file).unwrap(),
+        "[Desktop Entry]\nName=User App\n"
+    );
+}
+
+#[test]
 fn uninstall_keeps_private_binary_and_runtime_for_open_desktop_app_across_updates() {
     let scratch = Scratch::new();
     let plugin_dir = scratch.root().path("plugin");
@@ -222,17 +262,21 @@ fn http_bridge_serves_desktop_context_logs_and_enforces_security_headers() {
         assert!(res["result"]["warnings"].is_array());
         assert!(res["result"]["available_sources"].is_array());
 
-        // 2b. QAM-only RPCs are rejected in Desktop Mode
-        let qam_body = r#"{"method":"set_active_app","args":["12345"]}"#;
-        let (st, res) =
-            send_raw(port, &post(qam_body, &token, &origin, &host, "same-origin")).await;
-        assert_eq!(st, 409);
-        assert!(
-            res["error"]
-                .as_str()
-                .unwrap()
-                .contains("not available in Desktop Mode")
-        );
+        // 2b. QAM-only RPCs (not in rpc-methods.json allowlist) are rejected in Desktop Mode
+        for denied in [
+            r#"{"method":"set_active_app","args":["12345"]}"#,
+            r#"{"method":"is_ready","args":[]}"#,
+        ] {
+            let (st, res) =
+                send_raw(port, &post(denied, &token, &origin, &host, "same-origin")).await;
+            assert_eq!(st, 409);
+            assert!(
+                res["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("not available in Desktop Mode")
+            );
+        }
 
         // 2c. Signed Content-Length (+5) is rejected as malformed
         let plus_req = format!(
