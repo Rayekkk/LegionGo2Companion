@@ -21,6 +21,8 @@ publish = false
 deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", tag = "v0.4.0", version = "=0.4.0", features = ["update"] }
 # the RyzenAdj archive; the same crate and backend dk reads updates with
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+# the signature of Lenovo's controller firmware; dk's TLS is built on the same crate
+graviola = { version = "0.4", default-features = false }
 legion-sys = { path = "sys" }
 # the DSDT in the device report; already part of deckykit
 regex-lite = "0.1"

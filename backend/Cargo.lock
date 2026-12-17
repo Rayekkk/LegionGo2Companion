@@ -26,6 +26,7 @@ version = "3.0.0"
 dependencies = [
  "deckykit",
  "flate2",
+ "graviola",
  "legion-sys",
  "nix 0.30.1",
  "regex-lite",

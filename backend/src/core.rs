@@ -61,7 +61,7 @@ use dk::{Error, Map, Value};
 
 pub use clock::{Clock, ResumeWatch};
 pub use device::{Console, Device};
-pub use life::{Core, Source};
+pub use life::{Core, Maintenance, Source};
 pub use root::Root;
 pub use store::Store;
 pub use work::{Kind, Monitor, Op, Stop, settled_read};

@@ -7,6 +7,7 @@
 
 Each module adds a function here that returns its cases; the Rust tests read them with `testing::vectors(name)`.
 """
+import binascii
 import json
 import sys
 from pathlib import Path
@@ -874,6 +875,38 @@ def fan_ec():
     return [json.dumps(case, separators=(",", ":")) for case in cases]
 
 
+def firmware_pure():
+    import controller_firmware as fw
+    import controller_firmware_catalog as catalog
+
+    def answer(call, value):
+        try:
+            return {"in": value, "out": call(value)}
+        except (fw.FirmwareError, catalog.CatalogError) as error:
+            return {"in": value, "out": None, "error": str(error)}
+
+    plain = bytes(index % 256 for index in range(100))
+    prefix = "https://s3.service.lenovo.com/legion/cms/package/"
+    return [{
+        "releases": [[r.component, r.label, r.version, r.size, r.sha256] for r in fw.RELEASES.values()],
+        "key_sha256": fw.KEY_SHA256,
+        "versions": [answer(fw.version_number, v) for v in (
+            "260310A", "260310a", "2402290", "260422F", "260229A", "261301A", "260100A", "260310G", "260310",
+            "260310AA", "v26.03.10.01", "", "0000000", "\u0661\u0661\u0661\u0661\u0661\u0661A")],
+        "raw_versions": [answer(catalog.raw_version, v) for v in (
+            "v26.03.10.01", "v24.02.29.00", "v26.04.22.06", "v00.01.01.00", None, True, "260310A", "v26.02.29.01",
+            "v26.03.10.07", "v26.03.10.1", "v00.00.00.00", "v\uff12\uff16.03.10.01", "v26.03.10.01\n",
+            "v26.03.10.01.01")],
+        "urls": [{"in": url, "out": fw.valid_image_url(url)} for url in (
+            prefix + "hCPsaM0h202605140316057562066.bin", prefix + "a_-Z.bin", prefix + ".bin", prefix + "a" * 129 + ".bin",
+            prefix + "a" * 128 + ".bin", prefix + "../a.bin", prefix + "a.bin?query=1", prefix + "a.zip",
+            prefix.replace("https", "http") + "a.bin", prefix.replace(".com", ".com.evil") + "a.bin",
+            prefix + "a%20.bin", prefix + "a.bin\n")],
+        "descrambled": fw._decode_sfc(plain).hex(),
+        "crc": binascii.crc_hqx(plain, 0),
+    }]
+
+
 def main(reference):
     sys.dont_write_bytecode = True
     sys.path[:0] = [str(Path(reference, folder).resolve()) for folder in (".", "tests")]
@@ -886,7 +919,8 @@ def main(reference):
                "tdp_pure": tdp_pure(), "wifi_pure": wifi_pure(),
                "report_scrub": report_scrub(), "report_edid": report_edid(), "report_ec": report_ec(),
                "report_ports": report_ports(), "log_events": log_events(),
-               "fan_pure": fan_pure(), "fan_ec": fan_ec()}
+               "fan_pure": fan_pure(), "fan_ec": fan_ec(),
+               "firmware_pure": firmware_pure()}
     target = Path(__file__).resolve().parents[1] / "backend/src/testdata/vectors.json"
     target.write_text(json.dumps(vectors, indent=1) + "\n", encoding="utf-8", newline="\n")
 

@@ -12231,5 +12231,221 @@
   "{\"steps\":[\"plausible\"],\"registers\":[[50819,3],[50880,96],[50881,9],[50882,80],[50883,9],[50888,0],[50889,0]],\"selectors\":[170,18,198,201],\"disturbed\":[[302,4]],\"broken\":0,\"stop_at\":0,\"results\":[{\"error\":\"EC address selector interference.\",\"type\":\"Retry\"}],\"trace\":\"lock r4eaa w4e2e r4e2e r4f12 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f r4fc9 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc9 r4fc9 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f r4fc9 w4e2e r4e2e w4f12 r4f12 r4f12 w4eaa r4eaa r4eaa w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc3 r4fc3 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4f00 r4f00 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f01 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc3 r4fc3 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4f01 r4f01 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f10 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc1 r4fc1 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f09 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc0 r4fc0 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f60 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc1 r4fc1 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f09 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc3 r4fc3 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f09 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc2 r4fc2 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f50 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc3 r4fc3 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f09 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc9 r4fc9 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f00 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc8 r4fc8 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f00 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc9 r4fcd w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc9 r4fc9 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f r4fc9 w4e2e r4e2e w4f12 r4f12 r4f12 w4eaa r4eaa r4eaa unlock\",\"left\":[170,18,198,201,0,0]}",
   "{\"steps\":[\"plausible\"],\"registers\":[[50819,3],[50880,96],[50881,9],[50882,80],[50883,9],[50888,0],[50889,0]],\"selectors\":[170,18,198,201],\"disturbed\":[[349,4]],\"broken\":0,\"stop_at\":0,\"results\":[{\"value\":{\"ec_version\":\"1.16\",\"rpm\":2400,\"effective\":2384,\"override\":0,\"ec_temperature\":45,\"power_mode\":3}}],\"trace\":\"lock r4eaa w4e2e r4e2e r4f12 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f r4fc9 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc9 r4fc9 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f r4fc9 w4e2e r4e2e w4f12 r4f12 r4f12 w4eaa r4eaa r4eaa w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc3 r4fc3 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4f00 r4f00 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f01 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc3 r4fc3 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4f01 r4f01 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f10 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc1 r4fc1 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f09 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc0 r4fc0 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f60 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc1 r4fc1 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f09 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc3 r4fc3 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f09 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc2 r4fc2 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f50 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc3 r4fc3 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f09 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc9 r4fc9 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f00 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc8 r4fc8 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f00 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc9 r4fc9 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f00 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc3 r4fc3 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4f07 r4f07 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f2d w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4f83 r4f83 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f03 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc3 r4fc3 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4f00 r4f00 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f01 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc3 r4fc3 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4f01 r4f01 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f10 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc1 r4fc1 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f09 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc0 r4fc0 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f60 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc1 r4fc1 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f09 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc3 r4fc3 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f09 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc2 r4fc2 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f50 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc3 r4fc3 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f09 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc9 r4fc9 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f00 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc8 r4fc8 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f00 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc9 r4fc9 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f00 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc3 r4fc3 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4f07 r4f07 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f2d w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4f83 r4f83 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f03 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc9 r4fc9 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f r4fc9 w4e2e r4e2e w4f12 r4f12 r4f12 w4eaa r4eaa r4eaa unlock\",\"left\":[170,18,198,201,0,0]}",
   "{\"steps\":[\"plausible\"],\"registers\":[[50819,3],[50880,96],[50881,9],[50882,80],[50883,9],[50888,0],[50889,0]],\"selectors\":[170,18,198,201],\"disturbed\":[[396,4]],\"broken\":0,\"stop_at\":0,\"results\":[{\"error\":\"EC primary selector interference.\",\"type\":\"Retry\"}],\"trace\":\"lock r4eaa w4e2e r4e2e r4f12 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f r4fc9 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc9 r4fc9 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f r4fc9 w4e2e r4e2e w4f12 r4f12 r4f12 w4eaa r4eaa r4eaa w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc3 r4fc3 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4f00 r4f00 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f01 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc3 r4fc3 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4f01 r4f01 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f10 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc1 r4fc1 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f09 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc0 r4fc0 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f60 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc1 r4fc1 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f09 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc3 r4fc3 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f09 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc2 r4fc2 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f50 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc3 r4fc3 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f09 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc9 r4fc9 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f00 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc8 r4fc8 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f00 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc9 r4fc9 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f00 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc3 r4fc3 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4f07 r4f07 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f2d w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4f83 r4f83 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f03 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc3 r4fc3 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4f00 r4f00 w4e2e r4e2e w4f12 r4f12 w4e2f r4e2f r4f01 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc3 r4fc3 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4f01 r4f01 w4e2e r4e2a w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f w4fc6 r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f w4fc9 r4fc9 w4e2e r4e2e w4f11 r4f11 w4e2f r4e2f r4fc6 w4e2e r4e2e w4f10 r4f10 w4e2f r4e2f r4fc9 w4e2e r4e2e w4f12 r4f12 r4f12 w4eaa r4eaa r4eaa unlock\",\"left\":[170,18,198,201,0,0]}"
+ ],
+ "firmware_pure": [
+  {
+   "releases": [
+    [
+     "left",
+     "Left controller",
+     "260310A",
+     424320,
+     "0822e989fc9df6cb4e3ec38d5a6b468403998f56dd37abbcecbe3d9c0e12879b"
+    ],
+    [
+     "right",
+     "Right controller",
+     "260310A",
+     444800,
+     "664721020f1e6a7b38797c3877cbf457043f01c858d196481aeb34bf0afa0a1e"
+    ],
+    [
+     "receiver",
+     "Receiver",
+     "260422A",
+     440192,
+     "e26d0f9f64b8f8685260fa548f34f682e82f5f1ce20ae5686ee43939e3895e07"
+    ]
+   ],
+   "key_sha256": "93c6b74837c9d082c6914598baa877b0b4461f636a9be13661473d97571d520e",
+   "versions": [
+    {
+     "in": "260310A",
+     "out": 39858442
+    },
+    {
+     "in": "260310a",
+     "out": 39858442
+    },
+    {
+     "in": "2402290",
+     "out": 37757584
+    },
+    {
+     "in": "260422F",
+     "out": 39862831
+    },
+    {
+     "in": "260229A",
+     "out": null,
+     "error": "The controller version contains an invalid date."
+    },
+    {
+     "in": "261301A",
+     "out": null,
+     "error": "The controller version contains an invalid date."
+    },
+    {
+     "in": "260100A",
+     "out": null,
+     "error": "The controller version contains an invalid date."
+    },
+    {
+     "in": "260310G",
+     "out": null,
+     "error": "The installed controller version is not confirmed."
+    },
+    {
+     "in": "260310",
+     "out": null,
+     "error": "The installed controller version is not confirmed."
+    },
+    {
+     "in": "260310AA",
+     "out": null,
+     "error": "The installed controller version is not confirmed."
+    },
+    {
+     "in": "v26.03.10.01",
+     "out": null,
+     "error": "The installed controller version is not confirmed."
+    },
+    {
+     "in": "",
+     "out": null,
+     "error": "The installed controller version is not confirmed."
+    },
+    {
+     "in": "0000000",
+     "out": null,
+     "error": "The controller version contains an invalid date."
+    },
+    {
+     "in": "\u0661\u0661\u0661\u0661\u0661\u0661A",
+     "out": null,
+     "error": "The installed controller version is not confirmed."
+    }
+   ],
+   "raw_versions": [
+    {
+     "in": "v26.03.10.01",
+     "out": "260310A"
+    },
+    {
+     "in": "v24.02.29.00",
+     "out": "2402290"
+    },
+    {
+     "in": "v26.04.22.06",
+     "out": "260422F"
+    },
+    {
+     "in": "v00.01.01.00",
+     "out": "0001010"
+    },
+    {
+     "in": null,
+     "out": null,
+     "error": "Lenovo returned an unsupported version format."
+    },
+    {
+     "in": true,
+     "out": null,
+     "error": "Lenovo returned an unsupported version format."
+    },
+    {
+     "in": "260310A",
+     "out": null,
+     "error": "Lenovo returned an unsupported version format."
+    },
+    {
+     "in": "v26.02.29.01",
+     "out": null,
+     "error": "Lenovo returned an invalid firmware date."
+    },
+    {
+     "in": "v26.03.10.07",
+     "out": null,
+     "error": "Lenovo returned an unsupported version format."
+    },
+    {
+     "in": "v26.03.10.1",
+     "out": null,
+     "error": "Lenovo returned an unsupported version format."
+    },
+    {
+     "in": "v00.00.00.00",
+     "out": null,
+     "error": "Lenovo returned an invalid firmware date."
+    },
+    {
+     "in": "v\uff12\uff16.03.10.01",
+     "out": null,
+     "error": "Lenovo returned an unsupported version format."
+    },
+    {
+     "in": "v26.03.10.01\n",
+     "out": null,
+     "error": "Lenovo returned an unsupported version format."
+    },
+    {
+     "in": "v26.03.10.01.01",
+     "out": null,
+     "error": "Lenovo returned an unsupported version format."
+    }
+   ],
+   "urls": [
+    {
+     "in": "https://s3.service.lenovo.com/legion/cms/package/hCPsaM0h202605140316057562066.bin",
+     "out": true
+    },
+    {
+     "in": "https://s3.service.lenovo.com/legion/cms/package/a_-Z.bin",
+     "out": true
+    },
+    {
+     "in": "https://s3.service.lenovo.com/legion/cms/package/.bin",
+     "out": false
+    },
+    {
+     "in": "https://s3.service.lenovo.com/legion/cms/package/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+     "out": false
+    },
+    {
+     "in": "https://s3.service.lenovo.com/legion/cms/package/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+     "out": true
+    },
+    {
+     "in": "https://s3.service.lenovo.com/legion/cms/package/../a.bin",
+     "out": false
+    },
+    {
+     "in": "https://s3.service.lenovo.com/legion/cms/package/a.bin?query=1",
+     "out": false
+    },
+    {
+     "in": "https://s3.service.lenovo.com/legion/cms/package/a.zip",
+     "out": false
+    },
+    {
+     "in": "http://s3.service.lenovo.com/legion/cms/package/a.bin",
+     "out": false
+    },
+    {
+     "in": "https://s3.service.lenovo.com.evil/legion/cms/package/a.bin",
+     "out": false
+    },
+    {
+     "in": "https://s3.service.lenovo.com/legion/cms/package/a%20.bin",
+     "out": false
+    },
+    {
+     "in": "https://s3.service.lenovo.com/legion/cms/package/a.bin\n",
+     "out": false
+    }
+   ],
+   "descrambled": "0f3e7cdebe71eef6eacd823a4faa40932861d3b052990e061b1f16032c7dffdd270e7cbe1e51ced6caeda21a6fab223700709154fa884ce2924cd0ef946dbf3d5f5e7c1efe31aeb6aa8dc27a2ea884db5943577823bb8aef28b99adb5c5d7f3c776e7c7e",
+   "crc": 670
+  }
  ]
 }
