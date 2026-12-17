@@ -50,6 +50,7 @@ All notable changes to Legion Go 2 Companion, newest first.
 
 **Display**
 - Changing to another screen no longer shows the HDR fix and brightness of the one before.
+- When the HDR fix cannot be switched, the page says why.
 
 **Controller firmware**
 - RGB, vibration, button mapping and gyro now also wait for a firmware update that Steam or Discover starts while the
@@ -57,6 +58,9 @@ All notable changes to Legion Go 2 Companion, newest first.
 
 **Desktop app**
 - An open window waits for the new version during an update instead of closing with unsaved changes.
+- The full-screen fan curve editor asks about unsaved changes in its own window and says why a curve was not saved.
+- An error message goes away with **Try again** or on another page.
+- Overview no longer shows battery protection as off when its state is not known.
 
 ## [2.5.0] - 2026-12-08
 

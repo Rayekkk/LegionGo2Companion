@@ -1,6 +1,6 @@
 # Frontend source and relinking
 
-The generated `dist/index.js` includes code from `@decky/api` 1.1.3 under
+The generated `dist/index.js` includes code from `@decky/api` under
 LGPL-2.1. `npm run package` includes its full package source and its license
 (`LICENSE`) in `third_party/decky-api/` inside the ZIP archive. This generated
 directory is not part of the Git checkout.
@@ -11,14 +11,14 @@ release archive as `src/`, `scripts/`, `rollup.config.js`, `tsconfig.json`,
 
 ```bash
 npm ci --ignore-scripts
-npm run build
+npx rollup -c
 ```
 
 This permits replacing or modifying `@decky/api` and relinking the frontend.
 The Rollup configuration (`rollup.config.js`, shared through `@rayek/deckykit`) is adapted from `@decky/rollup` 1.0.2 under
 BSD-3-Clause (`LICENSE.DECKY-ROLLUP`). It preserves Decky's Steam globals while
 using Node's filesystem API for output cleanup. The old preset and its vulnerable
-deletion dependency chain are no longer installed. The build also checks the
+deletion dependency chain are no longer installed. `npm run build` in the Git checkout also checks the
 generated JavaScript, external globals, plugin export and embedded source map.
 
 The combined project source is available at

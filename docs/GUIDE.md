@@ -693,8 +693,8 @@ Other consoles rely on reports from their owners:
 - **Legion Go (83E1) and Legion Go S (83L3):** not tested.
 
 Fan control, power limits, display and firmware were released only after they behaved correctly on
-the device, and the fan goes back to firmware control on any failure. About 1,600 automated tests run
-on Linux and Windows for every change.
+the device, and the fan goes back to firmware control on any failure. Automated tests run on Linux and
+Windows for every change.
 
 Companion controls power, cooling and firmware on your console. It is provided as is, without warranty
 (see [LICENSE](../LICENSE)); use it at your own risk.
