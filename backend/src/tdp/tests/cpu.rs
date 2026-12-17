@@ -179,6 +179,20 @@ fn offline_cpu_policy_returning_ebusy_does_not_disable_epp() {
 }
 
 #[test]
+fn an_epp_the_running_cpus_refuse_is_an_error_and_not_saved() {
+    run(async {
+        let bench = Bench::new("83N0").started().await;
+        let before = bench.file()["settings"]["epp"].clone();
+        bench.state().refused = vec!["epp"];
+        let answer = bench.answer("set_epp", scope(json!("power"), "", false));
+        let answer = answer.await.unwrap();
+        assert_eq!(answer["ok"], false, "{answer}");
+        assert_eq!(bench.file()["settings"]["epp"], before);
+        bench.unload().await;
+    });
+}
+
+#[test]
 fn a_control_some_policies_do_not_have_is_not_offered() {
     run(async {
         let bench = Bench::new("83N0");

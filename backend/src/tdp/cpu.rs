@@ -440,6 +440,8 @@ where
     EqFn: Fn(&str, &str) -> Result<bool, String>,
     ResFn: Fn(&str, &str) -> Result<String, String>,
 {
+    // amd-pstate also refuses a write with EBUSY on a CPU that runs: there the file can still be read
+    let is_offline = |path: &Path| io.read_text(path).is_err_and(|err| is_offline_error(&err));
     let mut changed: Vec<PathBuf> = Vec::new();
     let mut active_paths: Vec<PathBuf> = Vec::new();
     let write_res: Result<(), String> = (|| {
@@ -453,7 +455,7 @@ where
             changed.push(path.clone());
             match io.write_text(&path, &wanted) {
                 Ok(()) => {}
-                Err(err) if is_offline_error(&err) => {
+                Err(err) if is_offline_error(&err) && is_offline(&path) => {
                     changed.pop();
                     continue;
                 }
@@ -517,7 +519,7 @@ where
                             }
                             Ok(true) => {
                                 if let Err(err) = io.write_text(&path, &originals[&path]) {
-                                    if !is_offline_error(&err) {
+                                    if !(is_offline_error(&err) && is_offline(&path)) {
                                         failures.push(format!(
                                             "{name} rollback failed: {}",
                                             reason(err)

@@ -146,7 +146,9 @@ impl Io for Machine {
             state.refused_once = None;
         }
         if once.is_some() || hit(&state.refused) {
-            return Err(io::Error::from_raw_os_error(5));
+            // amd-pstate refuses an EPP with EBUSY while its governor is "performance"
+            let errno = if name.starts_with("epp") { 16 } else { 5 };
+            return Err(io::Error::from_raw_os_error(errno));
         }
         if hit(&state.ignored) {
             return Ok(());
