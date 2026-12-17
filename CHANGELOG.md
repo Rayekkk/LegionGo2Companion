@@ -14,6 +14,23 @@ All notable changes to Legion Go 2 Companion, newest first.
 - **Plugin:** it works again after Decky crashes or is killed, without restarting the console.
 - **Plugin:** when its backend has stopped, the panel says at once to restart Decky instead of waiting 10 seconds.
 - **Fan Control:** if the full-screen curve editor cannot be shown, only its window closes; Steam stays on screen.
+- **Plugin:** a damaged settings file or a full disk stops only the module it belongs to, and turning the plugin off no
+  longer waits for a running Wi-Fi change before the fan and the other modules are given back.
+- **Fan Control:** an external AMD graphics card no longer turns it off, and it can be turned on again after its
+  background process was killed.
+- **TDP:** one CPU core that is off no longer disables CPU Boost and EPP, and Extras notices when the firmware lowers the
+  boost limits.
+- **TDP, Go S:** saved limits are no longer lowered when the firmware allows less for a while.
+- **WiFi:** band settings work with network names that are not ASCII and with more than 32 saved networks, and undoing a
+  change never drops a network that works.
+- **WiFi:** the module turns on again also when the saved band policy does not apply any more.
+- **Gyro:** it returns at once after a controller is detached and attached, and **System default** works without one.
+- **Button mapping:** it returns within seconds after a controller is attached again.
+- **RGB:** a controller with an unknown lighting profile no longer keeps RGB control off.
+- **Vibration:** the settings are no longer sent to a sleeping controller every few seconds.
+- **Battery:** the protection can be turned off and reset also when the firmware reports two charging modes at once.
+- **Display:** changing to another screen no longer shows the HDR fix and brightness of the one before.
+- **Desktop app:** an open window waits for the new version during an update instead of closing with unsaved changes.
 
 ## [2.5.0] - 2026-12-08
 
