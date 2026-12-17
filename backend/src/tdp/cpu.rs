@@ -8,38 +8,23 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use dk::json::py_repr;
 use serde_json::{Value, json};
 
+use super::io::Io;
 use super::presets::{
     EPP_MAX, EPP_MIN, UNSUPPORTED_MODEL, canonical_epp_str, epp_named_numeric, is_epp_decimal,
 };
 use crate::core::root::Root;
 use crate::diag::{Diag, Key, shown};
 
-pub(crate) trait CpuIo: Send + Sync {
-    fn read_text(&self, path: &Path) -> io::Result<String>;
-    fn write_text(&self, path: &Path, value: &str) -> io::Result<()>;
-    fn exists(&self, path: &Path) -> bool;
+/// An error's text without the path and "(os error 5)".
+fn reason(error: io::Error) -> String {
+    shown(&dk::Error::from(error))
 }
 
-pub(crate) struct RealCpuIo;
-
-impl CpuIo for RealCpuIo {
-    fn read_text(&self, path: &Path) -> io::Result<String> {
-        Ok(fs::read_to_string(path)?.trim().to_owned())
-    }
-
-    fn write_text(&self, path: &Path, value: &str) -> io::Result<()> {
-        fs::write(path, value)
-    }
-
-    fn exists(&self, path: &Path) -> bool {
-        path.exists()
-    }
-}
-
-/// TDP 4: an offline CPU policy returns EBUSY / ENODEV / ENOENT on sysfs access.
-/// Skipping offline policies keeps Boost and EPP working for all online cores.
+/// A CPU that is offline keeps its policy folder, whose files answer EBUSY, ENODEV or ENOENT: such a policy is left out,
+/// so the others stay controllable.
 fn is_offline_error(err: &io::Error) -> bool {
     if err.kind() == io::ErrorKind::NotFound {
         return true;
@@ -125,24 +110,22 @@ pub(crate) fn cpufreq_control_dirs(root: &Root) -> Vec<PathBuf> {
     dedupe_control_dirs(cpus)
 }
 
-fn policy_files(root: &Root, io: &dyn CpuIo, leaf: &str) -> (Vec<PathBuf>, bool, String) {
-    let dirs = cpufreq_control_dirs(root);
-    let present: Vec<PathBuf> = dirs
-        .into_iter()
-        .map(|d| d.join(leaf))
-        .filter(|p| io.exists(p))
-        .collect();
-    if present.is_empty() {
-        return (Vec::new(), false, String::new());
+/// `leaf` in every CPUFreq policy: (paths, supported, error); all or none.
+fn policy_files(root: &Root, io: &dyn Io, leaf: &str, label: &str) -> (Vec<PathBuf>, bool, String) {
+    let mut paths = cpufreq_control_dirs(root);
+    paths.iter_mut().for_each(|path| path.push(leaf));
+    let present = paths.iter().filter(|path| io.exists(path)).count();
+    if present == 0 {
+        return (vec![], false, String::new());
     }
-    (present, true, String::new())
+    if present < paths.len() {
+        let error = format!("{label} is missing from one or more CPU policies");
+        return (vec![], true, error);
+    }
+    (paths, true, String::new())
 }
 
-fn boost_targets(
-    root: &Root,
-    io: &dyn CpuIo,
-    supported_model: bool,
-) -> (Vec<PathBuf>, bool, String) {
+fn boost_targets(root: &Root, io: &dyn Io, supported_model: bool) -> (Vec<PathBuf>, bool, String) {
     if !supported_model {
         return (Vec::new(), false, UNSUPPORTED_MODEL.to_owned());
     }
@@ -155,7 +138,7 @@ fn boost_targets(
     if io.exists(&amd_global) {
         return (vec![amd_global], true, String::new());
     }
-    policy_files(root, io, "boost")
+    policy_files(root, io, "boost", "CPU Boost")
 }
 
 fn parse_boost_token(value: &str) -> Option<bool> {
@@ -176,7 +159,7 @@ fn boost_write_token(original: &str, enabled: bool) -> &'static str {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct BoostCapture {
     pub supported: bool,
     pub available: bool,
@@ -187,11 +170,7 @@ pub(crate) struct BoostCapture {
     pub originals: BTreeMap<PathBuf, String>,
 }
 
-pub(crate) fn capture_cpu_boost(
-    root: &Root,
-    io: &dyn CpuIo,
-    supported_model: bool,
-) -> BoostCapture {
+pub(crate) fn capture_cpu_boost(root: &Root, io: &dyn Io, supported_model: bool) -> BoostCapture {
     let (targets, supported, discovery_error) = boost_targets(root, io, supported_model);
     let mut res = BoostCapture {
         supported,
@@ -212,8 +191,10 @@ pub(crate) fn capture_cpu_boost(
         match io.read_text(&path) {
             Ok(raw) => {
                 let Some(state) = parse_boost_token(&raw) else {
-                    res.error =
-                        format!("CPU Boost state unavailable: unexpected CPU Boost value {raw:?}");
+                    res.error = format!(
+                        "CPU Boost state unavailable: unexpected CPU Boost value {}",
+                        py_repr(&raw)
+                    );
                     return res;
                 };
                 originals.insert(path.clone(), raw);
@@ -222,7 +203,7 @@ pub(crate) fn capture_cpu_boost(
             }
             Err(err) if is_offline_error(&err) => continue,
             Err(err) => {
-                res.error = format!("CPU Boost state unavailable: {err}");
+                res.error = format!("CPU Boost state unavailable: {}", reason(err));
                 return res;
             }
         }
@@ -243,7 +224,7 @@ pub(crate) fn capture_cpu_boost(
     res
 }
 
-fn preference_tokens(root: &Root, io: &dyn CpuIo, path: &Path) -> Result<Vec<String>, String> {
+fn preference_tokens(root: &Root, io: &dyn Io, path: &Path) -> Result<Vec<String>, String> {
     let sibling = path
         .parent()
         .map(|p| p.join("energy_performance_available_preferences"))
@@ -258,17 +239,17 @@ fn preference_tokens(root: &Root, io: &dyn CpuIo, path: &Path) -> Result<Vec<Str
     if !io.exists(&source) {
         return Err("energy_performance_available_preferences".to_owned());
     }
-    let raw = io.read_text(&source).map_err(|e| e.to_string())?;
+    let raw = io.read_text(&source).map_err(reason)?;
     if raw.is_empty() {
         return Err("empty EPP preference list".to_owned());
     }
     let mut out = Vec::new();
     for token in raw.split_whitespace() {
         if token != "custom" && canonical_epp_str(token).is_none() {
-            return Err(format!("invalid EPP preference {token:?}"));
+            return Err(format!("invalid EPP preference {}", py_repr(token)));
         }
         if token != "custom" && is_epp_decimal(token) {
-            return Err(format!("invalid EPP preference {token:?}"));
+            return Err(format!("invalid EPP preference {}", py_repr(token)));
         }
         if !out.iter().any(|x| x == token) {
             out.push(token.to_owned());
@@ -277,7 +258,7 @@ fn preference_tokens(root: &Root, io: &dyn CpuIo, path: &Path) -> Result<Vec<Str
     Ok(out)
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct EppCapture {
     pub supported: bool,
     pub available: bool,
@@ -291,11 +272,11 @@ pub(crate) struct EppCapture {
     pub originals: BTreeMap<PathBuf, String>,
 }
 
-pub(crate) fn capture_epp(root: &Root, io: &dyn CpuIo, supported_model: bool) -> EppCapture {
+pub(crate) fn capture_epp(root: &Root, io: &dyn Io, supported_model: bool) -> EppCapture {
     let (targets, supported, discovery_error) = if !supported_model {
         (Vec::new(), false, UNSUPPORTED_MODEL.to_owned())
     } else {
-        policy_files(root, io, "energy_performance_preference")
+        policy_files(root, io, "energy_performance_preference", "EPP")
     };
     let mut res = EppCapture {
         supported,
@@ -336,7 +317,7 @@ pub(crate) fn capture_epp(root: &Root, io: &dyn CpuIo, supported_model: bool) ->
             }
             Err(err) if is_offline_error(&err) => continue,
             Err(err) => {
-                res.error = format!("EPP state unavailable: {err}");
+                res.error = format!("EPP state unavailable: {}", reason(err));
                 return res;
             }
         }
@@ -451,7 +432,7 @@ pub(crate) struct WriteOutcome {
 #[allow(clippy::too_many_arguments)]
 fn transactional_write<EqFn, ResFn>(
     root: &Root,
-    io: &dyn CpuIo,
+    io: &dyn Io,
     diag: &Diag,
     originals: &BTreeMap<PathBuf, String>,
     mut requested: BTreeMap<PathBuf, String>,
@@ -480,7 +461,7 @@ where
                     changed.pop();
                     continue;
                 }
-                Err(err) => return Err(err.to_string()),
+                Err(err) => return Err(reason(err)),
             }
             let actual = match io.read_text(&path) {
                 Ok(v) => v,
@@ -488,7 +469,7 @@ where
                     changed.pop();
                     continue;
                 }
-                Err(err) => return Err(err.to_string()),
+                Err(err) => return Err(reason(err)),
             };
             let resolved = resolve_readback(&wanted, &actual)?;
             requested.insert(path.clone(), resolved.clone());
@@ -501,7 +482,7 @@ where
             let actual = match io.read_text(path) {
                 Ok(v) => v,
                 Err(err) if is_offline_error(&err) => continue,
-                Err(err) => return Err(err.to_string()),
+                Err(err) => return Err(reason(err)),
             };
             if !equivalent(&actual, &requested[path])? {
                 return Err(format!(
@@ -526,7 +507,7 @@ where
                 let name = short_name(root, &path);
                 match io.read_text(&path) {
                     Err(err) if is_offline_error(&err) => continue,
-                    Err(err) => failures.push(format!("{name} rollback failed: {err}")),
+                    Err(err) => failures.push(format!("{name} rollback failed: {}", reason(err))),
                     Ok(cur) => match equivalent(&cur, &originals[&path]) {
                         Ok(true) => continue,
                         Ok(false) => match equivalent(&cur, &requested[&path]) {
@@ -541,7 +522,10 @@ where
                             Ok(true) => {
                                 if let Err(err) = io.write_text(&path, &originals[&path]) {
                                     if !is_offline_error(&err) {
-                                        failures.push(format!("{name} rollback failed: {err}"));
+                                        failures.push(format!(
+                                            "{name} rollback failed: {}",
+                                            reason(err)
+                                        ));
                                     }
                                     continue;
                                 }
@@ -553,9 +537,8 @@ where
                                         failures.push(format!("{name} rollback readback mismatch"))
                                     }
                                     Err(err) if is_offline_error(&err) => {}
-                                    Err(err) => {
-                                        failures.push(format!("{name} rollback failed: {err}"))
-                                    }
+                                    Err(err) => failures
+                                        .push(format!("{name} rollback failed: {}", reason(err))),
                                 }
                             }
                             Err(err) => failures.push(format!("{name} rollback failed: {err}")),
@@ -589,7 +572,7 @@ where
 
 pub(crate) fn apply_cpu_boost_hw(
     root: &Root,
-    io: &dyn CpuIo,
+    io: &dyn Io,
     diag: &Diag,
     supported_model: bool,
     enabled: bool,
@@ -634,7 +617,7 @@ pub(crate) fn apply_cpu_boost_hw(
 
 pub(crate) fn apply_epp_hw(
     root: &Root,
-    io: &dyn CpuIo,
+    io: &dyn Io,
     diag: &Diag,
     supported_model: bool,
     value: &str,

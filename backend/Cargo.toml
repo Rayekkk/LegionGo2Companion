@@ -19,9 +19,10 @@ publish = false
 
 [dependencies]
 deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", tag = "v0.4.0", version = "=0.4.0", features = ["update"] }
+# the RyzenAdj archive; the same crate and backend dk reads updates with
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 legion-sys = { path = "sys" }
 # the DSDT in the device report; already part of deckykit
-flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 regex-lite = "0.1"
 # float_roundtrip: a number from the panel or a settings file is the same double Python's float() gives; preserve_order:
 # keys stay in Python's dict order

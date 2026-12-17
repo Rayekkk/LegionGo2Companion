@@ -21,12 +21,13 @@ use crate::core::root::read_text;
 use crate::core::work::Shared;
 use crate::core::{Root, Stop};
 use crate::rgb::aml::read_dsdt_path;
-use crate::tdp::hw::{BIN_PATH, RealHw, TdpHw, ryzenadj_if_free};
+use crate::tdp::ryzenadj;
 
 /// How long one program may take.
 pub(super) const COMMAND_LIMIT: Duration = Duration::from_secs(4);
 /// RyzenAdj's: TDP's restore waits for its lock, and a stop has a few seconds in all.
 pub(super) const RYZENADJ_LIMIT: Duration = Duration::from_secs(1);
+const RYZENADJ_FOLDER: &str = "/var/lib/legiongo2companion-tdp";
 /// Per listed folder: the report stays readable.
 const MAX_ENTRIES: usize = 64;
 /// Lenovo's are 83-116 KiB.
@@ -131,10 +132,10 @@ pub(super) trait Tools: Send + Sync {
         program::run(argv, lang, limit, [4 << 20, 1 << 20])
     }
     fn ryzenadj_verified(&self) -> bool {
-        RealHw::new().ryzenadj_verified()
+        ryzenadj::verified(Path::new(RYZENADJ_FOLDER), ryzenadj::BINARY_SHA256)
     }
     fn ryzenadj_lock(&self) -> Option<MutexGuard<'static, ()>> {
-        ryzenadj_if_free()
+        ryzenadj::if_free()
     }
     fn memory(&self, dev_mem: &Path, base: u64, length: usize) -> Result<Vec<u8>, Error> {
         Ok(legion_sys::read_mmio(dev_mem, base, length)?)
@@ -545,7 +546,8 @@ pub(super) fn ryzenadj(context: &Context) -> Lines {
         return Err(Error::refusal("busy"));
     };
     let limit = RYZENADJ_LIMIT.min(context.left().max(Duration::from_millis(200)));
-    let done = context.tools.run(&[BIN_PATH, "--info"], "C", limit)?;
+    let binary = format!("{RYZENADJ_FOLDER}/ryzenadj");
+    let done = context.tools.run(&[&binary, "--info"], "C", limit)?;
     let out = String::from_utf8_lossy(&done.stdout);
     if done.late {
         return Err(Error::refusal("timed out"));

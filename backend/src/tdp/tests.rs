@@ -1,532 +1,983 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 
-use std::collections::{BTreeMap, HashSet};
-use std::io;
+//! The module over a console made of files: [`Machine`] only answers writes and RyzenAdj the way the firmware does.
+
+mod cpu;
+mod helper;
+mod keeping;
+mod profiles;
+
+use std::fs::File;
+use std::future::Future;
+use std::io::{self, Seek, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use dk::Error;
-use serde_json::json;
+use dk::net::Cancel;
+use serde_json::{Value, json};
 
 use super::Tdp;
-use super::cpu::{CpuIo, RealCpuIo};
-use super::hw::{ApplyResult, RaplTracker, TdpHw};
-use super::presets::{WmiCaps, limits_match_target, parse_ryzenadj_output};
-use crate::core::device::Device;
-use crate::core::root::Root;
+use super::hw::RaplTracker;
+use super::io::{Io, Ran, RealIo};
+use super::presets::{
+    HARD_MIN_MW, Mw, WmiCaps, canonical_epp_syntax, clamp_triplet, limits_match_target,
+    parse_ryzenadj_output, presets_json, presets_table,
+};
+use crate::core::clock::Clock;
+use crate::core::device::{Console, Device};
 use crate::core::testing::{Scratch, env, op, run};
-use crate::core::work::{Kind, Op};
-use crate::core::{Module, Name};
+use crate::core::work::{Kind, Op, Stop};
+use crate::core::{Env, Module, Name};
 
-struct BusyCpuIo {
-    inner: RealCpuIo,
-    busy_paths: Arc<Mutex<HashSet<PathBuf>>>,
+const WMI: &str = "sys/class/firmware-attributes/lenovo-wmi-other-0/attributes";
+const PROFILE: &str = "sys/class/platform-profile/platform-profile-0";
+const POLICY: &str = "sys/devices/system/cpu/cpufreq/policy";
+const PPT: [&str; 3] = ["ppt_pl1_spl", "ppt_pl2_sppt", "ppt_pl3_fppt"];
+/// The content of the tests' helper; its checksum is the pin.
+const HELPER: &[u8] = b"ryzenadj of the tests";
+
+/// What a download does.
+enum Archive {
+    Offline,
+    Bytes(Vec<u8>),
+    /// Goes on until it is cancelled.
+    Endless,
 }
 
-impl CpuIo for BusyCpuIo {
-    fn read_text(&self, path: &Path) -> io::Result<String> {
-        if self.busy_paths.lock().unwrap().contains(path) {
-            return Err(io::Error::from_raw_os_error(16)); // EBUSY
+type Hook = Box<dyn FnMut(&str) + Send>;
+
+struct Behaviour {
+    /// Every hardware write and RyzenAdj command, in order.
+    log: Vec<String>,
+    /// Writes that begin like these fail, for one of them only once.
+    refused: Vec<&'static str>,
+    refused_once: Option<&'static str>,
+    /// Writes that begin like these change nothing.
+    ignored: Vec<&'static str>,
+    /// Reads of paths with these fail with EBUSY.
+    busy: Vec<&'static str>,
+    /// The limits hold only after a change to "custom".
+    needs_profile_change: bool,
+    fresh: bool,
+    on_write: Option<Hook>,
+    online_reads: usize,
+    /// What RyzenAdj set, and when.
+    smu: Option<(Duration, [f64; 3])>,
+    wmi_written: Duration,
+    /// How RyzenAdj ends a write, and what `--info` says instead of the truth; -1 is a timeout.
+    smu_code: i32,
+    info: Option<(i32, &'static str)>,
+    archive: Archive,
+    downloads: usize,
+}
+
+/// The console behind the files.
+struct Machine {
+    root: PathBuf,
+    clock: Clock,
+    state: Mutex<Behaviour>,
+}
+
+impl Machine {
+    fn put(&self, path: &str, value: &str) {
+        let path = self.root.join(path);
+        if path.exists() {
+            std::fs::write(path, value).unwrap();
         }
-        self.inner.read_text(path)
+    }
+
+    fn get(&self, path: &str) -> String {
+        let text = std::fs::read_to_string(self.root.join(path)).unwrap_or_default();
+        text.trim().to_owned()
+    }
+
+    fn attributes(&self) -> [f64; 3] {
+        PPT.map(|name| {
+            let text = self.get(&format!("{WMI}/{name}/current_value"));
+            text.parse().unwrap_or(0.0)
+        })
+    }
+
+    /// The limits the processor has: RyzenAdj's, unless the firmware put its own there half a second after a write to
+    /// its attributes or a change of its mode.
+    fn smu(&self) -> [f64; 3] {
+        let state = self.state.lock().unwrap();
+        match state.smu {
+            Some((at, limits)) if at >= state.wmi_written + Duration::from_millis(500) => limits,
+            _ => self.attributes(),
+        }
+    }
+}
+
+impl Io for Machine {
+    fn read_text(&self, path: &Path) -> io::Result<String> {
+        let text = path.to_string_lossy().replace('\\', "/");
+        let mut state = self.state.lock().unwrap();
+        if state.busy.iter().any(|part| text.contains(part)) {
+            return Err(io::Error::from_raw_os_error(16));
+        }
+        state.online_reads += usize::from(text.ends_with("online"));
+        RealIo.read_text(path)
     }
 
     fn write_text(&self, path: &Path, value: &str) -> io::Result<()> {
-        if self.busy_paths.lock().unwrap().contains(path) {
-            return Err(io::Error::from_raw_os_error(16)); // EBUSY
+        let text = path.to_string_lossy().replace('\\', "/");
+        let mut parts = text.rsplit('/');
+        let (leaf, folder) = (parts.next().unwrap(), parts.next().unwrap());
+        let number = folder.trim_start_matches("policy");
+        let name = match leaf {
+            "current_value" => format!("{folder}={value}"),
+            "energy_performance_preference" => format!("epp{number}={value}"),
+            "boost" => format!("boost{number}={value}"),
+            _ => format!("{leaf}={value}"),
+        };
+        let mut state = self.state.lock().unwrap();
+        state.log.push(name.clone());
+        if let Some(hook) = &mut state.on_write {
+            hook(&name);
         }
-        self.inner.write_text(path, value)
+        let hit = |list: &[&str]| list.iter().any(|part| name.starts_with(part));
+        let once = state.refused_once.filter(|part| name.starts_with(part));
+        if once.is_some() {
+            state.refused_once = None;
+        }
+        if once.is_some() || hit(&state.refused) {
+            return Err(io::Error::from_raw_os_error(5));
+        }
+        if hit(&state.ignored) {
+            return Ok(());
+        }
+        match leaf {
+            "profile" => {
+                state.fresh = value == "custom";
+                state.wmi_written = self.clock.now();
+                if state.fresh {
+                    for name in PPT {
+                        self.put(&format!("{WMI}/{name}/current_value"), "9"); // entering it resets them
+                    }
+                }
+                for policy in 0..2 {
+                    let epp = format!("{POLICY}{policy}/energy_performance_preference");
+                    self.put(&epp, "balance_performance"); // a mode brings its own
+                }
+            }
+            "current_value" => {
+                if state.needs_profile_change && !state.fresh {
+                    return Ok(());
+                }
+                state.fresh &= folder != PPT[2];
+                state.wmi_written = self.clock.now();
+            }
+            _ => {}
+        }
+        std::fs::write(path, value)
     }
 
     fn exists(&self, path: &Path) -> bool {
-        self.inner.exists(path)
+        path.exists()
+    }
+
+    fn ryzenadj(&self, _binary: &Path, args: &[&str], _limit: Duration) -> Result<Ran, Error> {
+        let ran = |code: i32, stdout: String| {
+            let stderr = if code == -1 { "timeout" } else { "" }.to_owned();
+            Ok(Ran {
+                code,
+                stdout,
+                stderr,
+            })
+        };
+        if args == ["--info"] {
+            if let Some((code, text)) = self.state.lock().unwrap().info {
+                return ran(code, text.into());
+            }
+            let [spl, sppt, fppt] = self.smu();
+            let text = format!(
+                "CPU Family: Strix\n| STAPM LIMIT | {spl} |\n| PPT LIMIT FAST | {fppt} |\n| PPT LIMIT SLOW | {sppt} |\n"
+            );
+            return ran(0, text);
+        }
+        let mut state = self.state.lock().unwrap();
+        state.log.push(format!("ryzenadj {}", args.join(" ")));
+        if state.smu_code == 0 && args.len() == 3 {
+            let watts = |arg: &str| arg.split('=').nth(1).unwrap().parse::<f64>().unwrap() / 1e3;
+            let limits = [args[0], args[1], args[2]].map(watts);
+            state.smu = Some((self.clock.now(), limits));
+        }
+        ran(state.smu_code, String::new())
+    }
+
+    fn archive<'a>(
+        &'a self,
+        folder: &'a Path,
+        cancel: Cancel,
+    ) -> Pin<Box<dyn Future<Output = Result<File, Error>> + 'a>> {
+        let mut state = self.state.lock().unwrap();
+        state.downloads += 1;
+        let bytes = match &state.archive {
+            Archive::Offline => Err(Error::new("NetError", "The server could not be reached.")),
+            Archive::Bytes(bytes) => Ok(Some(bytes.clone())),
+            Archive::Endless => Ok(None),
+        };
+        Box::pin(async move {
+            let Some(bytes) = bytes? else {
+                while !cancel.is_cancelled() {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                return Err(Error::new("NetError", "cancelled"));
+            };
+            // outside the helper's folder, which has to stay empty after a failure
+            let path = folder.with_extension("archive");
+            let mut file = File::options()
+                .create(true)
+                .truncate(true)
+                .read(true)
+                .write(true)
+                .open(path)?;
+            file.write_all(&bytes)?;
+            file.rewind()?;
+            Ok(file)
+        })
     }
 }
 
-struct FakeState {
-    caps: Option<WmiCaps>,
-    wmi_current: (i64, i64, i64),
-    profile: String,
-    ac_online: bool,
-    rapl_uj: u64,
-    ryzenadj_avail: bool,
-    ryzenadj_limits: BTreeMap<String, f64>,
-    ryzenadj_apply_calls: Vec<(i64, i64, i64)>,
-    wmi_apply_calls: Vec<(i64, i64, i64)>,
+/// A gzipped tar: a folder, a file that is not wanted, then this one.
+fn archive_of(name: &str, content: &[u8]) -> Archive {
+    let mut tar = vec![];
+    let entries = [
+        ("pkg/", b'5', &b""[..]),
+        ("pkg/README", b'0', &[b'x'; 700]),
+        (name, b'0', content),
+    ];
+    for (name, kind, content) in entries {
+        let mut header = [0u8; 512];
+        header[..name.len()].copy_from_slice(name.as_bytes());
+        header[124..135].copy_from_slice(format!("{:011o}", content.len()).as_bytes());
+        header[156] = kind;
+        tar.extend(header);
+        tar.extend(content);
+        tar.resize(tar.len().next_multiple_of(512), 0);
+    }
+    tar.extend([0; 1024]);
+    let mut gz = flate2::write::GzEncoder::new(vec![], flate2::Compression::fast());
+    gz.write_all(&tar).unwrap();
+    Archive::Bytes(gz.finish().unwrap())
 }
 
-impl Default for FakeState {
-    fn default() -> Self {
-        Self {
-            caps: Some(WmiCaps {
-                spl: (5, 35),
-                sppt: (5, 37),
-                fppt: (5, 45),
+/// A console with the module on it.
+struct Bench {
+    root: Scratch,
+    env: Env,
+    machine: Arc<Machine>,
+    tdp: Tdp,
+    op: Op,
+    sent: Arc<Mutex<Vec<(String, Value)>>>,
+}
+
+impl Bench {
+    /// A Legion by its machine type, on the charger, in its Balanced mode, with nothing saved.
+    fn new(model: &str) -> Self {
+        let root = Scratch::go2();
+        root.write("sys/class/dmi/id/product_name", model);
+        root.write("proc/sys/kernel/random/boot_id", "boot-1");
+        let choices = "low-power balanced performance custom";
+        root.write(&format!("{PROFILE}/choices"), choices);
+        root.write(&format!("{PROFILE}/profile"), "balanced");
+        for name in PPT {
+            root.write(&format!("{WMI}/{name}/current_value"), "20");
+        }
+        root.write("sys/class/power_supply/ACAD/type", "Mains");
+        root.write("sys/class/power_supply/ACAD/online", "1");
+        for policy in 0..2 {
+            let write = |leaf: &str, value| root.write(&format!("{POLICY}{policy}/{leaf}"), value);
+            write("energy_performance_preference", "balance_performance");
+            write(
+                "energy_performance_available_preferences",
+                "default performance balance_performance balance_power power custom",
+            );
+            write("boost", "1");
+        }
+        std::fs::create_dir_all(root.0.join("var/lib")).unwrap();
+        let bench = Self::over(root);
+        bench.ceilings(match model {
+            "83E1" => [30, 32, 41],
+            "83N6" | "83L3" => [40, 43, 53],
+            _ => [35, 37, 45],
+        });
+        bench
+    }
+
+    /// The plugin started anew over the files of an earlier run.
+    fn over(root: Scratch) -> Self {
+        let mut env = env(&root);
+        let sent: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
+        let events = sent.clone();
+        env.emit = Arc::new(move |event, payload| {
+            events.lock().unwrap().push((event.to_owned(), payload))
+        });
+        let machine = Arc::new(Machine {
+            root: root.0.clone(),
+            clock: env.clock.clone(),
+            state: Mutex::new(Behaviour {
+                log: vec![],
+                refused: vec![],
+                refused_once: None,
+                ignored: vec![],
+                busy: vec![],
+                needs_profile_change: false,
+                fresh: false,
+                on_write: None,
+                online_reads: 0,
+                smu: None,
+                wmi_written: Duration::ZERO,
+                smu_code: 0,
+                info: None,
+                archive: Archive::Offline,
+                downloads: 0,
             }),
-            wmi_current: (16, 25, 30),
-            profile: "balanced".into(),
-            ac_online: true,
-            rapl_uj: 1_000_000,
-            ryzenadj_avail: false,
-            ryzenadj_limits: BTreeMap::new(),
-            ryzenadj_apply_calls: Vec::new(),
-            wmi_apply_calls: Vec::new(),
+        });
+        let tdp = Tdp::with(&env, machine.clone(), &dk::fs::sha256(HELPER));
+        let (op, _) = op(&env, Name::Tdp, Kind::Work);
+        Self {
+            root,
+            machine,
+            tdp,
+            op,
+            sent,
+            env,
         }
     }
-}
 
-struct FakeHw {
-    state: Arc<Mutex<FakeState>>,
-    cpu: BusyCpuIo,
-}
+    fn range(&self, min: [i64; 3], max: [i64; 3]) {
+        for (n, name) in PPT.iter().enumerate() {
+            let write = |leaf, watts: i64| {
+                self.root
+                    .write(&format!("{WMI}/{name}/{leaf}"), &watts.to_string());
+            };
+            write("min_value", min[n]);
+            write("max_value", max[n]);
+        }
+    }
 
-type BusySet = Arc<Mutex<HashSet<PathBuf>>>;
+    fn ceilings(&self, max: [i64; 3]) {
+        self.range([5; 3], max);
+    }
 
-impl FakeHw {
-    fn new() -> (Arc<Self>, Arc<Mutex<FakeState>>, BusySet) {
-        let state = Arc::new(Mutex::new(FakeState::default()));
-        let busy = Arc::new(Mutex::new(HashSet::new()));
-        let hw = Arc::new(Self {
-            state: state.clone(),
-            cpu: BusyCpuIo {
-                inner: RealCpuIo,
-                busy_paths: busy.clone(),
-            },
-        });
-        (hw, state, busy)
+    /// With this settings file before the start.
+    fn saved_as(self, values: Value) -> Self {
+        let text = values.to_string();
+        self.root.write("settings/tdp_settings.json", &text);
+        self
+    }
+
+    /// With RyzenAdj of an earlier start.
+    fn with_helper(self) -> Self {
+        let folder = self.helper_folder();
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("ryzenadj"), HELPER).unwrap();
+        #[cfg(unix)]
+        for (path, mode) in [(folder.join("ryzenadj"), 0o755), (folder, 0o700)] {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(path, PermissionsExt::from_mode(mode)).unwrap();
+        }
+        self
+    }
+
+    fn helper_folder(&self) -> PathBuf {
+        self.root.0.join("var/lib/legiongo2companion-tdp")
+    }
+
+    /// What the helper's folder holds.
+    fn helper_files(&self) -> Vec<String> {
+        let entries = std::fs::read_dir(self.helper_folder())
+            .into_iter()
+            .flatten();
+        let name = |entry: std::fs::DirEntry| entry.file_name().to_string_lossy().into_owned();
+        entries.map(|entry| name(entry.unwrap())).collect()
+    }
+
+    /// With Extras unlocked and these global limits, RyzenAdj there.
+    fn with_extras(self, watts: [i64; 3]) -> Self {
+        let mut saved = values(watts, "custom");
+        saved["extras_unlocked"] = json!(true);
+        self.with_helper().saved_as(json!({"settings": saved}))
+    }
+
+    async fn applies(&self) {
+        let device = Device::detect(&self.env.root);
+        self.tdp.applicable(&self.env, &device).await.unwrap();
+    }
+
+    async fn started(self) -> Self {
+        self.applies().await;
+        self.start().0.await.unwrap();
+        self
+    }
+
+    /// A start, and the signal that stops it.
+    fn start(&self) -> (crate::core::Fut<'_, ()>, Stop) {
+        let (op, stop) = op(&self.env, Name::Tdp, Kind::Start);
+        (self.tdp.start(op), stop)
+    }
+
+    async fn unload(&self) {
+        self.tdp.unload(self.op.clone()).await.unwrap();
+    }
+
+    async fn uninstall(&self) -> Result<(), Error> {
+        let (op, _) = op(&self.env, Name::Tdp, Kind::Cleanup);
+        self.tdp.uninstall(op).await
+    }
+
+    fn state(&self) -> MutexGuard<'_, Behaviour> {
+        self.machine.state.lock().unwrap()
+    }
+
+    /// The hardware writes since the last call.
+    fn wrote(&self) -> Vec<String> {
+        std::mem::take(&mut self.state().log)
+    }
+
+    async fn answer(&self, rpc: &'static str, args: Value) -> Result<Value, Error> {
+        let args = args.as_array().unwrap().clone();
+        self.tdp.call(self.op.clone(), rpc, args).await
+    }
+
+    /// The state of an accepted call.
+    async fn call(&self, rpc: &'static str, args: Value) -> Value {
+        let answer = self.answer(rpc, args).await.unwrap();
+        assert_eq!(answer["ok"], json!(true), "{rpc}: {answer}");
+        answer["state"].clone()
+    }
+
+    /// The text of a refused one.
+    async fn refusal(&self, rpc: &'static str, args: Value) -> String {
+        match self.answer(rpc, args).await {
+            Ok(answer) => {
+                assert_eq!(answer["ok"], json!(false), "{rpc}: {answer}");
+                answer["error"].as_str().unwrap().to_owned()
+            }
+            Err(error) => {
+                assert!(error.is_refusal(), "{error:?}");
+                error.message().to_owned()
+            }
+        }
+    }
+
+    /// Set the limits of a game ("": Global) in watts.
+    async fn set(&self, app: &str, watts: [i64; 3], preset: &str) -> Value {
+        self.call("apply_tdp", limits(app, watts, preset)).await
+    }
+
+    /// What the loop does every five seconds.
+    async fn pass(&self) {
+        self.tdp.passes.run(&self.op).await;
+    }
+
+    /// The same after this many seconds.
+    async fn pass_after(&self, seconds: u64) {
+        self.env.clock.advance(Duration::from_secs(seconds));
+        self.pass().await;
+    }
+
+    fn charger(&self, on: bool) {
+        let value = if on { "1" } else { "0" };
+        self.root.write("sys/class/power_supply/ACAD/online", value);
+    }
+
+    /// Steam runs this game, "" for none.
+    fn play(&self, app: &str) {
+        let _ = std::fs::remove_dir_all(self.root.0.join("proc/77"));
+        if !app.is_empty() {
+            let line = format!("reaper\0SteamLaunch\0AppId={app}\0");
+            self.root.write("proc/77/cmdline", &line);
+        }
+    }
+
+    /// Nothing can be saved any more, or again: a folder is in the file's place.
+    fn disk_full(&self, full: bool) {
+        let file = self.root.0.join("settings/tdp_settings.json");
+        let away = self.root.0.join("away");
+        if full {
+            std::fs::rename(&file, away).unwrap();
+            std::fs::create_dir(file).unwrap();
+        } else {
+            std::fs::remove_dir(&file).unwrap();
+            std::fs::rename(away, file).unwrap();
+        }
+    }
+
+    fn firmware(&self) -> [i64; 3] {
+        self.machine.attributes().map(|watts| watts as i64)
+    }
+
+    fn mode(&self) -> String {
+        self.machine.get(&format!("{PROFILE}/profile"))
+    }
+
+    /// CPU Boost and EPP of the second policy, the one written last.
+    fn cpu(&self) -> (String, String) {
+        let read = |leaf| self.machine.get(&format!("{POLICY}1/{leaf}"));
+        (read("boost"), read("energy_performance_preference"))
+    }
+
+    fn file(&self) -> Value {
+        serde_json::from_str(&self.root.read("settings/tdp_settings.json")).unwrap()
+    }
+
+    fn event(&self, name: &str) -> Value {
+        let found = self.env.diag.find(name);
+        found.unwrap_or_else(|| panic!("no {name}"))
+    }
+
+    fn events(&self, name: &str) -> Vec<Value> {
+        let records = self.env.diag.records().into_iter();
+        records.filter(|record| record["event"] == name).collect()
+    }
+
+    fn sent(&self, event: &str) -> Vec<Value> {
+        let sent = self.sent.lock().unwrap();
+        let found = sent.iter().filter(|(name, _)| name == event);
+        found.map(|(_, payload)| payload.clone()).collect()
     }
 }
 
-impl TdpHw for FakeHw {
-    fn cpu_io(&self) -> &dyn CpuIo {
-        &self.cpu
-    }
+/// The arguments of apply_tdp as rpcs.rs completes them.
+fn limits(app: &str, [spl, sppt, fppt]: [i64; 3], preset: &str) -> Value {
+    let [spl, sppt, fppt] = [spl, sppt, fppt].map(|watts| watts * 1000);
+    json!([spl, sppt, fppt, app, preset, null, false])
+}
 
-    fn wmi_caps(&self, _op: &Op) -> Option<WmiCaps> {
-        self.state.lock().unwrap().caps
-    }
+/// Saved limits.
+fn values([spl, sppt, fppt]: [i64; 3], preset: &str) -> Value {
+    let [spl, sppt, fppt] = [spl, sppt, fppt].map(|watts| watts * 1000);
+    let key =
+        json!({"spl": spl, "sppt": sppt, "fppt": fppt, "active_preset": preset, "preset": preset});
+    key
+}
 
-    fn wmi_read_current(&self, _op: &Op) -> Option<(i64, i64, i64)> {
-        Some(self.state.lock().unwrap().wmi_current)
-    }
+// ---- limits through the firmware ----
 
-    fn profile_exists(&self, _root: &Root) -> bool {
-        true
-    }
+#[test]
+fn limits_are_latched_by_a_change_of_mode_through_the_lowest_one() {
+    run(async {
+        let bench = Bench::new("83N0").started().await;
+        let ppt = |[spl, sppt, fppt]: [i64; 3]| {
+            [
+                format!("ppt_pl1_spl={spl}"),
+                format!("ppt_pl2_sppt={sppt}"),
+                format!("ppt_pl3_fppt={fppt}"),
+            ]
+        };
+        let wrote = bench.wrote();
+        assert_eq!(wrote[..2], ["profile=low-power", "profile=custom"]);
+        assert_eq!(wrote[2..], ppt([16, 25, 30]));
+        let context = &bench.event("limits_applied")["context"];
+        assert_eq!(context["reason"], "startup", "{context}");
+        assert_eq!(
+            (&context["spl"], &context["fppt"]),
+            (&json!(16), &json!(30))
+        );
 
-    fn profile_read(&self, _op: &Op) -> Option<String> {
-        Some(self.state.lock().unwrap().profile.clone())
-    }
+        // in "custom" already: no dip through another mode while a write holds
+        bench.set("", [20, 32, 35], "performance").await;
+        assert_eq!(bench.wrote(), ppt([20, 32, 35]));
 
-    fn profile_choices(&self, _root: &Root) -> Vec<String> {
-        vec![
-            "low-power".into(),
-            "balanced".into(),
-            "performance".into(),
-            "custom".into(),
-        ]
-    }
+        bench.state().needs_profile_change = true;
+        bench.set("", [8, 15, 20], "silent").await;
+        assert_eq!(bench.firmware(), [8, 15, 20]);
+        assert_eq!(bench.wrote()[3..5], ["profile=low-power", "profile=custom"]);
 
-    fn profile_write(&self, _op: &Op, value: &str) -> bool {
-        self.state.lock().unwrap().profile = value.to_owned();
-        true
-    }
-
-    fn apply_wmi(&self, _op: &Op, spl_w: i64, sppt_w: i64, fppt_w: i64) -> ApplyResult {
-        let mut s = self.state.lock().unwrap();
-        s.profile = "custom".into();
-        s.wmi_current = (spl_w, sppt_w, fppt_w);
-        s.wmi_apply_calls.push((spl_w, sppt_w, fppt_w));
-        ApplyResult::ok()
-    }
-
-    fn read_ac_online(&self, _op: &Op) -> bool {
-        self.state.lock().unwrap().ac_online
-    }
-
-    fn rapl_energy(&self, _root: &Root) -> Option<(u64, Option<u64>)> {
-        Some((self.state.lock().unwrap().rapl_uj, Some(u64::MAX)))
-    }
-
-    fn ryzenadj_verified(&self) -> bool {
-        self.state.lock().unwrap().ryzenadj_avail
-    }
-
-    fn ryzenadj_info(&self, _op: &Op) -> BTreeMap<String, f64> {
-        self.state.lock().unwrap().ryzenadj_limits.clone()
-    }
-
-    fn ryzenadj_apply(&self, _op: &Op, spl_mw: i64, sppt_mw: i64, fppt_mw: i64) -> ApplyResult {
-        let mut s = self.state.lock().unwrap();
-        s.ryzenadj_apply_calls.push((spl_mw, sppt_mw, fppt_mw));
-        s.ryzenadj_limits
-            .insert("spl_limit".into(), spl_mw as f64 / 1000.0);
-        s.ryzenadj_limits
-            .insert("sppt_limit".into(), sppt_mw as f64 / 1000.0);
-        s.ryzenadj_limits
-            .insert("fppt_limit".into(), fppt_mw as f64 / 1000.0);
-        ApplyResult::ok()
-    }
-
-    fn ryzenadj_max_performance(&self, _op: &Op) -> ApplyResult {
-        ApplyResult::ok()
-    }
-
-    fn ensure_ryzenadj(&self, _download: bool) -> Result<bool, Error> {
-        Ok(self.state.lock().unwrap().ryzenadj_avail)
-    }
+        // a kernel with other names: the first that is not ours
+        bench
+            .root
+            .write(&format!("{PROFILE}/choices"), "quiet loud custom");
+        bench.set("", [20, 32, 35], "performance").await;
+        assert_eq!(bench.wrote()[3], "profile=quiet");
+        assert_eq!(bench.firmware(), [20, 32, 35]);
+    });
 }
 
 #[test]
-fn pure_ryzenadj_parser_and_tdp2_asymmetric_drift_tolerance() {
-    let sample = "\
-| STAPM LIMIT | 31.000 |
-| STAPM VALUE | 24.500 |
-| PPT LIMIT FAST | 49.000 |
-| PPT LIMIT SLOW | 45.000 |
-";
-    let parsed = parse_ryzenadj_output(sample);
-    assert_eq!(parsed["spl_limit"], 31.0);
-    assert_eq!(parsed["sppt_limit"], 45.0);
-    assert_eq!(parsed["fppt_limit"], 49.0);
+fn a_refused_change_is_told_and_the_limits_before_come_back() {
+    run(async {
+        let bench = Bench::new("83N0").started().await;
+        bench
+            .call("set_epp", json!(["power", "", false, null, false]))
+            .await;
+        bench.state().ignored = vec!["ppt_pl2_sppt=32"];
+        let performance = limits("", [20, 32, 35], "performance");
+        assert_eq!(
+            bench.refusal("apply_tdp", performance.clone()).await,
+            "ppt_pl2_sppt=9 want 32; previous target restored"
+        );
+        assert_eq!(bench.firmware(), [16, 25, 30]);
+        assert_eq!(bench.cpu().1, "power", "what the change of mode reset");
+        assert_eq!(bench.file()["settings"]["active_spl"], 16_000);
+        assert_eq!(bench.file()["settings"]["spl"], 16_000);
 
-    // TDP 2: on ryzenadj, SPL has 6 W tolerance, while SPPT/FPPT use 1 W tolerance.
-    assert!(limits_match_target(
-        (30.0, 50.0, 50.0),
-        (35.0, 50.0, 50.0),
-        "ryzenadj"
-    ));
-    assert!(!limits_match_target(
-        (35.0, 45.0, 50.0),
-        (35.0, 50.0, 50.0),
-        "ryzenadj"
-    ));
-    assert!(!limits_match_target(
-        (35.0, 50.0, 45.0),
-        (35.0, 50.0, 50.0),
-        "ryzenadj"
-    ));
+        bench.state().needs_profile_change = true;
+        bench.state().refused = vec!["profile=custom"];
+        assert_eq!(
+            bench.refusal("apply_tdp", performance).await,
+            "cannot select custom profile; hardware rollback failed; check limits"
+        );
+    });
+}
+
+/// Every change of the user that writes limits puts them back when the firmware refuses them, and when the disk is full.
+#[test]
+fn every_change_is_undone_after_a_refusal_and_after_a_failed_save() {
+    let custom = values([17, 24, 40], "custom");
+    let balanced = values([16, 25, 30], "balanced");
+    let mut off = balanced.clone();
+    off["enabled"] = json!(false);
+    let mut extras = values([17, 40, 50], "custom");
+    extras["extras_unlocked"] = json!(true);
+    let none = json!({});
+    let silent = json!({"7": values([8, 15, 20], "silent")});
+    let performance = [20, 32, 35];
+    let ac = json!(["7", 20_000, 32_000, 35_000, true, "", false]);
+    for (rpc, args, game, settings, profiles) in [
+        ("set_plugin_enabled", json!([true]), "", &off, &none),
+        ("set_plugin_enabled", json!([false]), "", &balanced, &none),
+        (
+            "set_advanced_tdp_control",
+            json!([false]),
+            "",
+            &custom,
+            &none,
+        ),
+        (
+            "set_separate_battery_presets",
+            json!([true]),
+            "",
+            &balanced,
+            &none,
+        ),
+        ("set_extras_unlocked", json!([false]), "", &extras, &none),
+        (
+            "apply_tdp",
+            limits("", performance, ""),
+            "",
+            &balanced,
+            &none,
+        ),
+        (
+            "apply_tdp",
+            limits("7", performance, ""),
+            "7",
+            &balanced,
+            &none,
+        ),
+        ("set_game_ac_profile", ac, "7", &balanced, &none),
+        ("delete_game_profile", json!(["7"]), "7", &balanced, &silent),
+        (
+            "set_game_profile_active",
+            json!(["7", false]),
+            "7",
+            &balanced,
+            &silent,
+        ),
+    ] {
+        for disk in [false, true] {
+            run(async {
+                let what = format!("{rpc} {args} disk={disk}");
+                let baseline = json!({
+                    "platform_profile": "balanced",
+                    "cpu_boost_enabled": true,
+                    "epp": "balance_performance",
+                });
+                let bench = Bench::new("83N0").with_helper().saved_as(json!({
+                    "settings": settings,
+                    "game_profiles": profiles,
+                    "baseline": baseline,
+                }));
+                bench.charger(rpc != "set_separate_battery_presets");
+                bench.play(game);
+                let bench = bench.started().await;
+                let before = || (bench.mode(), bench.machine.smu(), bench.cpu());
+                let (now, file) = (before(), bench.file());
+                bench.wrote();
+                if rpc == "set_extras_unlocked" {
+                    bench.ceilings([30, 32, 41]); // else the firmware has the lowered limits already
+                }
+                // the first change of the mode fails: in place nothing holds
+                bench.state().needs_profile_change = true;
+                if disk {
+                    bench.disk_full(true);
+                } else {
+                    bench.state().refused_once = Some(match &args[0] {
+                        Value::Bool(false) if rpc == "set_plugin_enabled" => "profile=balanced",
+                        _ => "profile=custom",
+                    });
+                }
+                let text = bench.refusal(rpc, args.clone()).await;
+                let wrote = bench.wrote();
+                if disk {
+                    bench.disk_full(false);
+                }
+                let told = text.ends_with("; previous target restored");
+                assert!(told, "{what}: {text} {wrote:?}");
+                assert_eq!(before().0, now.0, "{what}: {wrote:?}");
+                if now.0 == "custom" {
+                    assert_eq!(before().1, now.1, "{what}: {wrote:?}");
+                }
+                assert_eq!(before().2, now.2, "{what}");
+                assert_eq!(bench.file(), file, "{what}");
+            });
+        }
+    }
 }
 
 #[test]
 fn temporary_firmware_ceiling_never_mutates_saved_limits_on_go_s() {
     run(async {
-        let scratch = Scratch::new();
-        scratch.write("sys/class/dmi/id/sys_vendor", "LENOVO");
-        scratch.write("sys/class/dmi/id/product_name", "83L3");
-        let e = env(&scratch);
-        let (hw, st, _busy) = FakeHw::new();
-        // Start on AC with 30/35/40 W ceilings (Go S).
-        st.lock().unwrap().caps = Some(WmiCaps {
-            spl: (5, 30),
-            sppt: (5, 35),
-            fppt: (5, 40),
-        });
-        let module = Tdp::with_hw(hw);
-        let dev = Device::detect(&e.root);
-        assert!(module.applicable(&e, &dev).await.unwrap());
-
-        let (o, _stop) = op(&e, Name::Tdp, Kind::Work);
-        module.start(o.clone()).await.unwrap();
-
-        // Save 30/35/40 W.
-        let r = module
-            .call(
-                o.clone(),
-                "apply_tdp",
-                vec![
-                    json!(30_000),
-                    json!(35_000),
-                    json!(40_000),
-                    json!(""),
-                    json!("performance"),
-                    json!(null),
-                    json!(false),
-                ],
-            )
-            .await
-            .unwrap();
-        assert_eq!(r["ok"], json!(true));
-
-        // Firmware temporarily lowers ceiling to 20/25/30 W (e.g. battery / thermal limit).
-        st.lock().unwrap().caps = Some(WmiCaps {
-            spl: (5, 20),
-            sppt: (5, 25),
-            fppt: (5, 30),
-        });
-        let _ = module.call(o.clone(), "get_caps", vec![]).await.unwrap();
-        // Toggle an unrelated setting so settings are loaded and saved while ceiling is low.
-        let r = module
-            .call(o.clone(), "set_advanced_tdp_control", vec![json!(false)])
-            .await
-            .unwrap();
-        assert_eq!(r["ok"], json!(true));
-
-        // TDP 1: saved limits must still be 30/35/40 W, NOT permanently clamped to 20/25/30 W!
-        let settings = module
-            .call(o.clone(), "get_settings", vec![])
-            .await
-            .unwrap();
-        assert_eq!(settings["state"]["spl"], json!(30_000));
-        assert_eq!(settings["state"]["sppt"], json!(35_000));
-        assert_eq!(settings["state"]["fppt"], json!(40_000));
-
-        module.unload(o).await.unwrap();
+        let bench = Bench::new("83L3").started().await;
+        bench.set("", [30, 35, 40], "performance").await;
+        bench.ceilings([20, 25, 30]);
+        bench.call("get_caps", json!([])).await;
+        // another change reads and saves the settings while the ceiling is low
+        bench.call("set_advanced_tdp_control", json!([false])).await;
+        let saved = bench.file()["settings"].clone();
+        for (key, mw) in [("spl", 30_000), ("sppt", 35_000), ("fppt", 40_000)] {
+            assert_eq!(saved[key], mw);
+        }
+        // what is applied stays inside it
+        bench.call("reapply", json!([])).await;
+        assert_eq!(bench.firmware(), [20, 25, 30]);
+        bench.ceilings([40, 43, 53]);
+        bench.call("reapply", json!([])).await;
+        assert_eq!(bench.firmware(), [30, 35, 40]);
     });
 }
 
 #[test]
-fn ryzenadj_drift_detects_reverted_sppt_within_6w_band() {
+fn a_go_s_keeps_53_w_and_never_runs_ryzenadj() {
     run(async {
-        let scratch = Scratch::go2();
-        let e = env(&scratch);
-        let (hw, st, _busy) = FakeHw::new();
-        st.lock().unwrap().ryzenadj_avail = true;
-        let module = Tdp::with_hw(hw);
-        let dev = Device::detect(&e.root);
-        assert!(module.applicable(&e, &dev).await.unwrap());
-
-        let (o, _stop) = op(&e, Name::Tdp, Kind::Work);
-        module.start(o.clone()).await.unwrap();
-        let _ = module
-            .call(o.clone(), "set_extras_unlocked", vec![json!(true)])
-            .await
-            .unwrap();
-        let r = module
-            .call(
-                o.clone(),
-                "apply_tdp",
-                vec![
-                    json!(35_000),
-                    json!(50_000),
-                    json!(50_000),
-                    json!(""),
-                    json!("custom"),
-                    json!(null),
-                    json!(false),
-                ],
-            )
-            .await
-            .unwrap();
-        assert_eq!(r["ok"], json!(true));
-        let before_calls = st.lock().unwrap().ryzenadj_apply_calls.len();
-
-        // Firmware reverts SPPT from 50 W to 46 W (only 4 W difference: inside 6 W, outside 1 W).
-        st.lock()
-            .unwrap()
-            .ryzenadj_limits
-            .insert("sppt_limit".into(), 46.0);
-        e.clock.advance(Duration::from_secs(20));
-
-        // Run enforce pass — TDP 2 must detect the 4 W SPPT drop and re-apply via RyzenAdj.
-        module.worker().enforce_target(&o, (35_000, 50_000, 50_000));
+        let bench = Bench::new("83N6").with_helper().started().await;
+        bench.set("", [40, 43, 53], "max").await;
+        assert_eq!(bench.firmware(), [40, 43, 53]);
+        bench.unload().await;
+        let Bench { root, .. } = bench;
+        root.write(&format!("{WMI}/{}/current_value", PPT[2]), "30");
+        let bench = Bench::over(root).started().await;
+        assert_eq!(bench.firmware(), [40, 43, 53], "after a restart");
+        let state = bench.call("get_settings", json!([])).await;
+        assert_eq!(state["fppt"], 53_000);
+        let running = json!({"spl": 40, "sppt": 43, "fppt": 53, "preset": "max", "battery": false, "game": false});
+        assert_eq!(state["running"], running);
         assert_eq!(
-            st.lock().unwrap().ryzenadj_apply_calls.len(),
-            before_calls + 1
+            bench.refusal("set_extras_unlocked", json!([true])).await,
+            "Allow up to 50 W is not available on this console."
         );
-
-        module.unload(o).await.unwrap();
-    });
-}
-
-#[test]
-fn stale_rapl_sample_is_dropped_after_long_gap() {
-    let mut tracker = RaplTracker::new();
-    // First reading seeds the baseline.
-    assert_eq!(
-        tracker.sample(10_000_000, None, Duration::from_secs(100)),
-        None
-    );
-    // Normal 2 s interval: 30 J / 2 s = 15.0 W.
-    let w = tracker
-        .sample(40_000_000, None, Duration::from_secs(102))
-        .expect("fresh sample");
-    assert!((w - 15.0).abs() < 0.01);
-    // Panel closed for 10 minutes (600 s > 10 s max age): TDP 3 drops the stale sample.
-    assert_eq!(
-        tracker.sample(500_000_000, None, Duration::from_secs(702)),
-        None
-    );
-    // Next 2 s tick returns the accurate current draw (20 J / 2 s = 10.0 W).
-    let w2 = tracker
-        .sample(520_000_000, None, Duration::from_secs(704))
-        .expect("recovered sample");
-    assert!((w2 - 10.0).abs() < 0.01);
-}
-
-#[test]
-fn offline_cpu_policy_returning_ebusy_does_not_disable_epp() {
-    run(async {
-        let scratch = Scratch::go2();
-        scratch.write(
-            "sys/devices/system/cpu/cpufreq/policy0/energy_performance_preference",
-            "balance_performance",
-        );
-        scratch.write(
-            "sys/devices/system/cpu/cpufreq/policy0/energy_performance_available_preferences",
-            "default performance balance_performance balance_power power",
-        );
-        scratch.write(
-            "sys/devices/system/cpu/cpufreq/policy1/energy_performance_preference",
-            "balance_performance",
-        );
-        scratch.write(
-            "sys/devices/system/cpu/cpufreq/policy1/energy_performance_available_preferences",
-            "default performance balance_performance balance_power power",
-        );
-        let e = env(&scratch);
-        let (hw, _st, busy) = FakeHw::new();
-        // Simulate policy1 being offline (EBUSY).
-        busy.lock().unwrap().insert(
-            e.root
-                .path("sys/devices/system/cpu/cpufreq/policy1/energy_performance_preference"),
-        );
-
-        let module = Tdp::with_hw(hw);
-        let dev = Device::detect(&e.root);
-        assert!(module.applicable(&e, &dev).await.unwrap());
-        let (o, _stop) = op(&e, Name::Tdp, Kind::Work);
-        module.start(o.clone()).await.unwrap();
-
-        // TDP 4: EPP stays available and writable on policy0 despite policy1 returning EBUSY.
-        let status = module
-            .call(
-                o.clone(),
-                "get_cpu_power_controls",
-                vec![json!(""), json!(false)],
-            )
-            .await
-            .unwrap();
-        assert_eq!(status["ok"], json!(true));
-        assert_eq!(status["state"]["epp"]["available"], json!(true));
-        assert_eq!(
-            status["state"]["epp"]["value"],
-            json!("balance_performance")
-        );
-
-        let set = module
-            .call(
-                o.clone(),
-                "set_epp",
-                vec![
-                    json!("performance"),
-                    json!(""),
-                    json!(false),
-                    json!(null),
-                    json!(false),
-                ],
-            )
-            .await
-            .unwrap();
-        assert_eq!(set["ok"], json!(true));
-        assert_eq!(set["state"]["epp"]["value"], json!("performance"));
-
-        module.unload(o).await.unwrap();
+        let caps = bench.call("get_caps", json!([])).await;
+        assert_eq!(caps["max"], json!({"spl": 40, "sppt": 43, "fppt": 53}));
+        assert_eq!(caps["helper_retry_available"], false);
+        // the single dial of Custom reaches the model's own boosts
+        bench.call("set_advanced_tdp_control", json!([false])).await;
+        bench.set("", [40, 40, 40], "custom").await;
+        assert_eq!(bench.firmware(), [40, 43, 53]);
+        assert!(!bench.wrote().iter().any(|w| w.starts_with("ryzenadj")));
     });
 }
 
 #[test]
 fn set_advanced_tdp_control_off_immediately_syncs_custom_limits() {
     run(async {
-        let scratch = Scratch::go2();
-        let e = env(&scratch);
-        let (hw, st, _busy) = FakeHw::new();
-        let module = Tdp::with_hw(hw);
-        let dev = Device::detect(&e.root);
-        assert!(module.applicable(&e, &dev).await.unwrap());
-        let (o, _stop) = op(&e, Name::Tdp, Kind::Work);
-        module.start(o.clone()).await.unwrap();
-
-        // Set a split custom triplet (18/25/30 W).
-        let applied = module
-            .call(
-                o.clone(),
-                "apply_tdp",
-                vec![
-                    json!(18_000),
-                    json!(25_000),
-                    json!(30_000),
-                    json!(""),
-                    json!("custom"),
-                    json!(null),
-                    json!(false),
-                ],
-            )
-            .await
-            .unwrap();
-        assert_eq!(applied["ok"], json!(true));
-        assert_eq!(st.lock().unwrap().wmi_current, (18, 25, 30));
-
-        // Turning advanced_tdp_control off applies derived (spl, spl+10W, spl+15W) = (18, 28, 33)
-        // without destroying the saved custom sppt/fppt.
-        let res = module
-            .call(o.clone(), "set_advanced_tdp_control", vec![json!(false)])
-            .await
-            .unwrap();
-        assert_eq!(res["ok"], json!(true));
-        assert_eq!(st.lock().unwrap().wmi_current, (18, 28, 33));
-
-        // Re-enabling advanced_tdp_control restores the saved custom (18, 25, 30).
-        let res = module
-            .call(o.clone(), "set_advanced_tdp_control", vec![json!(true)])
-            .await
-            .unwrap();
-        assert_eq!(res["ok"], json!(true));
-        assert_eq!(st.lock().unwrap().wmi_current, (18, 25, 30));
-
-        module.unload(o).await.unwrap();
+        let bench = Bench::new("83N0").started().await;
+        bench.set("", [18, 25, 30], "custom").await;
+        bench.call("set_advanced_tdp_control", json!([false])).await;
+        assert_eq!(bench.firmware(), [18, 28, 33]);
+        assert_eq!(bench.file()["settings"]["sppt"], 25_000, "the choice stays");
+        bench.call("set_advanced_tdp_control", json!([true])).await;
+        assert_eq!(bench.firmware(), [18, 25, 30]);
+        // a preset has boosts of its own: nothing to write
+        bench.set("", [16, 25, 30], "balanced").await;
+        bench.wrote();
+        bench.call("set_advanced_tdp_control", json!([false])).await;
+        assert_eq!(bench.wrote(), [""; 0]);
+        // the dial: 10 and 15 W above it, inside the firmware's range
+        for (dial, want) in [(5, [5, 15, 20]), (27, [27, 37, 42]), (35, [35, 37, 45])] {
+            bench.set("", [dial; 3], "custom").await;
+            assert_eq!(bench.firmware(), want);
+        }
+        // Balanced's SPL with other boosts is Custom too
+        bench.set("", [16; 3], "custom").await;
+        assert_eq!(bench.firmware(), [16, 26, 31]);
+        let text = bench.refusal("set_advanced_tdp_control", json!([1])).await;
+        assert_eq!(text, "enabled must be a boolean");
     });
 }
 
 #[test]
+fn the_panel_shows_each_console_its_own_range() {
+    run(async {
+        let bench = Bench::new("83N0").started().await;
+        let caps = bench.call("get_caps", json!([])).await;
+        let presets = json!({
+            "silent": {"spl": 8, "sppt": 15, "fppt": 20},
+            "balanced": {"spl": 16, "sppt": 25, "fppt": 30},
+            "performance": {"spl": 20, "sppt": 32, "fppt": 35},
+            "max": {"spl": 35, "sppt": 37, "fppt": 45},
+        });
+        // as text: the order is the buttons'
+        assert_eq!(caps["presets"].to_string(), presets.to_string());
+        assert_eq!(caps["std"], caps["max"]);
+        assert_eq!(caps["helper_retry_available"], true);
+        assert_eq!(caps["tdp_available"], true);
+        // the firmware's own floor counts
+        bench.range([5, 12, 8], [35, 37, 45]);
+        bench.set("", [5; 3], "custom").await;
+        assert_eq!(bench.firmware(), [5, 12, 12]);
+        // the number of a sysfs instance is not fixed
+        let attributes = bench.root.0.join("sys/class/firmware-attributes");
+        let instance = |n| attributes.join(format!("lenovo-wmi-other-{n}"));
+        std::fs::rename(instance(0), instance(3)).unwrap();
+        let caps = bench.call("get_caps", json!([])).await;
+        assert_eq!((&caps["wmi"], &caps["min"]), (&json!(true), &json!(5)));
+    });
+    // a ceiling no handheld has is not believed
+    for (min, max, sane) in [
+        (5, 100, true),
+        (5, 5, true),
+        (30, 30, true),
+        (0, 30, true),
+        (5, 101, false),
+        (0, 4, false),
+        (31, 30, false),
+    ] {
+        run(async {
+            let bench = Bench::new("83N0");
+            bench.range([min; 3], [max; 3]);
+            bench.applies().await;
+            let caps = bench.call("get_caps", json!([])).await;
+            assert_eq!(caps["wmi"], sane, "{min}-{max}");
+            if !sane {
+                assert_eq!(caps["std"], json!({"spl": 35, "sppt": 37, "fppt": 45}));
+            }
+        });
+    }
+}
+
+#[test]
+fn a_machine_outside_the_family_is_never_written() {
+    run(async {
+        let bench = Bench::new("83Q2");
+        for name in ["product_version", "product_family"] {
+            let path = format!("sys/class/dmi/id/{name}");
+            bench.root.write(&path, "Legion 5 15");
+        }
+        let bench = bench.started().await;
+        let text = "TDP control is available only on Lenovo Legion Go consoles.";
+        let ready = bench.call("is_ready", json!([])).await;
+        assert_eq!(ready, json!({"ready": false, "error": text}));
+        bench.event("unsupported_model");
+        let caps = bench.call("get_caps", json!([])).await;
+        assert_eq!(caps["tdp_error"], text);
+        let performance = limits("", [20, 32, 35], "");
+        assert_eq!(bench.refusal("apply_tdp", performance).await, "not ready");
+        assert_eq!(bench.refusal("retry_extras", json!([])).await, text);
+        let off = json!([false, "", false, null, false]);
+        assert_eq!(bench.refusal("set_cpu_boost", off).await, text);
+        bench.call("set_plugin_enabled", json!([false])).await;
+        bench.uninstall().await.unwrap();
+        assert_eq!(bench.wrote(), [""; 0]);
+    });
+}
+
+#[test]
+fn without_firmware_limits_only_a_go_2_has_another_way() {
+    let without = |model| {
+        let bench = Bench::new(model);
+        std::fs::remove_dir_all(bench.root.0.join("sys/class/firmware-attributes")).unwrap();
+        bench
+    };
+    let go1 = "This console's firmware does not expose TDP controls.";
+    let go2 = "Firmware TDP controls are unavailable and verified RyzenAdj is unavailable";
+    for (model, text, retry) in [("83E1", go1, false), ("83N0", go2, true)] {
+        run(async {
+            let bench = without(model).started().await;
+            let caps = bench.call("get_caps", json!([])).await;
+            assert_eq!(caps["tdp_error"], text);
+            assert_eq!(caps["helper_retry_available"], retry);
+            assert_eq!(bench.call("is_ready", json!([])).await["ready"], true);
+            bench.event("startup_limits_unconfirmed");
+        });
+    }
+    run(async {
+        let bench = without("83N0").with_helper().started().await;
+        let mw = "--stapm-limit=16000 --slow-limit=25000 --fast-limit=30000";
+        assert_eq!(bench.wrote(), [format!("ryzenadj {mw}")]);
+    });
+}
+
+// ---- pure ----
+
+#[test]
+fn stale_rapl_sample_is_dropped_after_long_gap() {
+    let mut tracker = RaplTracker::default();
+    let at = Duration::from_secs;
+    assert_eq!(tracker.sample(10_000_000, None, at(100)), None);
+    assert_eq!(tracker.sample(40_000_000, None, at(102)), Some(15.0));
+    // the panel was closed for ten minutes
+    assert_eq!(tracker.sample(500_000_000, None, at(702)), None);
+    assert_eq!(tracker.sample(520_000_000, None, at(704)), Some(10.0));
+    // the counter wrapped
+    let range = Some(530_000_000);
+    assert_eq!(tracker.sample(10_000_000, range, at(706)), Some(10.0));
+    assert_eq!(tracker.sample(5_000_000, None, at(708)), None);
+}
+
+#[test]
+fn ryzenadj_readings_have_a_wide_band_for_spl_only() {
+    let near = |now, source| limits_match_target(now, (35.0, 50.0, 50.0), source);
+    assert!(near((30.0, 50.0, 50.0), "ryzenadj"));
+    assert!(!near((30.0, 50.0, 50.0), "wmi"));
+    assert!(!near((35.0, 45.0, 50.0), "ryzenadj"));
+    assert!(!near((35.0, 50.0, 45.0), "ryzenadj"));
+}
+
+#[test]
 fn pure_helpers_match_2_5_0_vectors() {
-    use super::presets::{HARD_MIN_MW, canonical_epp_syntax, clamp_triplet, parse_ryzenadj_output};
-    let all: serde_json::Value =
-        serde_json::from_str(include_str!("../testdata/vectors.json")).unwrap();
+    let mw = |value: &Value| -> Mw {
+        let get = |n: usize| value[n].as_i64().unwrap();
+        (get(0), get(1), get(2))
+    };
+    let all: Value = serde_json::from_str(include_str!("../testdata/vectors.json")).unwrap();
     let v = &all["tdp_pure"];
     for case in v["clamp"].as_array().unwrap() {
-        let a = case["args"].as_array().unwrap();
-        let c = a[3].as_array().unwrap();
+        let args = &case["args"];
         let mins = (HARD_MIN_MW, HARD_MIN_MW, HARD_MIN_MW);
-        let ceils = (
-            c[0].as_i64().unwrap(),
-            c[1].as_i64().unwrap(),
-            c[2].as_i64().unwrap(),
-        );
-        let got = clamp_triplet(
-            a[0].as_i64().unwrap(),
-            a[1].as_i64().unwrap(),
-            a[2].as_i64().unwrap(),
-            mins,
-            ceils,
-        );
-        let exp = case["out"].as_array().unwrap();
-        assert_eq!(
-            (got.0, got.1, got.2),
-            (
-                exp[0].as_i64().unwrap(),
-                exp[1].as_i64().unwrap(),
-                exp[2].as_i64().unwrap(),
-            )
-        );
+        let got = clamp_triplet(mw(args), mins, mw(&args[3]));
+        assert_eq!(got, mw(&case["out"]), "{args}");
     }
-    let ryzen_out = "| STAPM LIMIT | 25.000 | stapm-limit |\n\
-                     | PPT LIMIT FAST | 35.000 | fast-limit |\n\
-                     | PPT LIMIT SLOW | 30.000 | slow-limit |\n\
-                     | STAPM VALUE | 14.500 | stapm-value |\n";
-    let parsed = parse_ryzenadj_output(ryzen_out);
-    for (k, val) in v["ryzenadj"].as_object().unwrap() {
-        assert!((parsed[k] - val.as_f64().unwrap()).abs() < 1e-6);
+    for case in v["presets"].as_array().unwrap() {
+        let model = case["model"].as_str().unwrap();
+        let console = match model {
+            "83E1" => Console::Go1,
+            "83N6" | "83L3" => Console::GoS,
+            _ => Console::Go2,
+        };
+        let range = |n: usize| (5, case["max"][n].as_i64().unwrap());
+        let caps = WmiCaps {
+            spl: range(0),
+            sppt: range(1),
+            fppt: range(2),
+        };
+        let battery = case["battery"] == json!(true);
+        let table = presets_table(Some(console), Some(model), Some(caps), battery);
+        assert_eq!(presets_json(&table), case["out"], "{case}");
     }
+    let parsed = parse_ryzenadj_output(v["ryzenadj_text"].as_str().unwrap());
+    assert_eq!(json!(parsed), v["ryzenadj"]);
     for case in v["epp"].as_array().unwrap() {
         let got = canonical_epp_syntax(Some(&case["raw"]));
-        let exp = case["out"].as_str().map(str::to_owned);
-        assert_eq!(got, exp, "epp({:?})", case["raw"]);
+        assert_eq!(got.as_deref(), case["out"].as_str(), "{}", case["raw"]);
     }
-    let bad = parse_ryzenadj_output(
-        "| STAPM LIMIT | nan | stapm-limit |\n| PPT LIMIT FAST | inf | fast-limit |\n",
-    );
-    assert!(bad.is_empty(), "NaN/inf must be ignored: {bad:?}");
+    let bad = "| STAPM LIMIT | nan | stapm-limit |\n| PPT LIMIT FAST | inf | fast-limit |\n";
+    assert!(parse_ryzenadj_output(bad).is_empty());
 }

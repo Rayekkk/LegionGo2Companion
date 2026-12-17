@@ -438,12 +438,10 @@ def tdp_pure():
     import tdp_backend as t
 
     clamp_cases = [
-        {"args": [20000, 15000, 10000, [35000, 40000, 45000]],
-         "out": list(t._clamp_triplet(20000, 15000, 10000, (35000, 40000, 45000)))},
-        {"args": [1000, 60000, 70000, [35000, 40000, 45000]],
-         "out": list(t._clamp_triplet(1000, 60000, 70000, (35000, 40000, 45000)))},
-        {"args": [18000, 25000, 30000, [35000, 40000, 45000]],
-         "out": list(t._clamp_triplet(18000, 25000, 30000, (35000, 40000, 45000)))},
+        {"args": [*target, list(ceilings)], "out": list(t._clamp_triplet(*target, ceilings))}
+        for ceilings in ((35000, 40000, 45000), (35000, 37000, 45000), (40000, 43000, 53000), (35000, 50000, 50000))
+        for target in ((20000, 15000, 10000), (1000, 60000, 70000), (18000, 25000, 30000), (5000, 5000, 5000),
+                       (40000, 43000, 53000), (40000, 20000, 53000), (-1, 0, 6000))
     ]
     ryzen_out = (
         "| STAPM LIMIT | 25.000 | stapm-limit |\n"
@@ -455,8 +453,18 @@ def tdp_pure():
         {"raw": v, "out": t._canonical_epp_syntax(v)}
         for v in ("performance", "balance_performance", "  Balance_Power ", "", None, 123, "bad value!")
     ]
+    presets = []
+    for console, model, limits in (("go2", "83N0", (35, 37, 45)), ("go2", "83N1", (35, 37, 45)),
+                                   ("gos", "83N6", (40, 43, 53)), ("gos", "83L3", (40, 43, 53)),
+                                   ("gos", "83L3", (20, 25, 30)), ("go1", "83E1", (30, 32, 41)), ("go2", "", (33, 33, 33))):
+        t._device = lambda: (console, model)
+        t._firmware_caps = {key: {"min": 5, "max": most} for key, most in zip(t.WMI_ATTRS, limits)}
+        presets += [{"model": model, "max": limits, "battery": battery, "out": t._presets(battery)}
+                    for battery in (False, True)]
     return {
         "clamp": clamp_cases,
+        "presets": presets,
+        "ryzenadj_text": ryzen_out,
         "ryzenadj": t._parse_ryzenadj_output(ryzen_out),
         "epp": epp_cases,
     }

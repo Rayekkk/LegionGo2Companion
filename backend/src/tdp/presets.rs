@@ -5,13 +5,20 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::core::device::Console;
 
+/// SPL, SPPT and FPPT in milliwatts.
+pub(crate) type Mw = (i64, i64, i64);
+/// Each preset and what it runs, in the order both panels show them.
+pub(crate) type Presets = [(&'static str, Mw); 4];
+
 pub(crate) const HARD_MIN_MW: i64 = 5_000;
 pub(crate) const HARD_MAX_MW: i64 = 50_000;
-pub(crate) const FALLBACK_STD_MW: (i64, i64, i64) = (35_000, 37_000, 45_000);
+/// The largest limit a settings file may hold: above every firmware's own ceiling (53 W on a Go S).
+pub(crate) const SAVED_MAX_MW: i64 = 100_000;
+pub(crate) const FALLBACK_STD_MW: Mw = (35_000, 37_000, 45_000);
 pub(crate) const MAX_GAME_PROFILES: usize = 512;
 pub(crate) const MAX_LABEL_LENGTH: usize = 96;
 pub(crate) const EPP_MIN: i64 = 0;
@@ -29,12 +36,8 @@ pub(crate) const RYZENADJ_UNSUPPORTED_CPU: &str =
     "RyzenAdj does not support this console's processor.";
 
 pub(crate) const PRESET_LADDER: [&str; 3] = ["silent", "balanced", "performance"];
-pub(crate) const WMI_KEYS: [&str; 3] = ["spl", "sppt", "fppt"];
-pub(crate) const WMI_ATTRS: [(&str, &str); 3] = [
-    ("spl", "ppt_pl1_spl"),
-    ("sppt", "ppt_pl2_sppt"),
-    ("fppt", "ppt_pl3_fppt"),
-];
+/// The firmware attributes of SPL, SPPT and FPPT.
+pub(crate) const WMI_ATTRS: [&str; 3] = ["ppt_pl1_spl", "ppt_pl2_sppt", "ppt_pl3_fppt"];
 
 pub(crate) const EPP_NAMED_VALUES: [(&str, i64); 4] = [
     ("performance", 0),
@@ -51,11 +54,11 @@ pub(crate) struct WmiCaps {
 }
 
 impl WmiCaps {
-    pub(crate) fn mins_mw(&self) -> (i64, i64, i64) {
+    pub(crate) fn mins_mw(&self) -> Mw {
         (self.spl.0 * 1000, self.sppt.0 * 1000, self.fppt.0 * 1000)
     }
 
-    pub(crate) fn maxs_mw(&self) -> (i64, i64, i64) {
+    pub(crate) fn maxs_mw(&self) -> Mw {
         (self.spl.1 * 1000, self.sppt.1 * 1000, self.fppt.1 * 1000)
     }
 
@@ -70,11 +73,11 @@ impl WmiCaps {
     }
 }
 
-pub(crate) fn ceilings_mw(caps: Option<WmiCaps>) -> (i64, i64, i64) {
+pub(crate) fn ceilings_mw(caps: Option<WmiCaps>) -> Mw {
     caps.map_or(FALLBACK_STD_MW, |c| c.maxs_mw())
 }
 
-pub(crate) fn extras_ceilings_mw(std: (i64, i64, i64)) -> (i64, i64, i64) {
+pub(crate) fn extras_ceilings_mw(std: Mw) -> Mw {
     (std.0, HARD_MAX_MW, HARD_MAX_MW)
 }
 
@@ -82,17 +85,43 @@ pub(crate) fn extras_supported(console: Option<Console>) -> bool {
     matches!(console, Some(Console::Go1 | Console::Go2))
 }
 
-pub(crate) fn clamp_triplet(
-    spl: i64,
-    sppt: i64,
-    fppt: i64,
-    mins: (i64, i64, i64),
-    ceilings: (i64, i64, i64),
-) -> (i64, i64, i64) {
-    let spl = spl.clamp(mins.0, ceilings.0);
+/// SPL never above SPPT, SPPT never above FPPT, each inside its range; the minimums win over the ceilings.
+pub(crate) fn clamp_triplet((spl, sppt, fppt): Mw, mins: Mw, ceilings: Mw) -> Mw {
+    let spl = spl.min(ceilings.0).max(mins.0);
     let fppt = fppt.min(ceilings.2).max(spl).max(mins.1).max(mins.2);
     let sppt = sppt.min(ceilings.1).min(fppt).max(spl).max(mins.1);
     (spl, sppt, fppt)
+}
+
+/// A saved number as 2.5.0 read it: numbers and text with a whole number.
+fn whole(value: &Value) -> Option<i64> {
+    match value {
+        Value::Bool(on) => Some(i64::from(*on)),
+        Value::Number(n) => n
+            .as_i64()
+            .or_else(|| n.as_f64().filter(|f| f.is_finite()).map(|f| f as i64)),
+        Value::String(text) => text.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+/// Three saved values inside the hard bounds; a missing one is its `missing`, and one that is no number makes all
+/// three `defaults`. Firmware ceilings do not belong here: they change (charger, temperature) and what is read is
+/// saved again.
+pub(crate) fn saved_triplet(values: [Option<&Value>; 3], missing: Mw, defaults: Mw) -> Mw {
+    let pick = |value: Option<&Value>, missing| value.map_or(Some(missing), whole);
+    let [spl, sppt, fppt] = values;
+    match (
+        pick(spl, missing.0),
+        pick(sppt, missing.1),
+        pick(fppt, missing.2),
+    ) {
+        (Some(spl), Some(sppt), Some(fppt)) => {
+            let all = |value| (value, value, value);
+            clamp_triplet((spl, sppt, fppt), all(HARD_MIN_MW), all(SAVED_MAX_MW))
+        }
+        _ => defaults,
+    }
 }
 
 fn preset_row(
@@ -128,30 +157,34 @@ pub(crate) fn presets_table(
     model: Option<&str>,
     caps: Option<WmiCaps>,
     battery: bool,
-) -> BTreeMap<&'static str, (i64, i64, i64)> {
+) -> Presets {
     let std = ceilings_mw(caps);
     let mins = caps.map_or((HARD_MIN_MW, HARD_MIN_MW, HARD_MIN_MW), |c| c.mins_mw());
-    let row = preset_row(console, model, battery);
-    let mut out = BTreeMap::new();
-    for (name, (spl, sppt, fppt)) in PRESET_LADDER.iter().zip(row) {
-        let (a, b, c) = clamp_triplet(spl * 1000, sppt * 1000, fppt * 1000, mins, std);
-        out.insert(*name, (a / 1000, b / 1000, c / 1000));
-    }
-    out.insert("max", (std.0 / 1000, std.1 / 1000, std.2 / 1000));
-    out
+    let [silent, balanced, performance] = preset_row(console, model, battery)
+        .map(|(a, b, c)| clamp_triplet((a * 1000, b * 1000, c * 1000), mins, std));
+    [
+        ("silent", silent),
+        ("balanced", balanced),
+        ("performance", performance),
+        ("max", std),
+    ]
 }
 
-pub(crate) fn presets_json(table: &BTreeMap<&'static str, (i64, i64, i64)>) -> Value {
-    let mut map = Map::new();
-    for name in ["silent", "balanced", "performance", "max"] {
-        if let Some(&(spl, sppt, fppt)) = table.get(name) {
-            map.insert(
-                name.into(),
-                json!({ "spl": spl, "sppt": sppt, "fppt": fppt }),
-            );
-        }
-    }
-    Value::Object(map)
+/// The values of a preset; nothing for another name.
+pub(crate) fn preset(table: &Presets, name: &str) -> Option<Mw> {
+    table.iter().find(|(key, _)| *key == name).map(|(_, v)| *v)
+}
+
+pub(crate) fn presets_json(table: &Presets) -> Value {
+    let rows = table
+        .iter()
+        .map(|(name, values)| ((*name).to_owned(), watts_json(*values)));
+    Value::Object(rows.collect())
+}
+
+/// `{"spl": 16, "sppt": 25, "fppt": 30}`
+pub(crate) fn watts_json((spl, sppt, fppt): Mw) -> Value {
+    json!({"spl": spl / 1000, "sppt": sppt / 1000, "fppt": fppt / 1000})
 }
 
 pub(crate) fn safe_label(value: Option<&Value>) -> String {
@@ -249,8 +282,8 @@ pub(crate) fn parse_ryzenadj_output(text: &str) -> BTreeMap<String, f64> {
     values
 }
 
-/// TDP 2: on the RyzenAdj path, 6 W tolerance applies ONLY to SPL (STAPM);
-/// SPPT and FPPT use the tight 1 W tolerance so reverted boosts are detected.
+/// Whether the limits read back are the wanted ones, in watts. RyzenAdj reports the STAPM limit for SPL, which drifts
+/// watts below what was set under load; SPPT and FPPT do not, so a reverted boost shows.
 pub(crate) fn limits_match_target(
     current: (f64, f64, f64),
     wanted: (f64, f64, f64),
