@@ -137,6 +137,19 @@ pub fn updater_running(root: &Root) -> bool {
     })
 }
 
+/// [`updater_running`], or the fwupd service itself writes: Discover asks it directly, with no client of that list.
+pub fn updater_busy(root: &Root) -> bool {
+    updater_busy_with(root, crate::inputplumber::fwupd_busy)
+}
+
+/// The service is asked only when it runs (D-Bus would start it).
+pub fn updater_busy_with(root: &Root, service_busy: impl FnOnce() -> bool) -> bool {
+    let is_service = |folder: std::path::PathBuf| {
+        read_text(&folder.join("comm"), 64).is_ok_and(|name| name == "fwupd")
+    };
+    updater_running(root) || (processes(root).any(is_service) && service_busy())
+}
+
 /// `/proc/<pid>` of every process.
 pub fn processes(root: &Root) -> impl Iterator<Item = std::path::PathBuf> {
     let entries = std::fs::read_dir(root.path("proc"));
@@ -254,5 +267,19 @@ mod tests {
         assert!(!updater_running(&root.root()));
         root.write("proc/99/comm", "steamos-firmwar\n");
         assert!(updater_running(&root.root()));
+    }
+
+    #[test]
+    fn the_fwupd_service_counts_while_it_writes_a_device() {
+        let root = Scratch::new();
+        root.write("proc/12/comm", "bash\n");
+        let root_ = root.root();
+        assert!(!updater_busy_with(&root_, || panic!("nothing to ask")));
+        let busy = |service: bool| updater_busy_with(&root_, || service);
+        root.write("proc/40/comm", "fwupd\n");
+        assert!(!busy(false));
+        assert!(busy(true));
+        root.write("proc/41/comm", "fwupdmgr\n");
+        assert!(busy(false));
     }
 }

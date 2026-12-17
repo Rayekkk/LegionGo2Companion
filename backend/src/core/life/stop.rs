@@ -257,6 +257,13 @@ impl Drop for End {
 #[must_use]
 pub struct Maintenance(Rc<Core>);
 
+impl Maintenance {
+    /// One that is on already: dropping it ends it.
+    pub(super) fn end(core: &Rc<Core>) -> Self {
+        Self(core.clone())
+    }
+}
+
 impl Drop for Maintenance {
     fn drop(&mut self) {
         self.0.env.shared.resume();

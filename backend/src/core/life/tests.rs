@@ -981,6 +981,59 @@ mod admission {
         });
     }
 
+    /// 2.5.0 looked for one only at its start and went on writing the pads while Steam or Discover updated them.
+    #[test]
+    fn an_updater_that_begins_later_pauses_the_controllers_until_it_ends() {
+        run(async {
+            let fakes = started().await;
+            let env = &fakes.core.env;
+            let (work, _) = op(env, Name::Rgb, Kind::Work);
+            drop(work.controller().unwrap());
+            fakes.root.write("proc/77/comm", "steamos-firmwar\n");
+            env.clock.advance(Duration::from_secs(3));
+            let refused = work.controller().err().unwrap();
+            assert_eq!(refused.message(), PAUSED_TEXT);
+            fakes.call("wifi_get_status", vec![]).await.unwrap();
+            seconds(1).await;
+            assert!(event(&fakes, "controllers_wait_for_updater").is_object());
+            assert_eq!(fakes.status("rgb")["maintenance"], true);
+            let paused = fakes.call("rgb_get_status", vec![]).await.unwrap_err();
+            assert_eq!(paused, PAUSED_TEXT);
+            seconds(3600).await;
+            assert!(env.shared.paused(), "for as long as it runs");
+            std::fs::remove_dir_all(fakes.root.0.join("proc/77")).unwrap();
+            seconds(3).await;
+            fakes.call("rgb_get_status", vec![]).await.unwrap();
+            assert!(work.controller().is_err(), "old work may not go on");
+            assert!(op(env, Name::Rgb, Kind::Work).0.controller().is_ok());
+            assert!(fakes.did().iter().all(|d| !d.ends_with(".start")));
+        });
+    }
+
+    #[test]
+    fn a_module_whose_start_met_an_updater_starts_after_it() {
+        run(async {
+            let fakes = Fakes::new();
+            let root = fakes.root.0.clone();
+            fakes.module(Name::Rgb).on("start", move |op, _| {
+                let comm = root.join("proc/77/comm");
+                async move {
+                    if op.env.clock.now().as_secs() == 1000 {
+                        std::fs::create_dir_all(comm.parent().unwrap()).unwrap();
+                        std::fs::write(comm, "fwupdmgr\n").unwrap();
+                        op.env.clock.advance(Duration::from_secs(5));
+                    }
+                    op.controller().map(|_| Value::Null)
+                }
+            });
+            fakes.core.start().await;
+            assert_eq!(fakes.status("rgb")["ready"], false);
+            std::fs::remove_dir_all(fakes.root.0.join("proc/77")).unwrap();
+            seconds(5).await;
+            assert_eq!(fakes.status("rgb")["ready"], true);
+        });
+    }
+
     #[test]
     fn maintenance_gives_up_when_the_controllers_stay_busy() {
         run(async {

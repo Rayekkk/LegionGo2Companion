@@ -20,7 +20,7 @@ use tokio::sync::{Mutex as Queue, Notify, OwnedMutexGuard};
 use tokio::time::Instant;
 
 use super::conflict::Conflicts;
-use super::device::updater_running;
+use super::device::updater_busy;
 use super::work::{Kind, Op, Stop, spawn};
 use super::{Device, Env, Module, Name, Store};
 use crate::desktop::Desktop;
@@ -35,6 +35,7 @@ mod stop;
 mod switch;
 
 pub use calls::Source;
+pub use stop::Maintenance;
 
 /// How long a start may hold back the next module. All nine start in about 1.2 s; one can take much longer (Wi-Fi
 /// undoing an interrupted band change: iwd 15 s, reconnecting 33 s, each nmcli edit 8 s).
@@ -348,6 +349,8 @@ impl Core {
             spawn(&self.env.diag, crate::inputplumber::watch(self.clone()));
         }
         let me = self.clone();
+        spawn(&self.env.diag, async move { me.watch_updaters().await });
+        let me = self.clone();
         spawn(&self.env.diag, async move { me.watch_conflicts().await });
         self.check_conflicts().await;
         if self.shut() {
@@ -414,7 +417,7 @@ impl Core {
 
     async fn updater_running(&self) -> bool {
         let root = self.env.root.clone();
-        dk::blocking(move || Ok(updater_running(&root)))
+        dk::blocking(move || Ok(updater_busy(&root)))
             .await
             .unwrap_or(true)
     }
@@ -443,6 +446,33 @@ impl Core {
         let controllers: Vec<Name> = controllers.into_iter().flatten().collect();
         self.start_modules(&controllers).await;
         self.publish();
+    }
+
+    /// An updater that begins while the plugin runs: the first work with the controllers that meets it pauses them
+    /// ([`Op::controller`]), and here they come back once it has ended. Nothing is polled before that.
+    async fn watch_updaters(self: Rc<Self>) {
+        loop {
+            tokio::select! {
+                _ = self.closing.wait() => return,
+                _ = self.env.shared.gave_way() => {}
+            }
+            let diag = &self.env.diag;
+            diag.event("firmware", "controllers_wait_for_updater")
+                .warning()
+                .log();
+            self.publish();
+            while self.updater_running().await {
+                if self.wait_or_close(UPDATER_POLL).await {
+                    return;
+                }
+            }
+            drop(Maintenance::end(&self));
+            // a start the updater met failed
+            let failed = |n: &Name| n.is_controller() && !self.slot(*n).ready();
+            let failed: Vec<Name> = Name::ALL.into_iter().filter(failed).collect();
+            self.start_modules(&failed).await;
+            self.publish();
+        }
     }
 
     /// Wait this long; `true` at once when the plugin stops.

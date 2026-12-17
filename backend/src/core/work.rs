@@ -13,6 +13,7 @@ use dk::Error;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
+use super::device::updater_busy;
 use super::{Env, Name};
 use crate::diag::{Diag, Event};
 
@@ -22,6 +23,8 @@ pub const STOPPED: &str = "StartStopped";
 pub const PAUSED: &str = "ControllerPaused";
 /// The text for it.
 pub const PAUSED_TEXT: &str = "Controller operations are paused for firmware maintenance.";
+/// Before work with the controllers, how old the last look for a firmware updater may be.
+const UPDATER_LOOK: Duration = Duration::from_secs(2);
 /// The longest wait for a hardware lock: far beyond the few seconds one slow firmware call takes.
 pub(crate) const LOCK_LIMIT: Duration = Duration::from_secs(30);
 
@@ -126,6 +129,10 @@ pub struct Shared {
     paused: AtomicBool,
     /// Grows with each pause: work that began before one cannot go on after it.
     generation: AtomicU64,
+    /// When a firmware updater was last looked for.
+    looked: Mutex<Option<Duration>>,
+    /// One was found and the controllers were paused for it.
+    updater: Notify,
     running: [Running; Name::ALL.len()],
 }
 
@@ -153,6 +160,22 @@ impl Shared {
     /// Open it again.
     pub fn resume(&self) {
         self.paused.store(false, Ordering::SeqCst);
+    }
+
+    /// Pause the controllers when an updater of someone else (Steam, Discover, fwupdmgr) runs: it may be writing them.
+    fn give_way(&self, env: &Env) {
+        let now = env.clock.now();
+        let before = lock(&self.looked).replace(now);
+        if before.is_some_and(|at| now.saturating_sub(at) < UPDATER_LOOK) {
+            *lock(&self.looked) = before;
+        } else if updater_busy(&env.root) && self.pause() {
+            self.updater.notify_one();
+        }
+    }
+
+    /// Until [`Op::controller`] paused the controllers for an updater.
+    pub(super) async fn gave_way(&self) {
+        self.updater.notified().await;
     }
 
     /// Until no thread works for the module.
@@ -279,9 +302,11 @@ impl Op {
 
     /// The lock around one exchange with the controllers (an attribute's reads, write and confirmation): the MCU
     /// answers one command at a time, and neither driver matches a reply to its request. Innermost but for
-    /// [`Op::firmware`], in a thread. Refused during maintenance.
+    /// [`Op::firmware`], in a thread. Refused during maintenance, which begins here when a firmware updater turns up.
     pub fn controller(&self) -> Result<Held<'_>, Error> {
         let held = self.env.shared.controller.enter(LOCK_LIMIT)?;
+        self.unpaused()?;
+        self.env.shared.give_way(&self.env);
         self.unpaused()?;
         Ok(held)
     }
