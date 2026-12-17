@@ -144,12 +144,12 @@ async fn info_loop(op: Op, control: Control) -> Result<(), Error> {
 /// Follow the charger's events, so that its state is read once and not in every pass: each read runs a firmware method.
 #[cfg(target_os = "linux")]
 fn watch_charger(op: &Op, control: &Control) -> Option<Monitor> {
-    use crate::core::uevent::Uevents;
+    use crate::core::uevent::{Uevent, Uevents};
     if op.env.root.path("") != std::path::Path::new("/") {
         return None; // a test's tree has no events
     }
     let events = match Uevents::open() {
-        Ok(events) => Arc::new(events),
+        Ok(events) => events,
         Err(error) => {
             op.event("power_watch_unavailable")
                 .warning()
@@ -162,13 +162,11 @@ fn watch_charger(op: &Op, control: &Control) -> Option<Monitor> {
     let control = control.clone();
     Some(op.monitor(move |op| async move {
         loop {
-            let events = events.clone();
-            let next = op.blocking(move |_| Ok(events.next(Duration::from_millis(500))));
-            match next.await? {
-                Ok(Some(event)) if event.subsystem() == "power_supply" => {
+            match events.next().await {
+                Ok(event) if event.subsystem() == "power_supply" || event == Uevent::lost() => {
                     control.inner().forget_ac();
                 }
-                Ok(_) => op.check()?,
+                Ok(_) => {}
                 Err(_) => {
                     control.inner().forget_ac();
                     op.sleep(Duration::from_secs(1)).await?;

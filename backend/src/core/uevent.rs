@@ -56,13 +56,13 @@ impl Uevent {
     }
 }
 
-/// The events from now on. Blocking: for a thread of [`super::Op::blocking`].
+/// The events from now on. Waiting for one costs nothing: the event loop wakes only when one comes.
 #[cfg(target_os = "linux")]
-pub struct Uevents(std::os::fd::OwnedFd);
+pub struct Uevents(tokio::net::UnixDatagram);
 
 #[cfg(target_os = "linux")]
 impl Uevents {
-    /// Begins to listen.
+    /// Begins to listen (on the event loop).
     pub fn open() -> std::io::Result<Self> {
         use nix::sys::socket::{
             AddressFamily, NetlinkAddr, SockFlag, SockProtocol, SockType, bind, socket,
@@ -75,42 +75,34 @@ impl Uevents {
             SockProtocol::NetlinkKObjectUEvent,
         )?;
         bind(fd.as_raw_fd(), &NetlinkAddr::new(0, 1))?;
-        Ok(Self(fd))
+        // only waited on and read with recvfrom below: tokio has no type for netlink, and its AsyncFd needs `unsafe`
+        let socket = std::os::unix::net::UnixDatagram::from(fd);
+        Ok(Self(tokio::net::UnixDatagram::from_std(socket)?))
     }
 
-    /// The next event ([`Uevent::lost`] when the queue was full), or `None` after `wait` without one.
-    pub fn next(&self, wait: std::time::Duration) -> std::io::Result<Option<Uevent>> {
+    /// The next event, or [`Uevent::lost`] when the queue was full.
+    pub async fn next(&self) -> std::io::Result<Uevent> {
         use nix::errno::Errno;
-        use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
         use nix::sys::socket::{NetlinkAddr, recvfrom};
-        use std::os::fd::{AsFd, AsRawFd};
-        let end = std::time::Instant::now() + wait;
+        use std::os::fd::AsRawFd;
+        use tokio::io::Interest;
         loop {
-            let left = end.saturating_duration_since(std::time::Instant::now());
-            let timeout = PollTimeout::try_from(left).unwrap_or(PollTimeout::MAX);
-            match poll(
-                &mut [PollFd::new(self.0.as_fd(), PollFlags::POLLIN)],
-                timeout,
-            ) {
-                Ok(0) => return Ok(None),
-                Ok(_) => {}
-                Err(Errno::EINTR) => continue,
-                Err(e) => return Err(e.into()),
-            }
             let mut data = [0; 8192];
-            match recvfrom::<NetlinkAddr>(self.0.as_raw_fd(), &mut data) {
+            let fd = self.0.as_raw_fd();
+            let mut read = || Ok(recvfrom::<NetlinkAddr>(fd, &mut data)?);
+            match self.0.async_io(Interest::READABLE, &mut read).await {
                 // port 0 is the kernel: a program may send to this socket too
                 Ok((size, Some(from))) if from.pid() == 0 => {
                     if let Some(event) = Uevent::parse(&data[..size]) {
-                        return Ok(Some(event));
+                        return Ok(event);
                     }
                 }
-                Ok(_) | Err(Errno::EAGAIN | Errno::EINTR) => {}
-                Err(Errno::ENOBUFS) => return Ok(Some(Uevent::lost())),
-                Err(e) => return Err(e.into()),
-            }
-            if std::time::Instant::now() >= end {
-                return Ok(None);
+                Ok(_) => {}
+                Err(e) if e.raw_os_error() == Some(Errno::ENOBUFS as i32) => {
+                    return Ok(Uevent::lost());
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
             }
         }
     }
@@ -144,14 +136,20 @@ mod tests {
         }
     }
 
+    /// Only root may ask the kernel for an event.
     #[cfg(target_os = "linux")]
     #[test]
-    fn waiting_ends_in_time() {
-        let events = Uevents::open().unwrap();
-        let begin = std::time::Instant::now();
-        while begin.elapsed() < std::time::Duration::from_millis(50) {
-            events.next(std::time::Duration::from_millis(20)).unwrap();
-        }
-        assert!(begin.elapsed() < std::time::Duration::from_secs(2));
+    fn an_event_of_the_kernel_arrives() {
+        use std::time::Duration;
+        crate::core::testing::run(async {
+            let events = Uevents::open().unwrap();
+            if std::fs::write("/sys/class/net/lo/uevent", "change").is_err() {
+                return;
+            }
+            let found = async { while events.next().await.unwrap().subsystem() != "net" {} };
+            tokio::time::timeout(Duration::from_secs(60), found)
+                .await
+                .unwrap();
+        });
     }
 }

@@ -620,18 +620,21 @@ async fn listen(core: Rc<Core>, wake: Arc<Notify>) {
             .log();
     };
     let events = match crate::core::uevent::Uevents::open() {
-        Ok(events) => Arc::new(events),
+        Ok(events) => events,
         Err(exc) => return failed(exc.into()),
     };
-    while !core.closing().requested() {
-        let events = events.clone();
-        let wait = Duration::from_millis(500);
-        match dk::blocking(move || events.next(wait).map_err(Error::from)).await {
-            Ok(Some(event)) if is_controller_event(&event) => wake.notify_one(),
+    let closing = core.closing();
+    loop {
+        let event = tokio::select! {
+            _ = closing.wait() => return,
+            event = events.next() => event,
+        };
+        match event {
+            Ok(event) if is_controller_event(&event) => wake.notify_one(),
             Ok(_) => {}
             Err(exc) => {
                 wake.notify_one();
-                return failed(exc);
+                return failed(exc.into());
             }
         }
     }

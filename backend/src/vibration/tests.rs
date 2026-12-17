@@ -581,9 +581,9 @@ fn drift_loop_survives_controller_maintenance_pause() {
     });
 }
 
-fn event(action: &str, path: &str) -> std::io::Result<Option<Uevent>> {
+fn event(action: &str, path: &str) -> std::io::Result<Uevent> {
     let text = format!("{action}@{path}\0ACTION={action}\0SUBSYSTEM=hid\0");
-    Ok(Uevent::parse(text.as_bytes()))
+    Ok(Uevent::parse(text.as_bytes()).unwrap())
 }
 
 const PAD: &str = "/devices/usb1/0003:17EF:61EB.0001";
@@ -597,15 +597,17 @@ impl Rig {
     }
 
     /// Run the watch over these events; it is stopped when it asks for one more, so it outlived them.
-    async fn hotplug(&self, events: Vec<std::io::Result<Option<Uevent>>>) {
+    async fn hotplug(&self, events: Vec<std::io::Result<Uevent>>) {
         let (op, stop) = self.op(Kind::Work);
         let queue = Mutex::new(std::collections::VecDeque::from(events));
-        let next: NextEvent = Arc::new(move |_| {
-            queue.lock().unwrap().pop_front().unwrap_or_else(|| {
+        let next = async move || {
+            let event = queue.lock().unwrap().pop_front();
+            if event.is_none() {
+                tokio::time::sleep(Duration::from_secs(5)).await;
                 stop.request();
-                Ok(None)
-            })
-        });
+            }
+            event.unwrap_or_else(|| Ok(Uevent::lost()))
+        };
         let end = hotplug_loop(op, self.module.worker(), next).await;
         assert_eq!(end.unwrap_err().name(), STOPPED);
     }
@@ -833,7 +835,7 @@ fn a_pad_that_comes_back_gets_its_profile_and_the_panel_its_status() {
         rig.env.emit = Arc::new(move |name, _| events.lock().unwrap().push(name.to_owned()));
         let worker = rig.module.worker();
         worker.lock().drift_interval = DRIFT_MAX_INTERVAL;
-        rig.hotplug(vec![Ok(None), event("bind", PAD)]).await;
+        rig.hotplug(vec![event("bind", PAD)]).await;
         assert_eq!(rig.hw.lock().unwrap().attrs["rumble_intensity"], "medium");
         assert_eq!(worker.lock().discovery_method.as_deref(), Some("udev-bind"));
         assert_eq!(worker.lock().drift_interval, DRIFT_INTERVAL);
@@ -858,8 +860,7 @@ fn lost_events_are_followed_by_one_look_for_the_pad() {
     run(async {
         let rig = Rig::go2().at_pad();
         let lost = || Err(std::io::Error::other("no buffer space"));
-        rig.hotplug(vec![lost(), Ok(Some(Uevent::lost())), Ok(None)])
-            .await;
+        rig.hotplug(vec![lost(), Ok(Uevent::lost())]).await;
         assert_eq!(rig.hw.lock().unwrap().attrs["rumble_intensity"], "medium");
         assert_eq!(rig.logged("hotplug_read_failed"), 1);
         assert_eq!(rig.logged("hotplug"), 1);
@@ -869,7 +870,7 @@ fn lost_events_are_followed_by_one_look_for_the_pad() {
         rig.call("vibe_set_intensity", vec![json!(3), json!("0"), json!("0")])
             .await;
         rig.hw.lock().unwrap().go_s_frames.clear();
-        rig.hotplug(vec![lost(), lost(), lost(), Ok(None)]).await;
+        rig.hotplug(vec![lost(), lost(), lost()]).await;
         assert_eq!(rig.hw.lock().unwrap().go_s_frames.len(), 1);
     });
 }

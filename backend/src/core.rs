@@ -242,53 +242,7 @@ pub fn refusal_code(error: &Error) -> Option<&str> {
     error.extra().get("code").and_then(Value::as_str)
 }
 
-/// Replaced by each module as it is written.
+/// A name in the list of calls that its module does not answer.
 pub fn not_implemented(what: &str) -> Error {
     Error::refusal(format!("{what} is not implemented yet."))
-}
-
-/// A module that is not written yet: nothing starts, every call is refused, nothing is touched.
-#[macro_export]
-macro_rules! unwritten_module {
-    ($module:ident, $what:literal) => {
-        /// Not written yet.
-        pub struct $module;
-
-        impl $module {
-            /// The module.
-            pub fn new(_env: &$crate::core::Env) -> Self {
-                Self
-            }
-        }
-
-        impl $crate::core::Module for $module {
-            fn applicable<'a>(
-                &'a self,
-                _env: &'a $crate::core::Env,
-                device: &'a $crate::core::Device,
-            ) -> $crate::core::Fut<'a, bool> {
-                Box::pin(async { Ok(device.console.is_some()) })
-            }
-            fn start(&self, _op: $crate::core::Op) -> $crate::core::Fut<'_, ()> {
-                Box::pin(async { Err($crate::core::not_implemented($what)) })
-            }
-            fn call(
-                &self,
-                _op: $crate::core::Op,
-                _rpc: &'static str,
-                _args: Vec<dk::Value>,
-            ) -> $crate::core::Fut<'_, dk::Value> {
-                Box::pin(async { Err($crate::core::not_implemented($what)) })
-            }
-            fn unload(&self, _op: $crate::core::Op) -> $crate::core::Fut<'_, ()> {
-                Box::pin(async { Ok(()) })
-            }
-            fn uninstall(&self, _op: $crate::core::Op) -> $crate::core::Fut<'_, ()> {
-                Box::pin(async { Ok(()) })
-            }
-            fn withdraw(&self, _op: $crate::core::Op) -> $crate::core::Fut<'_, ()> {
-                Box::pin(async { Ok(()) })
-            }
-        }
-    };
 }

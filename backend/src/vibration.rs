@@ -1613,31 +1613,32 @@ async fn drift_loop(op: Op, worker: Worker) -> Result<(), Error> {
     }
 }
 
-/// Waits this long for the kernel's next event. After an error or [`Uevent::lost`] some may be missing.
+/// `next` waits for the kernel's next event. After an error or [`Uevent::lost`] some may be missing.
 #[cfg(any(target_os = "linux", test))]
-type NextEvent = Arc<dyn Fn(Duration) -> std::io::Result<Option<Uevent>> + Send + Sync>;
-
-#[cfg(any(target_os = "linux", test))]
-async fn hotplug_loop(op: Op, worker: Worker, next: NextEvent) -> Result<(), Error> {
+async fn hotplug_loop(
+    op: Op,
+    worker: Worker,
+    next: impl AsyncFn() -> std::io::Result<Uevent>,
+) -> Result<(), Error> {
     const WAIT: Duration = Duration::from_millis(500);
     let mut lost = false;
     loop {
-        op.wait_stop(Duration::ZERO).await?;
-        if op.env.shared.paused() {
-            op.wait_stop(WAIT).await?;
-            continue;
-        }
-        let n = next.clone();
-        let read = move || match n(WAIT)? {
-            Some(event) if event == Uevent::lost() => {
-                Err(std::io::Error::other("kernel events were lost"))
-            }
-            event => Ok(event),
+        // once events were lost everything is looked at again, also when none follows
+        let event = match lost {
+            true => tokio::time::timeout(WAIT, next()).await.ok(),
+            false => Some(next().await),
         };
-        let event = match op.blocking(move |_| Ok(read())).await {
-            Err(_) => continue,
-            Ok(Ok(event)) => event,
-            Ok(Err(exc)) => {
+        op.wait_stop(Duration::ZERO).await?;
+        while op.env.shared.paused() {
+            op.wait_stop(WAIT).await?;
+        }
+        let event = match event.transpose() {
+            Ok(event) if event != Some(Uevent::lost()) => event,
+            failed => {
+                let exc = match failed {
+                    Err(exc) => exc,
+                    Ok(_) => std::io::Error::other("kernel events were lost"),
+                };
                 op.event("hotplug_read_failed")
                     .warning()
                     .error(&exc.into())
@@ -1852,7 +1853,7 @@ impl Module for Vibration {
                 match crate::core::uevent::Uevents::open() {
                     Ok(events) => {
                         let w = worker.clone();
-                        let next: NextEvent = Arc::new(move |wait| events.next(wait));
+                        let next = async move || events.next().await;
                         mons.push(op.monitor(move |op| hotplug_loop(op, w, next)));
                     }
                     Err(exc) => op
