@@ -41,6 +41,7 @@ const GO_S_RGB_HID_IDS: [&str; 2] = ["1A86:E310", "1A86:E311"];
 const GO_S_RGB_DRIVER: &str = "hid-lenovo-go-s";
 
 const POWER_LOCK_REL: &str = "run/lock/legiongo2companion-power-led.lock";
+const POWER_LOCK_WAIT: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 500 });
 const DEV_MEM_REL: &str = "dev/mem";
 
 const SCHEMA_VERSION: i64 = 1;
@@ -737,7 +738,7 @@ fn with_power_lock<T>(root: &Root, op: impl FnOnce() -> Result<T, Error>) -> Res
     if !info.is_file() || info.uid() != uid || info.nlink() != 1 || (info.mode() & 0o077) != 0 {
         return Err(Error::new("ValueError", "Unsafe power-button LED lock."));
     }
-    let deadline = std::time::Instant::now() + Duration::from_millis(500);
+    let deadline = std::time::Instant::now() + POWER_LOCK_WAIT;
     let _locked = loop {
         match nix::fcntl::Flock::lock(file, nix::fcntl::FlockArg::LockExclusiveNonblock) {
             Ok(locked) => break locked,
@@ -1726,7 +1727,6 @@ impl Worker {
     fn set_control_enabled(&self, op: &Op, enabled: bool) -> Result<(bool, String), Error> {
         let state = self.load_state(&op.env)?;
         if state.control_enabled == enabled {
-            self.lock().ring_error.clear();
             return Ok((true, String::new()));
         }
         let (path, reason) = self.rgb_capability(&op.env.root);

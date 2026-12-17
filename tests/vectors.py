@@ -182,6 +182,20 @@ def rgb_pure():
         seeds.append({"snapshot": snap, "hue": st["hue"], "saturation": st["saturation"],
                       "brightness": st["brightness"], "speed": st["speed"], "effect": st["effect"]})
 
+    # The colour sent for a choice, on the scales of both LED interfaces (the stub is the folder of the attributes).
+    targets = []
+    scales = ([255, 255, 255], 100), ([100, 100, 100], 255), ([255, 200, 37], 100)
+    read_small, read_maxima = r._read_small, r._rgb_channel_maxima
+    for maxima, brightness_max in scales:
+        r._read_small, r._rgb_channel_maxima = lambda _path: str(brightness_max), lambda _path: maxima
+        for hue in (0, 45, 200, 337):
+            for saturation, brightness in ((50, 25), (83, 1)):
+                raw = {"hue": hue, "saturation": saturation, "brightness": brightness, "speed": 7, "effect": "breathe"}
+                state = r._sanitize_state(raw)
+                targets.append({"raw": raw, "max": maxima, "brightness_max": brightness_max,
+                                "out": r._target_for_state(state, "")})
+    r._read_small, r._rgb_channel_maxima = read_small, read_maxima
+
     # Minimal valid DSDT for Go 2 LPBL at ERAM 0xFEEC2300 offset 0x10 bit 6
     opregion = b"\x5b\x80ERAM\x00\x0c" + (0xFEEC2300).to_bytes(4, "little") + b"\x0b" + (0x100).to_bytes(2, "little")
     # Field(ERAM, ByteAcc, NoLock, Preserve) { Offset(0x10), , 6, LPBL, 1 }
@@ -197,7 +211,8 @@ def rgb_pure():
         {"dsdt_hex": b"XXXX".hex(), "ok": r._power_led_layout_ok(b"XXXX", r.POWER_LED_GO2)},
     ]
 
-    return {"normalise": normalise, "snapshots": snapshots, "states": states, "seeds": seeds, "dsdt": dsdt_cases}
+    return {"normalise": normalise, "snapshots": snapshots, "states": states, "seeds": seeds, "targets": targets,
+            "dsdt": dsdt_cases}
 
 
 def vibe_pure():

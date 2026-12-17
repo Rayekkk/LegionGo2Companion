@@ -1313,6 +1313,824 @@
     "effect": "rainbow"
    }
   ],
+  "targets": [
+   {
+    "raw": {
+     "hue": 0,
+     "saturation": 50,
+     "brightness": 25,
+     "speed": 7,
+     "effect": "breathe"
+    },
+    "max": [
+     255,
+     255,
+     255
+    ],
+    "brightness_max": 100,
+    "out": {
+     "profile": 3,
+     "mode": "custom",
+     "effect": "breathe",
+     "brightness": 25,
+     "brightness_max": 100,
+     "rgb": [
+      255,
+      128,
+      128
+     ],
+     "rgb_max": [
+      255,
+      255,
+      255
+     ],
+     "speed": 7,
+     "enabled": false
+    }
+   },
+   {
+    "raw": {
+     "hue": 0,
+     "saturation": 83,
+     "brightness": 1,
+     "speed": 7,
+     "effect": "breathe"
+    },
+    "max": [
+     255,
+     255,
+     255
+    ],
+    "brightness_max": 100,
+    "out": {
+     "profile": 3,
+     "mode": "custom",
+     "effect": "breathe",
+     "brightness": 1,
+     "brightness_max": 100,
+     "rgb": [
+      255,
+      43,
+      43
+     ],
+     "rgb_max": [
+      255,
+      255,
+      255
+     ],
+     "speed": 7,
+     "enabled": false
+    }
+   },
+   {
+    "raw": {
+     "hue": 45,
+     "saturation": 50,
+     "brightness": 25,
+     "speed": 7,
+     "effect": "breathe"
+    },
+    "max": [
+     255,
+     255,
+     255
+    ],
+    "brightness_max": 100,
+    "out": {
+     "profile": 3,
+     "mode": "custom",
+     "effect": "breathe",
+     "brightness": 25,
+     "brightness_max": 100,
+     "rgb": [
+      255,
+      223,
+      128
+     ],
+     "rgb_max": [
+      255,
+      255,
+      255
+     ],
+     "speed": 7,
+     "enabled": false
+    }
+   },
+   {
+    "raw": {
+     "hue": 45,
+     "saturation": 83,
+     "brightness": 1,
+     "speed": 7,
+     "effect": "breathe"
+    },
+    "max": [
+     255,
+     255,
+     255
+    ],
+    "brightness_max": 100,
+    "out": {
+     "profile": 3,
+     "mode": "custom",
+     "effect": "breathe",
+     "brightness": 1,
+     "brightness_max": 100,
+     "rgb": [
+      255,
+      202,
+      43
+     ],
+     "rgb_max": [
+      255,
+      255,
+      255
+     ],
+     "speed": 7,
+     "enabled": false
+    }
+   },
+   {
+    "raw": {
+     "hue": 200,
+     "saturation": 50,
+     "brightness": 25,
+     "speed": 7,
+     "effect": "breathe"
+    },
+    "max": [
+     255,
+     255,
+     255
+    ],
+    "brightness_max": 100,
+    "out": {
+     "profile": 3,
+     "mode": "custom",
+     "effect": "breathe",
+     "brightness": 25,
+     "brightness_max": 100,
+     "rgb": [
+      128,
+      212,
+      255
+     ],
+     "rgb_max": [
+      255,
+      255,
+      255
+     ],
+     "speed": 7,
+     "enabled": false
+    }
+   },
+   {
+    "raw": {
+     "hue": 200,
+     "saturation": 83,
+     "brightness": 1,
+     "speed": 7,
+     "effect": "breathe"
+    },
+    "max": [
+     255,
+     255,
+     255
+    ],
+    "brightness_max": 100,
+    "out": {
+     "profile": 3,
+     "mode": "custom",
+     "effect": "breathe",
+     "brightness": 1,
+     "brightness_max": 100,
+     "rgb": [
+      43,
+      184,
+      255
+     ],
+     "rgb_max": [
+      255,
+      255,
+      255
+     ],
+     "speed": 7,
+     "enabled": false
+    }
+   },
+   {
+    "raw": {
+     "hue": 337,
+     "saturation": 50,
+     "brightness": 25,
+     "speed": 7,
+     "effect": "breathe"
+    },
+    "max": [
+     255,
+     255,
+     255
+    ],
+    "brightness_max": 100,
+    "out": {
+     "profile": 3,
+     "mode": "custom",
+     "effect": "breathe",
+     "brightness": 25,
+     "brightness_max": 100,
+     "rgb": [
+      255,
+      128,
+      176
+     ],
+     "rgb_max": [
+      255,
+      255,
+      255
+     ],
+     "speed": 7,
+     "enabled": false
+    }
+   },
+   {
+    "raw": {
+     "hue": 337,
+     "saturation": 83,
+     "brightness": 1,
+     "speed": 7,
+     "effect": "breathe"
+    },
+    "max": [
+     255,
+     255,
+     255
+    ],
+    "brightness_max": 100,
+    "out": {
+     "profile": 3,
+     "mode": "custom",
+     "effect": "breathe",
+     "brightness": 1,
+     "brightness_max": 100,
+     "rgb": [
+      255,
+      43,
+      124
+     ],
+     "rgb_max": [
+      255,
+      255,
+      255
+     ],
+     "speed": 7,
+     "enabled": false
+    }
+   },
+   {
+    "raw": {
+     "hue": 0,
+     "saturation": 50,
+     "brightness": 25,
+     "speed": 7,
+     "effect": "breathe"
+    },
+    "max": [
+     100,
+     100,
+     100
+    ],
+    "brightness_max": 255,
+    "out": {
+     "profile": 3,
+     "mode": "custom",
+     "effect": "breathe",
+     "brightness": 64,
+     "brightness_max": 255,
+     "rgb": [
+      100,
+      50,
+      50
+     ],
+     "rgb_max": [
+      100,
+      100,
+      100
+     ],
+     "speed": 7,
+     "enabled": false
+    }
+   },
+   {
+    "raw": {
+     "hue": 0,
+     "saturation": 83,
+     "brightness": 1,
+     "speed": 7,
+     "effect": "breathe"
+    },
+    "max": [
+     100,
+     100,
+     100
+    ],
+    "brightness_max": 255,
+    "out": {
+     "profile": 3,
+     "mode": "custom",
+     "effect": "breathe",
+     "brightness": 3,
+     "brightness_max": 255,
+     "rgb": [
+      100,
+      17,
+      17
+     ],
+     "rgb_max": [
+      100,
+      100,
+      100
+     ],
+     "speed": 7,
+     "enabled": false
+    }
+   },
+   {
+    "raw": {
+     "hue": 45,
+     "saturation": 50,
+     "brightness": 25,
+     "speed": 7,
+     "effect": "breathe"
+    },
+    "max": [
+     100,
+     100,
+     100
+    ],
+    "brightness_max": 255,
+    "out": {
+     "profile": 3,
+     "mode": "custom",
+     "effect": "breathe",
+     "brightness": 64,
+     "brightness_max": 255,
+     "rgb": [
+      100,
+      88,
+      50
+     ],
+     "rgb_max": [
+      100,
+      100,
+      100
+     ],
+     "speed": 7,
+     "enabled": false
+    }
+   },
+   {
+    "raw": {
+     "hue": 45,
+     "saturation": 83,
+     "brightness": 1,
+     "speed": 7,
+     "effect": "breathe"
+    },
+    "max": [
+     100,
+     100,
+     100
+    ],
+    "brightness_max": 255,
+    "out": {
+     "profile": 3,
+     "mode": "custom",
+     "effect": "breathe",
+     "brightness": 3,
+     "brightness_max": 255,
+     "rgb": [
+      100,
+      79,
+      17
+     ],
+     "rgb_max": [
+      100,
+      100,
+      100
+     ],
+     "speed": 7,
+     "enabled": false
+    }
+   },
+   {
+    "raw": {
+     "hue": 200,
+     "saturation": 50,
+     "brightness": 25,
+     "speed": 7,
+     "effect": "breathe"
+    },
+    "max": [
+     100,
+     100,
+     100
+    ],
+    "brightness_max": 255,
+    "out": {
+     "profile": 3,
+     "mode": "custom",
+     "effect": "breathe",
+     "brightness": 64,
+     "brightness_max": 255,
+     "rgb": [
+      50,
+      83,
+      100
+     ],
+     "rgb_max": [
+      100,
+      100,
+      100
+     ],
+     "speed": 7,
+     "enabled": false
+    }
+   },
+   {
+    "raw": {
+     "hue": 200,
+     "saturation": 83,
+     "brightness": 1,
+     "speed": 7,
+     "effect": "breathe"
+    },
+    "max": [
+     100,
+     100,
+     100
+    ],
+    "brightness_max": 255,
+    "out": {
+     "profile": 3,
+     "mode": "custom",
+     "effect": "breathe",
+     "brightness": 3,
+     "brightness_max": 255,
+     "rgb": [
+      17,
+      72,
+      100
+     ],
+     "rgb_max": [
+      100,
+      100,
+      100
+     ],
+     "speed": 7,
+     "enabled": false
+    }
+   },
+   {
+    "raw": {
+     "hue": 337,
+     "saturation": 50,
+     "brightness": 25,
+     "speed": 7,
+     "effect": "breathe"
+    },
+    "max": [
+     100,
+     100,
+     100
+    ],
+    "brightness_max": 255,
+    "out": {
+     "profile": 3,
+     "mode": "custom",
+     "effect": "breathe",
+     "brightness": 64,
+     "brightness_max": 255,
+     "rgb": [
+      100,
+      50,
+      69
+     ],
+     "rgb_max": [
+      100,
+      100,
+      100
+     ],
+     "speed": 7,
+     "enabled": false
+    }
+   },
+   {
+    "raw": {
+     "hue": 337,
+     "saturation": 83,
+     "brightness": 1,
+     "speed": 7,
+     "effect": "breathe"
+    },
+    "max": [
+     100,
+     100,
+     100
+    ],
+    "brightness_max": 255,
+    "out": {
+     "profile": 3,
+     "mode": "custom",
+     "effect": "breathe",
+     "brightness": 3,
+     "brightness_max": 255,
+     "rgb": [
+      100,
+      17,
+      49
+     ],
+     "rgb_max": [
+      100,
+      100,
+      100
+     ],
+     "speed": 7,
+     "enabled": false
+    }
+   },
+   {
+    "raw": {
+     "hue": 0,
+     "saturation": 50,
+     "brightness": 25,
+     "speed": 7,
+     "effect": "breathe"
+    },
+    "max": [
+     255,
+     200,
+     37
+    ],
+    "brightness_max": 100,
+    "out": {
+     "profile": 3,
+     "mode": "custom",
+     "effect": "breathe",
+     "brightness": 25,
+     "brightness_max": 100,
+     "rgb": [
+      255,
+      100,
+      18
+     ],
+     "rgb_max": [
+      255,
+      200,
+      37
+     ],
+     "speed": 7,
+     "enabled": false
+    }
+   },
+   {
+    "raw": {
+     "hue": 0,
+     "saturation": 83,
+     "brightness": 1,
+     "speed": 7,
+     "effect": "breathe"
+    },
+    "max": [
+     255,
+     200,
+     37
+    ],
+    "brightness_max": 100,
+    "out": {
+     "profile": 3,
+     "mode": "custom",
+     "effect": "breathe",
+     "brightness": 1,
+     "brightness_max": 100,
+     "rgb": [
+      255,
+      34,
+      6
+     ],
+     "rgb_max": [
+      255,
+      200,
+      37
+     ],
+     "speed": 7,
+     "enabled": false
+    }
+   },
+   {
+    "raw": {
+     "hue": 45,
+     "saturation": 50,
+     "brightness": 25,
+     "speed": 7,
+     "effect": "breathe"
+    },
+    "max": [
+     255,
+     200,
+     37
+    ],
+    "brightness_max": 100,
+    "out": {
+     "profile": 3,
+     "mode": "custom",
+     "effect": "breathe",
+     "brightness": 25,
+     "brightness_max": 100,
+     "rgb": [
+      255,
+      175,
+      18
+     ],
+     "rgb_max": [
+      255,
+      200,
+      37
+     ],
+     "speed": 7,
+     "enabled": false
+    }
+   },
+   {
+    "raw": {
+     "hue": 45,
+     "saturation": 83,
+     "brightness": 1,
+     "speed": 7,
+     "effect": "breathe"
+    },
+    "max": [
+     255,
+     200,
+     37
+    ],
+    "brightness_max": 100,
+    "out": {
+     "profile": 3,
+     "mode": "custom",
+     "effect": "breathe",
+     "brightness": 1,
+     "brightness_max": 100,
+     "rgb": [
+      255,
+      158,
+      6
+     ],
+     "rgb_max": [
+      255,
+      200,
+      37
+     ],
+     "speed": 7,
+     "enabled": false
+    }
+   },
+   {
+    "raw": {
+     "hue": 200,
+     "saturation": 50,
+     "brightness": 25,
+     "speed": 7,
+     "effect": "breathe"
+    },
+    "max": [
+     255,
+     200,
+     37
+    ],
+    "brightness_max": 100,
+    "out": {
+     "profile": 3,
+     "mode": "custom",
+     "effect": "breathe",
+     "brightness": 25,
+     "brightness_max": 100,
+     "rgb": [
+      128,
+      167,
+      37
+     ],
+     "rgb_max": [
+      255,
+      200,
+      37
+     ],
+     "speed": 7,
+     "enabled": false
+    }
+   },
+   {
+    "raw": {
+     "hue": 200,
+     "saturation": 83,
+     "brightness": 1,
+     "speed": 7,
+     "effect": "breathe"
+    },
+    "max": [
+     255,
+     200,
+     37
+    ],
+    "brightness_max": 100,
+    "out": {
+     "profile": 3,
+     "mode": "custom",
+     "effect": "breathe",
+     "brightness": 1,
+     "brightness_max": 100,
+     "rgb": [
+      43,
+      145,
+      37
+     ],
+     "rgb_max": [
+      255,
+      200,
+      37
+     ],
+     "speed": 7,
+     "enabled": false
+    }
+   },
+   {
+    "raw": {
+     "hue": 337,
+     "saturation": 50,
+     "brightness": 25,
+     "speed": 7,
+     "effect": "breathe"
+    },
+    "max": [
+     255,
+     200,
+     37
+    ],
+    "brightness_max": 100,
+    "out": {
+     "profile": 3,
+     "mode": "custom",
+     "effect": "breathe",
+     "brightness": 25,
+     "brightness_max": 100,
+     "rgb": [
+      255,
+      100,
+      26
+     ],
+     "rgb_max": [
+      255,
+      200,
+      37
+     ],
+     "speed": 7,
+     "enabled": false
+    }
+   },
+   {
+    "raw": {
+     "hue": 337,
+     "saturation": 83,
+     "brightness": 1,
+     "speed": 7,
+     "effect": "breathe"
+    },
+    "max": [
+     255,
+     200,
+     37
+    ],
+    "brightness_max": 100,
+    "out": {
+     "profile": 3,
+     "mode": "custom",
+     "effect": "breathe",
+     "brightness": 1,
+     "brightness_max": 100,
+     "rgb": [
+      255,
+      34,
+      18
+     ],
+     "rgb_max": [
+      255,
+      200,
+      37
+     ],
+     "speed": 7,
+     "enabled": false
+    }
+   }
+  ],
   "dsdt": [
    {
     "dsdt_hex": "4453445443000000000000000000000000000000000000000000000000000000000000005b804552414d000c0023ecfe0b00015b810e4552414d010046084c50424c01",

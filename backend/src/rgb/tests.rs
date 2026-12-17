@@ -64,6 +64,9 @@ struct FakeState {
     mmio_bytes: HashMap<u64, u8>,
     fail_power_write: bool,
     power_write_calls: usize,
+    /// The controller is away.
+    gone: bool,
+    looks: usize,
 }
 
 impl Default for FakeState {
@@ -82,6 +85,8 @@ impl Default for FakeState {
             mmio_bytes,
             fail_power_write: false,
             power_write_calls: 0,
+            gone: false,
+            looks: 0,
         }
     }
 }
@@ -106,7 +111,12 @@ impl FakeHw {
 
 impl RgbHw for FakeHw {
     fn resolve_led(&self, _root: &Root, _iface: &RgbInterface) -> Result<PathBuf, String> {
-        Ok(self.led_dir.clone())
+        let mut st = self.state.lock().unwrap();
+        st.looks += 1;
+        match st.gone {
+            true => Err("The joystick rings are not connected.".into()),
+            false => Ok(self.led_dir.clone()),
+        }
     }
 
     fn read_attr(&self, path: &Path) -> Result<String, Error> {
@@ -322,6 +332,13 @@ fn pure_functions_and_aml_match_2_5_0_vectors() {
         assert_eq!(st.brightness, case["brightness"].as_i64().unwrap());
         assert_eq!(st.speed, case["speed"].as_i64().unwrap());
         assert_eq!(st.effect, case["effect"].as_str().unwrap());
+    }
+
+    for case in suite["targets"].as_array().unwrap() {
+        let state = RgbState::sanitize(&case["raw"], true);
+        let maxima = [0, 1, 2].map(|i| case["max"][i].as_i64().unwrap());
+        let target = state.target_for_maxima(maxima, case["brightness_max"].as_i64().unwrap());
+        assert_eq!(target.to_json(), case["out"], "{case}");
     }
 
     for case in suite["dsdt"].as_array().unwrap() {
@@ -574,4 +591,262 @@ fn resume_and_restore_round_trip() {
             .unwrap();
         assert_eq!(rig.attr("profile"), "3");
     });
+}
+
+/// The order of a whole profile.
+const PROFILE_WRITES: [&str; 7] = [
+    "profile",
+    "speed",
+    "multi_intensity",
+    "brightness",
+    "effect",
+    "mode",
+    "enabled",
+];
+
+impl Rig {
+    /// The attributes written since the last call.
+    fn written(&self) -> Vec<String> {
+        let writes = std::mem::take(&mut self.hw.lock().unwrap().writes);
+        writes.into_iter().map(|(attr, _)| attr).collect()
+    }
+
+    fn set_attr(&self, name: &str, value: &str) {
+        std::fs::write(self.led_real.join(name), format!("{value}\n")).unwrap();
+    }
+
+    /// Run the periodic check for this long.
+    async fn drift_for(&self, seconds: u64) {
+        let (op, stop) = self.op(Kind::Work);
+        let task = tokio::task::spawn_local(drift_loop(op, self.module.worker()));
+        tokio::time::sleep(Duration::from_secs(seconds)).await;
+        stop.request();
+        assert_eq!(task.await.unwrap().unwrap_err().name(), STOPPED);
+    }
+}
+
+#[test]
+fn switching_on_again_does_not_hide_that_the_rings_failed() {
+    run(async {
+        let rig = Rig::go2();
+        rig.call("rgb_set_control_enabled", vec![json!(true)]).await;
+        rig.set_attr("effect", "rainbow");
+        rig.hw.lock().unwrap().ignore_write_attr = Some("effect".into());
+        let worker = rig.module.worker();
+        let op = rig.op(Kind::Work).0;
+        assert!(!worker.reconcile(&op, false, false).unwrap());
+        let failed = rig.call("rgb_get_status", vec![]).await["error"].clone();
+        assert_ne!(failed, json!(""));
+        let answer = rig.call("rgb_set_control_enabled", vec![json!(true)]).await;
+        assert_eq!(answer["state"]["error"], failed);
+
+        // A confirmed check clears it.
+        rig.hw.lock().unwrap().ignore_write_attr = None;
+        assert!(worker.reconcile(&op, false, false).unwrap());
+        let status = rig.call("rgb_get_status", vec![]).await;
+        assert_eq!(status["error"], json!(""));
+    });
+}
+
+#[test]
+fn a_start_writes_controlled_rings_once_and_leaves_the_others_alone() {
+    run(async {
+        for control in [true, false] {
+            let rig = Rig::go2();
+            if control {
+                rig.call("rgb_set_control_enabled", vec![json!(true)]).await;
+            }
+            rig.written();
+            rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+            // Everything matched already: what is written is the forced pass alone.
+            let expected = if control { &PROFILE_WRITES[..] } else { &[] };
+            assert_eq!(rig.written(), expected);
+            rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+        }
+    });
+}
+
+#[test]
+fn a_returned_controller_is_settled_by_one_forced_pass() {
+    run(async {
+        let rig = Rig::go2();
+        rig.call("rgb_set_control_enabled", vec![json!(true)]).await;
+        rig.written();
+        rig.module.controller_event();
+        rig.drift_for(STARTUP_SETTLE.as_secs() - 6).await;
+        assert!(rig.written().is_empty());
+        rig.drift_for(600).await;
+        assert_eq!(rig.written(), PROFILE_WRITES);
+    });
+}
+
+#[test]
+fn a_missing_controller_is_looked_for_promptly_but_not_hammered() {
+    run(async {
+        let rig = Rig::go2();
+        rig.call("rgb_set_control_enabled", vec![json!(true)]).await;
+        rig.hw.lock().unwrap().gone = true;
+        rig.hw.lock().unwrap().looks = 0;
+        rig.drift_for(600).await;
+        let looks = rig.hw.lock().unwrap().looks;
+        assert!((5..=20).contains(&looks), "{looks} in ten minutes");
+
+        rig.module.controller_event();
+        rig.hw.lock().unwrap().gone = false;
+        rig.set_attr("effect", "rainbow");
+        rig.drift_for(6).await;
+        assert_eq!(rig.attr("effect"), "monocolor");
+    });
+}
+
+#[test]
+fn a_change_interrupted_by_a_crash_is_undone_at_the_next_start() {
+    run(async {
+        let rig = Rig::go2();
+        let worker = rig.module.worker();
+        let op = rig.op(Kind::Work).0;
+        let before = worker.read_rgb_snapshot(&op, &rig.led_real).unwrap();
+        let previous = RgbState::default();
+        let mut staged = previous.clone();
+        staged.pending = Some(PendingTx {
+            previous: Box::new(previous),
+            before_rgb: Some(before),
+            before_power: None,
+        });
+        worker.save_state(&rig.env, &staged).unwrap();
+        rig.set_attr("enabled", "false");
+        rig.set_attr("brightness", "99");
+
+        rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+        assert_eq!(
+            (rig.attr("enabled"), rig.attr("brightness")),
+            ("true".into(), "80".into())
+        );
+        assert!(worker.load_state(&rig.env).unwrap().pending.is_none());
+        rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+    });
+}
+
+#[test]
+fn the_older_led_interface_works_and_an_unknown_one_is_refused() {
+    run(async {
+        let rig = Rig::go2();
+        std::fs::remove_file(rig.led_real.join("multi_max_intensity")).unwrap();
+        let answer = rig.call("rgb_set_control_enabled", vec![json!(true)]).await;
+        assert_eq!(answer["ok"], json!(true), "{answer}");
+        // The colour of the first takeover, at full value on the 0-255 scale.
+        assert_eq!(rig.attr("multi_intensity"), "255 128 64");
+        rig.call("rgb_restore_original", vec![]).await;
+        assert_eq!(rig.attr("multi_intensity"), "128 64 32");
+
+        let root = &rig.env.root;
+        for (attr, bad, good) in [
+            ("max_brightness", "255", "100"),
+            ("multi_index", "blue green red", "red green blue"),
+            ("profile_range", "1-4", "1-3"),
+            (
+                "effect_index",
+                "monocolor breathe",
+                "monocolor breathe chroma rainbow",
+            ),
+        ] {
+            rig.set_attr(attr, bad);
+            assert!(
+                rig.module.worker().rgb_capability(root).0.is_none(),
+                "{attr}"
+            );
+            rig.set_attr(attr, good);
+            assert!(
+                rig.module.worker().rgb_capability(root).0.is_some(),
+                "{attr}"
+            );
+        }
+    });
+}
+
+#[test]
+fn lost_settings_stop_the_start_and_touch_nothing() {
+    run(async {
+        let rig = Rig::go2();
+        let files = ["", ".last-good"].map(|end| format!("settings/rgb_settings.json{end}"));
+        for file in &files {
+            rig._scratch.write(file, "{broken");
+        }
+        assert!(rig.module.start(rig.op(Kind::Start).0).await.is_err());
+        // Whether there is something to put back is not known: that is not "restored".
+        assert!(rig.module.withdraw(rig.op(Kind::Cleanup).0).await.is_err());
+        assert!(rig.written().is_empty());
+        assert_eq!(rig.hw.lock().unwrap().power_write_calls, 0);
+        for file in &files {
+            assert_eq!(rig._scratch.read(file), "{broken");
+        }
+    });
+}
+
+#[cfg(unix)]
+mod real_files {
+    use super::*;
+    use std::os::unix::fs::{FileExt, PermissionsExt, symlink};
+
+    #[test]
+    fn the_power_light_changes_only_its_bit() {
+        for layout in [POWER_LED_GO2, POWER_LED_GOS, POWER_LED_GO1] {
+            let scratch = Scratch::go2();
+            let root = scratch.root();
+            scratch.write(DEV_MEM_REL, "");
+            let memory = std::fs::OpenOptions::new()
+                .write(true)
+                .read(true)
+                .open(root.path(DEV_MEM_REL))
+                .unwrap();
+            let around = [0x5A, 0xA5 & !layout.mask(), 0xC3];
+            let start = layout.address() - 1;
+            memory.write_all_at(&around, start).unwrap();
+            let bytes = || {
+                let mut now = [0; 3];
+                memory.read_exact_at(&mut now, start).unwrap();
+                now
+            };
+            // The bit is set while the light is off.
+            assert!(RealHw.write_power_mmio(&root, layout, false).unwrap());
+            assert_eq!(bytes(), [around[0], around[1] | layout.mask(), around[2]]);
+            assert_eq!(RealHw.read_power_mmio(&root, layout).unwrap(), bytes()[1]);
+            assert!(RealHw.write_power_mmio(&root, layout, true).unwrap());
+            assert_eq!(bytes(), around);
+        }
+    }
+
+    #[test]
+    fn the_power_light_waits_for_nobody_and_trusts_no_planted_lock() {
+        let scratch = Scratch::go2();
+        let root = scratch.root();
+        let lock = root.path(POWER_LOCK_REL);
+        let refused = || {
+            let mut entered = false;
+            let answer = with_power_lock(&root, || {
+                entered = true;
+                Ok(())
+            });
+            assert!(!entered);
+            answer.unwrap_err()
+        };
+        with_power_lock(&root, || Ok(())).unwrap();
+        let held = std::fs::File::open(&lock).unwrap();
+        let held = nix::fcntl::Flock::lock(held, nix::fcntl::FlockArg::LockExclusive).unwrap();
+        assert_eq!(refused().name(), "TimeoutError");
+        drop(held);
+        with_power_lock(&root, || Ok(())).unwrap();
+
+        let open = std::fs::Permissions::from_mode(0o644);
+        std::fs::set_permissions(&lock, open).unwrap();
+        assert_eq!(refused().name(), "ValueError");
+        std::fs::remove_file(&lock).unwrap();
+        nix::unistd::mkfifo(&lock, nix::sys::stat::Mode::from_bits_truncate(0o600)).unwrap();
+        assert_eq!(refused().name(), "ValueError");
+        std::fs::remove_file(&lock).unwrap();
+        scratch.write("victim", "keep");
+        symlink(scratch.0.join("victim"), &lock).unwrap();
+        refused();
+        assert_eq!(scratch.read("victim"), "keep");
+    }
 }
