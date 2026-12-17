@@ -30,6 +30,8 @@ pub(crate) const BAND_POLICY_RUNTIME_DIR: &str = "/run/wifi-optimizer-go2";
 pub(crate) const BAND_POLICY_STATE_DIR: &str = "/var/lib/legiongo2companion-wifi";
 pub(crate) const BAND_POLICY_JOURNAL_FILE: &str =
     "/var/lib/legiongo2companion-wifi/band-policy-transaction.json";
+/// The copy of this program the rollback timer starts: Decky deletes the plugin's folder at every update.
+pub(crate) const WIFI_GUARD_FILE: &str = "/var/lib/legiongo2companion-wifi/wifi-guard";
 pub(crate) const BAND_POLICY_LOCK_FILE: &str = "/run/wifi-optimizer-go2/band-policy.lock";
 pub(crate) const BAND_POLICY_ROLLBACK_UNIT_PREFIX: &str = "wifi-optimizer-go2-band-rollback";
 
@@ -119,8 +121,8 @@ pub(crate) fn nmcli_unescape(value: &str) -> String {
     out
 }
 
-/// WIFI 3: decode `iw` (`\xNN`) and C-locale `nmcli` (`\NNN` octal or `\xNN`) escapes into raw UTF-8
-/// so non-ASCII SSIDs match identically across `nmcli`, `iw`, and `iwd` D-Bus `Name`.
+/// A network name as `iw` (`\xNN`) or `nmcli` (a backslash before `:` and itself, or `\NNN` octal) writes it, so that
+/// it compares with the plain one iwd gives.
 pub(crate) fn decode_escaped_ssid(value: &str) -> Option<String> {
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -190,6 +192,9 @@ pub(crate) fn parse_mhz(value: &str) -> Option<u32> {
         .or_else(|| trimmed.strip_suffix("mhz"))
         .unwrap_or(trimmed)
         .trim();
+    if !num.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        return None;
+    }
     let f: f64 = num.parse().ok()?;
     if f.is_finite() && (0.0..=100_000.0).contains(&f) {
         Some(f as u32)
@@ -659,7 +664,8 @@ pub(crate) fn edit_iwd_rank_modifier(
     if !file_existed && updated.trim().is_empty() {
         return Ok(None);
     }
-    if updated.trim().is_empty() {
+    // an empty file stays; one that became empty goes
+    if updated.trim().is_empty() && updated != original {
         return Ok(None);
     }
     Ok(Some(updated))

@@ -9156,6 +9156,1842 @@
     "raw": "\tno channel here\n",
     "out": null
    }
+  ],
+  "ssid": [
+   {
+    "raw": "Home",
+    "out": "Home"
+   },
+   {
+    "raw": " Home ",
+    "out": " Home "
+   },
+   {
+    "raw": "Sie\\xc4\\x87",
+    "out": "Sie\u0107"
+   },
+   {
+    "raw": "a\\x5cx41b",
+    "out": "a\\x41b"
+   },
+   {
+    "raw": "bad\\xff",
+    "out": null
+   },
+   {
+    "raw": "",
+    "out": null
+   },
+   {
+    "raw": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "out": null
+   },
+   {
+    "raw": "tab\\x09",
+    "out": "tab\t"
+   },
+   {
+    "raw": "caf\u00e9",
+    "out": "caf\u00e9"
+   },
+   {
+    "raw": "line\u2028end",
+    "out": "line\u2028end"
+   }
+  ],
+  "fields": [
+   {
+    "raw": "AA\\:BB\\:CC\\:00\\:11\\:22:Home:5180 MHz:80",
+    "out": [
+     "AA:BB:CC:00:11:22",
+     "Home",
+     "5180 MHz",
+     "80"
+    ]
+   },
+   {
+    "raw": "a\\\\b:c",
+    "out": [
+     "a\\b",
+     "c"
+    ]
+   },
+   {
+    "raw": "a::b",
+    "out": [
+     "a",
+     "",
+     "b"
+    ]
+   },
+   {
+    "raw": "open\\",
+    "out": []
+   },
+   {
+    "raw": "",
+    "out": [
+     ""
+    ]
+   },
+   {
+    "raw": "x:y\u2028z",
+    "out": [
+     "x",
+     "y\u2028z"
+    ]
+   }
+  ],
+  "scan": {
+   "raw": "BSS aa:bb:cc:00:00:01(on wlan0) -- associated\n\tfreq: 5180.0\n\tsignal: -48.50 dBm\n\tSSID: Home\nBSS AA:BB:CC:00:00:02(on wlan0)\n\tfreq: 5955\n\tSSID: Home\nBSS not-a-bssid\n\tfreq: 2412\n\tsignal: -30.00 dBm\n\tSSID: Home\nBSS aa:bb:cc:00:00:03(on wlan0)\n\tfreq: many\n\tsignal: -50 dBm\n\tSSID:  Home\nBSS aa:bb:cc:00:00:04(on wlan0)\n\tfreq: 2412\n\tsignal: -50 dBm\n\tSSID: Home2\n",
+   "ssid": "Home",
+   "out": [
+    {
+     "bssid": "aa:bb:cc:00:00:01",
+     "frequency": 5180,
+     "signal_dbm": -48.5
+    },
+    {
+     "bssid": "aa:bb:cc:00:00:02",
+     "frequency": 5955,
+     "signal_dbm": -999.0
+    },
+    {
+     "bssid": "",
+     "frequency": 2412,
+     "signal_dbm": -30.0
+    }
+   ]
+  },
+  "mhz": [
+   {
+    "raw": "5180",
+    "out": 5180
+   },
+   {
+    "raw": "5180 MHz",
+    "out": 5180
+   },
+   {
+    "raw": "5180.0",
+    "out": 5180
+   },
+   {
+    "raw": " 2412 mhz ",
+    "out": 2412
+   },
+   {
+    "raw": "",
+    "out": null
+   },
+   {
+    "raw": "MHz",
+    "out": null
+   },
+   {
+    "raw": "-5",
+    "out": null
+   },
+   {
+    "raw": "1e3",
+    "out": null
+   },
+   {
+    "raw": "5180 GHz",
+    "out": null
+   }
+  ],
+  "version": [
+   {
+    "raw": "nmcli tool, version 1.58.0",
+    "out": [
+     1,
+     58,
+     0
+    ]
+   },
+   {
+    "raw": "1.46.2-2",
+    "out": [
+     1,
+     46,
+     2
+    ]
+   },
+   {
+    "raw": "version 2",
+    "out": [
+     2,
+     0,
+     0
+    ]
+   },
+   {
+    "raw": "none",
+    "out": []
+   },
+   {
+    "raw": "",
+    "out": []
+   }
+  ],
+  "iwd_conf": [
+   {
+    "text": null,
+    "snapshot": {
+     "file_exists": false,
+     "empty_file_content": null,
+     "rank_section_present": false,
+     "rank_section_count": 0,
+     "ambiguous": false,
+     "modifier_present": false,
+     "modifier_count": 0,
+     "modifier_value": "",
+     "five_modifier_present": false,
+     "five_modifier_count": 0,
+     "five_modifier_value": "",
+     "six_modifier_present": false,
+     "six_modifier_count": 0,
+     "six_modifier_value": ""
+    },
+    "edits": [
+     {
+      "value": "0.01",
+      "cleanup": false,
+      "after": "[Rank]\nBandModifier2_4GHz=0.01\n",
+      "restored": null
+     },
+     {
+      "value": "0.0",
+      "cleanup": true,
+      "after": "[Rank]\nBandModifier2_4GHz=0.0\n",
+      "restored": null
+     },
+     {
+      "value": null,
+      "cleanup": false,
+      "after": null,
+      "restored": null
+     },
+     {
+      "value": null,
+      "cleanup": true,
+      "after": null,
+      "restored": null
+     },
+     {
+      "value": "1\n[General]",
+      "cleanup": false,
+      "error": "Refusing an iwd band modifier value with control characters"
+     }
+    ],
+    "errors": [
+     "",
+     ""
+    ]
+   },
+   {
+    "text": "",
+    "snapshot": {
+     "file_exists": true,
+     "empty_file_content": "",
+     "rank_section_present": false,
+     "rank_section_count": 0,
+     "ambiguous": false,
+     "modifier_present": false,
+     "modifier_count": 0,
+     "modifier_value": "",
+     "five_modifier_present": false,
+     "five_modifier_count": 0,
+     "five_modifier_value": "",
+     "six_modifier_present": false,
+     "six_modifier_count": 0,
+     "six_modifier_value": ""
+    },
+    "edits": [
+     {
+      "value": "0.01",
+      "cleanup": false,
+      "after": "[Rank]\nBandModifier2_4GHz=0.01\n",
+      "restored": ""
+     },
+     {
+      "value": "0.0",
+      "cleanup": true,
+      "after": "[Rank]\nBandModifier2_4GHz=0.0\n",
+      "restored": ""
+     },
+     {
+      "value": null,
+      "cleanup": false,
+      "after": "",
+      "restored": ""
+     },
+     {
+      "value": null,
+      "cleanup": true,
+      "after": "",
+      "restored": ""
+     },
+     {
+      "value": "1\n[General]",
+      "cleanup": false,
+      "error": "Refusing an iwd band modifier value with control characters"
+     }
+    ],
+    "errors": [
+     "",
+     ""
+    ]
+   },
+   {
+    "text": "\n \n",
+    "snapshot": {
+     "file_exists": true,
+     "empty_file_content": "\n \n",
+     "rank_section_present": false,
+     "rank_section_count": 0,
+     "ambiguous": false,
+     "modifier_present": false,
+     "modifier_count": 0,
+     "modifier_value": "",
+     "five_modifier_present": false,
+     "five_modifier_count": 0,
+     "five_modifier_value": "",
+     "six_modifier_present": false,
+     "six_modifier_count": 0,
+     "six_modifier_value": ""
+    },
+    "edits": [
+     {
+      "value": "0.01",
+      "cleanup": false,
+      "after": "\n \n[Rank]\nBandModifier2_4GHz=0.01\n",
+      "restored": "\n \n"
+     },
+     {
+      "value": "0.0",
+      "cleanup": true,
+      "after": "\n \n[Rank]\nBandModifier2_4GHz=0.0\n",
+      "restored": "\n \n"
+     },
+     {
+      "value": null,
+      "cleanup": false,
+      "after": "\n \n",
+      "restored": "\n \n"
+     },
+     {
+      "value": null,
+      "cleanup": true,
+      "after": "\n \n",
+      "restored": "\n \n"
+     },
+     {
+      "value": "1\n[General]",
+      "cleanup": false,
+      "error": "Refusing an iwd band modifier value with control characters"
+     }
+    ],
+    "errors": [
+     "",
+     ""
+    ]
+   },
+   {
+    "text": "[General]\nCountry=PL\n",
+    "snapshot": {
+     "file_exists": true,
+     "empty_file_content": null,
+     "rank_section_present": false,
+     "rank_section_count": 0,
+     "ambiguous": false,
+     "modifier_present": false,
+     "modifier_count": 0,
+     "modifier_value": "",
+     "five_modifier_present": false,
+     "five_modifier_count": 0,
+     "five_modifier_value": "",
+     "six_modifier_present": false,
+     "six_modifier_count": 0,
+     "six_modifier_value": ""
+    },
+    "edits": [
+     {
+      "value": "0.01",
+      "cleanup": false,
+      "after": "[General]\nCountry=PL\n\n[Rank]\nBandModifier2_4GHz=0.01\n",
+      "restored": "[General]\nCountry=PL\n\n"
+     },
+     {
+      "value": "0.0",
+      "cleanup": true,
+      "after": "[General]\nCountry=PL\n\n[Rank]\nBandModifier2_4GHz=0.0\n",
+      "restored": "[General]\nCountry=PL\n\n"
+     },
+     {
+      "value": null,
+      "cleanup": false,
+      "after": "[General]\nCountry=PL\n",
+      "restored": "[General]\nCountry=PL\n"
+     },
+     {
+      "value": null,
+      "cleanup": true,
+      "after": "[General]\nCountry=PL\n",
+      "restored": "[General]\nCountry=PL\n"
+     },
+     {
+      "value": "1\n[General]",
+      "cleanup": false,
+      "error": "Refusing an iwd band modifier value with control characters"
+     }
+    ],
+    "errors": [
+     "",
+     ""
+    ]
+   },
+   {
+    "text": "[General]\r\nCountry=PL\r\n",
+    "snapshot": {
+     "file_exists": true,
+     "empty_file_content": null,
+     "rank_section_present": false,
+     "rank_section_count": 0,
+     "ambiguous": false,
+     "modifier_present": false,
+     "modifier_count": 0,
+     "modifier_value": "",
+     "five_modifier_present": false,
+     "five_modifier_count": 0,
+     "five_modifier_value": "",
+     "six_modifier_present": false,
+     "six_modifier_count": 0,
+     "six_modifier_value": ""
+    },
+    "edits": [
+     {
+      "value": "0.01",
+      "cleanup": false,
+      "after": "[General]\r\nCountry=PL\r\n\r\n[Rank]\r\nBandModifier2_4GHz=0.01\r\n",
+      "restored": "[General]\r\nCountry=PL\r\n\r\n"
+     },
+     {
+      "value": "0.0",
+      "cleanup": true,
+      "after": "[General]\r\nCountry=PL\r\n\r\n[Rank]\r\nBandModifier2_4GHz=0.0\r\n",
+      "restored": "[General]\r\nCountry=PL\r\n\r\n"
+     },
+     {
+      "value": null,
+      "cleanup": false,
+      "after": "[General]\r\nCountry=PL\r\n",
+      "restored": "[General]\r\nCountry=PL\r\n"
+     },
+     {
+      "value": null,
+      "cleanup": true,
+      "after": "[General]\r\nCountry=PL\r\n",
+      "restored": "[General]\r\nCountry=PL\r\n"
+     },
+     {
+      "value": "1\n[General]",
+      "cleanup": false,
+      "error": "Refusing an iwd band modifier value with control characters"
+     }
+    ],
+    "errors": [
+     "",
+     ""
+    ]
+   },
+   {
+    "text": "[General]\nCountry=PL",
+    "snapshot": {
+     "file_exists": true,
+     "empty_file_content": null,
+     "rank_section_present": false,
+     "rank_section_count": 0,
+     "ambiguous": false,
+     "modifier_present": false,
+     "modifier_count": 0,
+     "modifier_value": "",
+     "five_modifier_present": false,
+     "five_modifier_count": 0,
+     "five_modifier_value": "",
+     "six_modifier_present": false,
+     "six_modifier_count": 0,
+     "six_modifier_value": ""
+    },
+    "edits": [
+     {
+      "value": "0.01",
+      "cleanup": false,
+      "after": "[General]\nCountry=PL\n\n[Rank]\nBandModifier2_4GHz=0.01\n",
+      "restored": "[General]\nCountry=PL\n\n"
+     },
+     {
+      "value": "0.0",
+      "cleanup": true,
+      "after": "[General]\nCountry=PL\n\n[Rank]\nBandModifier2_4GHz=0.0\n",
+      "restored": "[General]\nCountry=PL\n\n"
+     },
+     {
+      "value": null,
+      "cleanup": false,
+      "after": "[General]\nCountry=PL",
+      "restored": "[General]\nCountry=PL"
+     },
+     {
+      "value": null,
+      "cleanup": true,
+      "after": "[General]\nCountry=PL",
+      "restored": "[General]\nCountry=PL"
+     },
+     {
+      "value": "1\n[General]",
+      "cleanup": false,
+      "error": "Refusing an iwd band modifier value with control characters"
+     }
+    ],
+    "errors": [
+     "",
+     ""
+    ]
+   },
+   {
+    "text": "[Rank]\n",
+    "snapshot": {
+     "file_exists": true,
+     "empty_file_content": null,
+     "rank_section_present": true,
+     "rank_section_count": 1,
+     "ambiguous": false,
+     "modifier_present": false,
+     "modifier_count": 0,
+     "modifier_value": "",
+     "five_modifier_present": false,
+     "five_modifier_count": 0,
+     "five_modifier_value": "",
+     "six_modifier_present": false,
+     "six_modifier_count": 0,
+     "six_modifier_value": ""
+    },
+    "edits": [
+     {
+      "value": "0.01",
+      "cleanup": false,
+      "after": "[Rank]\nBandModifier2_4GHz=0.01\n",
+      "restored": "[Rank]\n"
+     },
+     {
+      "value": "0.0",
+      "cleanup": true,
+      "after": "[Rank]\nBandModifier2_4GHz=0.0\n",
+      "restored": "[Rank]\n"
+     },
+     {
+      "value": null,
+      "cleanup": false,
+      "after": "[Rank]\n",
+      "restored": "[Rank]\n"
+     },
+     {
+      "value": null,
+      "cleanup": true,
+      "after": null,
+      "restored": null
+     },
+     {
+      "value": "1\n[General]",
+      "cleanup": false,
+      "error": "Refusing an iwd band modifier value with control characters"
+     }
+    ],
+    "errors": [
+     "",
+     ""
+    ]
+   },
+   {
+    "text": "[Rank]\nBandModifier2_4GHz=0.5\n",
+    "snapshot": {
+     "file_exists": true,
+     "empty_file_content": null,
+     "rank_section_present": true,
+     "rank_section_count": 1,
+     "ambiguous": false,
+     "modifier_present": true,
+     "modifier_count": 1,
+     "modifier_value": "0.5",
+     "five_modifier_present": false,
+     "five_modifier_count": 0,
+     "five_modifier_value": "",
+     "six_modifier_present": false,
+     "six_modifier_count": 0,
+     "six_modifier_value": ""
+    },
+    "edits": [
+     {
+      "value": "0.01",
+      "cleanup": false,
+      "after": "[Rank]\nBandModifier2_4GHz=0.01\n",
+      "restored": "[Rank]\nBandModifier2_4GHz=0.5\n"
+     },
+     {
+      "value": "0.0",
+      "cleanup": true,
+      "after": "[Rank]\nBandModifier2_4GHz=0.0\n",
+      "restored": "[Rank]\nBandModifier2_4GHz=0.5\n"
+     },
+     {
+      "value": null,
+      "cleanup": false,
+      "after": "[Rank]\n",
+      "restored": "[Rank]\nBandModifier2_4GHz=0.5\n"
+     },
+     {
+      "value": null,
+      "cleanup": true,
+      "after": null,
+      "restored": "[Rank]\nBandModifier2_4GHz=0.5\n"
+     },
+     {
+      "value": "1\n[General]",
+      "cleanup": false,
+      "error": "Refusing an iwd band modifier value with control characters"
+     }
+    ],
+    "errors": [
+     "",
+     ""
+    ]
+   },
+   {
+    "text": "[Rank]\r\n  BandModifier2_4GHz = 0.5 ; mine\r\nX=1\r\n[Scan]\r\n",
+    "snapshot": {
+     "file_exists": true,
+     "empty_file_content": null,
+     "rank_section_present": true,
+     "rank_section_count": 1,
+     "ambiguous": false,
+     "modifier_present": true,
+     "modifier_count": 1,
+     "modifier_value": "0.5",
+     "five_modifier_present": false,
+     "five_modifier_count": 0,
+     "five_modifier_value": "",
+     "six_modifier_present": false,
+     "six_modifier_count": 0,
+     "six_modifier_value": ""
+    },
+    "edits": [
+     {
+      "value": "0.01",
+      "cleanup": false,
+      "after": "[Rank]\r\n  BandModifier2_4GHz=0.01\r\nX=1\r\n[Scan]\r\n",
+      "restored": "[Rank]\r\n  BandModifier2_4GHz=0.5\r\nX=1\r\n[Scan]\r\n"
+     },
+     {
+      "value": "0.0",
+      "cleanup": true,
+      "after": "[Rank]\r\n  BandModifier2_4GHz=0.0\r\nX=1\r\n[Scan]\r\n",
+      "restored": "[Rank]\r\n  BandModifier2_4GHz=0.5\r\nX=1\r\n[Scan]\r\n"
+     },
+     {
+      "value": null,
+      "cleanup": false,
+      "after": "[Rank]\r\nX=1\r\n[Scan]\r\n",
+      "restored": "[Rank]\r\nX=1\r\nBandModifier2_4GHz=0.5\r\n[Scan]\r\n"
+     },
+     {
+      "value": null,
+      "cleanup": true,
+      "after": "[Rank]\r\nX=1\r\n[Scan]\r\n",
+      "restored": "[Rank]\r\nX=1\r\nBandModifier2_4GHz=0.5\r\n[Scan]\r\n"
+     },
+     {
+      "value": "1\n[General]",
+      "cleanup": false,
+      "error": "Refusing an iwd band modifier value with control characters"
+     }
+    ],
+    "errors": [
+     "",
+     ""
+    ]
+   },
+   {
+    "text": "[Rank]\nBandModifier5GHz=2\nBandModifier6GHz=x\n\n[Scan]\nA=1\n",
+    "snapshot": {
+     "file_exists": true,
+     "empty_file_content": null,
+     "rank_section_present": true,
+     "rank_section_count": 1,
+     "ambiguous": false,
+     "modifier_present": false,
+     "modifier_count": 0,
+     "modifier_value": "",
+     "five_modifier_present": true,
+     "five_modifier_count": 1,
+     "five_modifier_value": "2",
+     "six_modifier_present": true,
+     "six_modifier_count": 1,
+     "six_modifier_value": "x"
+    },
+    "edits": [
+     {
+      "value": "0.01",
+      "cleanup": false,
+      "after": "[Rank]\nBandModifier5GHz=2\nBandModifier6GHz=x\n\nBandModifier2_4GHz=0.01\n[Scan]\nA=1\n",
+      "restored": "[Rank]\nBandModifier5GHz=2\nBandModifier6GHz=x\n\n[Scan]\nA=1\n"
+     },
+     {
+      "value": "0.0",
+      "cleanup": true,
+      "after": "[Rank]\nBandModifier5GHz=2\nBandModifier6GHz=x\n\nBandModifier2_4GHz=0.0\n[Scan]\nA=1\n",
+      "restored": "[Rank]\nBandModifier5GHz=2\nBandModifier6GHz=x\n\n[Scan]\nA=1\n"
+     },
+     {
+      "value": null,
+      "cleanup": false,
+      "after": "[Rank]\nBandModifier5GHz=2\nBandModifier6GHz=x\n\n[Scan]\nA=1\n",
+      "restored": "[Rank]\nBandModifier5GHz=2\nBandModifier6GHz=x\n\n[Scan]\nA=1\n"
+     },
+     {
+      "value": null,
+      "cleanup": true,
+      "after": "[Rank]\nBandModifier5GHz=2\nBandModifier6GHz=x\n\n[Scan]\nA=1\n",
+      "restored": "[Rank]\nBandModifier5GHz=2\nBandModifier6GHz=x\n\n[Scan]\nA=1\n"
+     },
+     {
+      "value": "1\n[General]",
+      "cleanup": false,
+      "error": "Refusing an iwd band modifier value with control characters"
+     }
+    ],
+    "errors": [
+     "",
+     "The iwd BandModifier6GHz value is not numeric."
+    ]
+   },
+   {
+    "text": "[Rank]\nBandModifier5GHz=0\n",
+    "snapshot": {
+     "file_exists": true,
+     "empty_file_content": null,
+     "rank_section_present": true,
+     "rank_section_count": 1,
+     "ambiguous": false,
+     "modifier_present": false,
+     "modifier_count": 0,
+     "modifier_value": "",
+     "five_modifier_present": true,
+     "five_modifier_count": 1,
+     "five_modifier_value": "0",
+     "six_modifier_present": false,
+     "six_modifier_count": 0,
+     "six_modifier_value": ""
+    },
+    "edits": [
+     {
+      "value": "0.01",
+      "cleanup": false,
+      "after": "[Rank]\nBandModifier5GHz=0\nBandModifier2_4GHz=0.01\n",
+      "restored": "[Rank]\nBandModifier5GHz=0\n"
+     },
+     {
+      "value": "0.0",
+      "cleanup": true,
+      "after": "[Rank]\nBandModifier5GHz=0\nBandModifier2_4GHz=0.0\n",
+      "restored": "[Rank]\nBandModifier5GHz=0\n"
+     },
+     {
+      "value": null,
+      "cleanup": false,
+      "after": "[Rank]\nBandModifier5GHz=0\n",
+      "restored": "[Rank]\nBandModifier5GHz=0\n"
+     },
+     {
+      "value": null,
+      "cleanup": true,
+      "after": "[Rank]\nBandModifier5GHz=0\n",
+      "restored": "[Rank]\nBandModifier5GHz=0\n"
+     },
+     {
+      "value": "1\n[General]",
+      "cleanup": false,
+      "error": "Refusing an iwd band modifier value with control characters"
+     }
+    ],
+    "errors": [
+     "BandModifier5GHz must remain above zero before high-band preference can be enabled.",
+     ""
+    ]
+   },
+   {
+    "text": "[Rank]\nBandModifier5GHz=1\nBandModifier5GHz=1\nBandModifier6GHz=-1\n",
+    "snapshot": {
+     "file_exists": true,
+     "empty_file_content": null,
+     "rank_section_present": true,
+     "rank_section_count": 1,
+     "ambiguous": false,
+     "modifier_present": false,
+     "modifier_count": 0,
+     "modifier_value": "",
+     "five_modifier_present": true,
+     "five_modifier_count": 2,
+     "five_modifier_value": "1",
+     "six_modifier_present": true,
+     "six_modifier_count": 1,
+     "six_modifier_value": "-1"
+    },
+    "edits": [
+     {
+      "value": "0.01",
+      "cleanup": false,
+      "after": "[Rank]\nBandModifier5GHz=1\nBandModifier5GHz=1\nBandModifier6GHz=-1\nBandModifier2_4GHz=0.01\n",
+      "restored": "[Rank]\nBandModifier5GHz=1\nBandModifier5GHz=1\nBandModifier6GHz=-1\n"
+     },
+     {
+      "value": "0.0",
+      "cleanup": true,
+      "after": "[Rank]\nBandModifier5GHz=1\nBandModifier5GHz=1\nBandModifier6GHz=-1\nBandModifier2_4GHz=0.0\n",
+      "restored": "[Rank]\nBandModifier5GHz=1\nBandModifier5GHz=1\nBandModifier6GHz=-1\n"
+     },
+     {
+      "value": null,
+      "cleanup": false,
+      "after": "[Rank]\nBandModifier5GHz=1\nBandModifier5GHz=1\nBandModifier6GHz=-1\n",
+      "restored": "[Rank]\nBandModifier5GHz=1\nBandModifier5GHz=1\nBandModifier6GHz=-1\n"
+     },
+     {
+      "value": null,
+      "cleanup": true,
+      "after": "[Rank]\nBandModifier5GHz=1\nBandModifier5GHz=1\nBandModifier6GHz=-1\n",
+      "restored": "[Rank]\nBandModifier5GHz=1\nBandModifier5GHz=1\nBandModifier6GHz=-1\n"
+     },
+     {
+      "value": "1\n[General]",
+      "cleanup": false,
+      "error": "Refusing an iwd band modifier value with control characters"
+     }
+    ],
+    "errors": [
+     "The iwd config contains duplicate BandModifier5GHz keys.",
+     "BandModifier6GHz must remain above zero before high-band preference can be enabled."
+    ]
+   },
+   {
+    "text": "[rank]\nBandModifier2_4GHz=1\n",
+    "snapshot": {
+     "file_exists": true,
+     "empty_file_content": null,
+     "rank_section_present": false,
+     "rank_section_count": 0,
+     "ambiguous": false,
+     "modifier_present": false,
+     "modifier_count": 0,
+     "modifier_value": "",
+     "five_modifier_present": false,
+     "five_modifier_count": 0,
+     "five_modifier_value": "",
+     "six_modifier_present": false,
+     "six_modifier_count": 0,
+     "six_modifier_value": ""
+    },
+    "edits": [
+     {
+      "value": "0.01",
+      "cleanup": false,
+      "after": "[rank]\nBandModifier2_4GHz=1\n\n[Rank]\nBandModifier2_4GHz=0.01\n",
+      "restored": "[rank]\nBandModifier2_4GHz=1\n\n"
+     },
+     {
+      "value": "0.0",
+      "cleanup": true,
+      "after": "[rank]\nBandModifier2_4GHz=1\n\n[Rank]\nBandModifier2_4GHz=0.0\n",
+      "restored": "[rank]\nBandModifier2_4GHz=1\n\n"
+     },
+     {
+      "value": null,
+      "cleanup": false,
+      "after": "[rank]\nBandModifier2_4GHz=1\n",
+      "restored": "[rank]\nBandModifier2_4GHz=1\n"
+     },
+     {
+      "value": null,
+      "cleanup": true,
+      "after": "[rank]\nBandModifier2_4GHz=1\n",
+      "restored": "[rank]\nBandModifier2_4GHz=1\n"
+     },
+     {
+      "value": "1\n[General]",
+      "cleanup": false,
+      "error": "Refusing an iwd band modifier value with control characters"
+     }
+    ],
+    "errors": [
+     "",
+     ""
+    ]
+   },
+   {
+    "text": "[Rank]\nbandmodifier2_4ghz=1\n",
+    "snapshot": {
+     "file_exists": true,
+     "empty_file_content": null,
+     "rank_section_present": true,
+     "rank_section_count": 1,
+     "ambiguous": false,
+     "modifier_present": false,
+     "modifier_count": 0,
+     "modifier_value": "",
+     "five_modifier_present": false,
+     "five_modifier_count": 0,
+     "five_modifier_value": "",
+     "six_modifier_present": false,
+     "six_modifier_count": 0,
+     "six_modifier_value": ""
+    },
+    "edits": [
+     {
+      "value": "0.01",
+      "cleanup": false,
+      "after": "[Rank]\nbandmodifier2_4ghz=1\nBandModifier2_4GHz=0.01\n",
+      "restored": "[Rank]\nbandmodifier2_4ghz=1\n"
+     },
+     {
+      "value": "0.0",
+      "cleanup": true,
+      "after": "[Rank]\nbandmodifier2_4ghz=1\nBandModifier2_4GHz=0.0\n",
+      "restored": "[Rank]\nbandmodifier2_4ghz=1\n"
+     },
+     {
+      "value": null,
+      "cleanup": false,
+      "after": "[Rank]\nbandmodifier2_4ghz=1\n",
+      "restored": "[Rank]\nbandmodifier2_4ghz=1\n"
+     },
+     {
+      "value": null,
+      "cleanup": true,
+      "after": "[Rank]\nbandmodifier2_4ghz=1\n",
+      "restored": "[Rank]\nbandmodifier2_4ghz=1\n"
+     },
+     {
+      "value": "1\n[General]",
+      "cleanup": false,
+      "error": "Refusing an iwd band modifier value with control characters"
+     }
+    ],
+    "errors": [
+     "",
+     ""
+    ]
+   },
+   {
+    "text": "#[Rank]\n#BandModifier2_4GHz=1\n",
+    "snapshot": {
+     "file_exists": true,
+     "empty_file_content": null,
+     "rank_section_present": false,
+     "rank_section_count": 0,
+     "ambiguous": false,
+     "modifier_present": false,
+     "modifier_count": 0,
+     "modifier_value": "",
+     "five_modifier_present": false,
+     "five_modifier_count": 0,
+     "five_modifier_value": "",
+     "six_modifier_present": false,
+     "six_modifier_count": 0,
+     "six_modifier_value": ""
+    },
+    "edits": [
+     {
+      "value": "0.01",
+      "cleanup": false,
+      "after": "#[Rank]\n#BandModifier2_4GHz=1\n\n[Rank]\nBandModifier2_4GHz=0.01\n",
+      "restored": "#[Rank]\n#BandModifier2_4GHz=1\n\n"
+     },
+     {
+      "value": "0.0",
+      "cleanup": true,
+      "after": "#[Rank]\n#BandModifier2_4GHz=1\n\n[Rank]\nBandModifier2_4GHz=0.0\n",
+      "restored": "#[Rank]\n#BandModifier2_4GHz=1\n\n"
+     },
+     {
+      "value": null,
+      "cleanup": false,
+      "after": "#[Rank]\n#BandModifier2_4GHz=1\n",
+      "restored": "#[Rank]\n#BandModifier2_4GHz=1\n"
+     },
+     {
+      "value": null,
+      "cleanup": true,
+      "after": "#[Rank]\n#BandModifier2_4GHz=1\n",
+      "restored": "#[Rank]\n#BandModifier2_4GHz=1\n"
+     },
+     {
+      "value": "1\n[General]",
+      "cleanup": false,
+      "error": "Refusing an iwd band modifier value with control characters"
+     }
+    ],
+    "errors": [
+     "",
+     ""
+    ]
+   },
+   {
+    "text": "[Rank] # mine\nBandModifier2_4GHz=1",
+    "snapshot": {
+     "file_exists": true,
+     "empty_file_content": null,
+     "rank_section_present": true,
+     "rank_section_count": 1,
+     "ambiguous": false,
+     "modifier_present": true,
+     "modifier_count": 1,
+     "modifier_value": "1",
+     "five_modifier_present": false,
+     "five_modifier_count": 0,
+     "five_modifier_value": "",
+     "six_modifier_present": false,
+     "six_modifier_count": 0,
+     "six_modifier_value": ""
+    },
+    "edits": [
+     {
+      "value": "0.01",
+      "cleanup": false,
+      "after": "[Rank] # mine\nBandModifier2_4GHz=0.01\n",
+      "restored": "[Rank] # mine\nBandModifier2_4GHz=1\n"
+     },
+     {
+      "value": "0.0",
+      "cleanup": true,
+      "after": "[Rank] # mine\nBandModifier2_4GHz=0.0\n",
+      "restored": "[Rank] # mine\nBandModifier2_4GHz=1\n"
+     },
+     {
+      "value": null,
+      "cleanup": false,
+      "after": "[Rank] # mine\n",
+      "restored": "[Rank] # mine\nBandModifier2_4GHz=1\n"
+     },
+     {
+      "value": null,
+      "cleanup": true,
+      "after": null,
+      "restored": "[Rank]\nBandModifier2_4GHz=1\n"
+     },
+     {
+      "value": "1\n[General]",
+      "cleanup": false,
+      "error": "Refusing an iwd band modifier value with control characters"
+     }
+    ],
+    "errors": [
+     "",
+     ""
+    ]
+   },
+   {
+    "text": "[Rank]\n[Rank]\n",
+    "snapshot": {
+     "file_exists": true,
+     "empty_file_content": null,
+     "rank_section_present": true,
+     "rank_section_count": 2,
+     "ambiguous": true,
+     "modifier_present": false,
+     "modifier_count": 0,
+     "modifier_value": "",
+     "five_modifier_present": false,
+     "five_modifier_count": 0,
+     "five_modifier_value": "",
+     "six_modifier_present": false,
+     "six_modifier_count": 0,
+     "six_modifier_value": ""
+    },
+    "edits": [
+     {
+      "value": "0.01",
+      "cleanup": false,
+      "error": "Duplicate [Rank] sections or BandModifier2_4GHz keys in iwd config"
+     },
+     {
+      "value": "0.0",
+      "cleanup": true,
+      "error": "Duplicate [Rank] sections or BandModifier2_4GHz keys in iwd config"
+     },
+     {
+      "value": null,
+      "cleanup": false,
+      "error": "Duplicate [Rank] sections or BandModifier2_4GHz keys in iwd config"
+     },
+     {
+      "value": null,
+      "cleanup": true,
+      "error": "Duplicate [Rank] sections or BandModifier2_4GHz keys in iwd config"
+     },
+     {
+      "value": "1\n[General]",
+      "cleanup": false,
+      "error": "Refusing an iwd band modifier value with control characters"
+     }
+    ],
+    "errors": [
+     "",
+     ""
+    ]
+   },
+   {
+    "text": "[Rank]\nBandModifier2_4GHz=1\nBandModifier2_4GHz=2\n",
+    "snapshot": {
+     "file_exists": true,
+     "empty_file_content": null,
+     "rank_section_present": true,
+     "rank_section_count": 1,
+     "ambiguous": true,
+     "modifier_present": true,
+     "modifier_count": 2,
+     "modifier_value": "1",
+     "five_modifier_present": false,
+     "five_modifier_count": 0,
+     "five_modifier_value": "",
+     "six_modifier_present": false,
+     "six_modifier_count": 0,
+     "six_modifier_value": ""
+    },
+    "edits": [
+     {
+      "value": "0.01",
+      "cleanup": false,
+      "error": "Duplicate [Rank] sections or BandModifier2_4GHz keys in iwd config"
+     },
+     {
+      "value": "0.0",
+      "cleanup": true,
+      "error": "Duplicate [Rank] sections or BandModifier2_4GHz keys in iwd config"
+     },
+     {
+      "value": null,
+      "cleanup": false,
+      "error": "Duplicate [Rank] sections or BandModifier2_4GHz keys in iwd config"
+     },
+     {
+      "value": null,
+      "cleanup": true,
+      "error": "Duplicate [Rank] sections or BandModifier2_4GHz keys in iwd config"
+     },
+     {
+      "value": "1\n[General]",
+      "cleanup": false,
+      "error": "Refusing an iwd band modifier value with control characters"
+     }
+    ],
+    "errors": [
+     "",
+     ""
+    ]
+   },
+   {
+    "text": "BandModifier2_4GHz=1\n[Rank]\nA=1",
+    "snapshot": {
+     "file_exists": true,
+     "empty_file_content": null,
+     "rank_section_present": true,
+     "rank_section_count": 1,
+     "ambiguous": false,
+     "modifier_present": false,
+     "modifier_count": 0,
+     "modifier_value": "",
+     "five_modifier_present": false,
+     "five_modifier_count": 0,
+     "five_modifier_value": "",
+     "six_modifier_present": false,
+     "six_modifier_count": 0,
+     "six_modifier_value": ""
+    },
+    "edits": [
+     {
+      "value": "0.01",
+      "cleanup": false,
+      "after": "BandModifier2_4GHz=1\n[Rank]\nA=1\nBandModifier2_4GHz=0.01\n",
+      "restored": "BandModifier2_4GHz=1\n[Rank]\nA=1\n"
+     },
+     {
+      "value": "0.0",
+      "cleanup": true,
+      "after": "BandModifier2_4GHz=1\n[Rank]\nA=1\nBandModifier2_4GHz=0.0\n",
+      "restored": "BandModifier2_4GHz=1\n[Rank]\nA=1\n"
+     },
+     {
+      "value": null,
+      "cleanup": false,
+      "after": "BandModifier2_4GHz=1\n[Rank]\nA=1",
+      "restored": "BandModifier2_4GHz=1\n[Rank]\nA=1"
+     },
+     {
+      "value": null,
+      "cleanup": true,
+      "after": "BandModifier2_4GHz=1\n[Rank]\nA=1",
+      "restored": "BandModifier2_4GHz=1\n[Rank]\nA=1"
+     },
+     {
+      "value": "1\n[General]",
+      "cleanup": false,
+      "error": "Refusing an iwd band modifier value with control characters"
+     }
+    ],
+    "errors": [
+     "",
+     ""
+    ]
+   }
+  ],
+  "targets": [
+   {
+    "current": "off",
+    "mode": "off",
+    "state": {
+     "original": {
+      "nm_band": "a",
+      "iwd": {
+       "modifier_present": true,
+       "modifier_value": "0.7"
+      }
+     }
+    },
+    "band": "bg",
+    "iwd": {
+     "modifier_present": true,
+     "modifier_value": "0.01"
+    },
+    "out": [
+     "bg",
+     [
+      true,
+      "0.01"
+     ],
+     "bg",
+     [
+      true,
+      "0.01"
+     ]
+    ]
+   },
+   {
+    "current": "off",
+    "mode": "six_ghz_only",
+    "state": {
+     "original": {
+      "nm_band": "a",
+      "iwd": {
+       "modifier_present": true,
+       "modifier_value": "0.7"
+      }
+     }
+    },
+    "band": "bg",
+    "iwd": {
+     "modifier_present": true,
+     "modifier_value": "0.01"
+    },
+    "out": [
+     "bg",
+     [
+      true,
+      "0.01"
+     ],
+     "6GHz",
+     [
+      true,
+      "0.01"
+     ]
+    ]
+   },
+   {
+    "current": "off",
+    "mode": "five_six_no_24",
+    "state": {
+     "original": {
+      "nm_band": "a",
+      "iwd": {
+       "modifier_present": true,
+       "modifier_value": "0.7"
+      }
+     }
+    },
+    "band": "bg",
+    "iwd": {
+     "modifier_present": true,
+     "modifier_value": "0.01"
+    },
+    "out": [
+     "bg",
+     [
+      true,
+      "0.01"
+     ],
+     "bg",
+     [
+      true,
+      "0.01"
+     ]
+    ]
+   },
+   {
+    "current": "off",
+    "mode": "five_six_only",
+    "state": {
+     "original": {
+      "nm_band": "a",
+      "iwd": {
+       "modifier_present": true,
+       "modifier_value": "0.7"
+      }
+     }
+    },
+    "band": "bg",
+    "iwd": {
+     "modifier_present": true,
+     "modifier_value": "0.01"
+    },
+    "out": [
+     "bg",
+     [
+      true,
+      "0.01"
+     ],
+     "bg",
+     [
+      true,
+      "0.0"
+     ]
+    ]
+   },
+   {
+    "current": "six_ghz_only",
+    "mode": "off",
+    "state": {
+     "original": {
+      "nm_band": "a",
+      "iwd": {
+       "modifier_present": true,
+       "modifier_value": "0.7"
+      }
+     }
+    },
+    "band": "bg",
+    "iwd": {
+     "modifier_present": true,
+     "modifier_value": "0.01"
+    },
+    "out": [
+     "a",
+     [
+      true,
+      "0.01"
+     ],
+     "a",
+     [
+      true,
+      "0.01"
+     ]
+    ]
+   },
+   {
+    "current": "six_ghz_only",
+    "mode": "six_ghz_only",
+    "state": {
+     "original": {
+      "nm_band": "a",
+      "iwd": {
+       "modifier_present": true,
+       "modifier_value": "0.7"
+      }
+     }
+    },
+    "band": "bg",
+    "iwd": {
+     "modifier_present": true,
+     "modifier_value": "0.01"
+    },
+    "out": [
+     "a",
+     [
+      true,
+      "0.01"
+     ],
+     "6GHz",
+     [
+      true,
+      "0.01"
+     ]
+    ]
+   },
+   {
+    "current": "six_ghz_only",
+    "mode": "five_six_no_24",
+    "state": {
+     "original": {
+      "nm_band": "a",
+      "iwd": {
+       "modifier_present": true,
+       "modifier_value": "0.7"
+      }
+     }
+    },
+    "band": "bg",
+    "iwd": {
+     "modifier_present": true,
+     "modifier_value": "0.01"
+    },
+    "out": [
+     "a",
+     [
+      true,
+      "0.01"
+     ],
+     "a",
+     [
+      true,
+      "0.01"
+     ]
+    ]
+   },
+   {
+    "current": "six_ghz_only",
+    "mode": "five_six_only",
+    "state": {
+     "original": {
+      "nm_band": "a",
+      "iwd": {
+       "modifier_present": true,
+       "modifier_value": "0.7"
+      }
+     }
+    },
+    "band": "bg",
+    "iwd": {
+     "modifier_present": true,
+     "modifier_value": "0.01"
+    },
+    "out": [
+     "a",
+     [
+      true,
+      "0.01"
+     ],
+     "a",
+     [
+      true,
+      "0.0"
+     ]
+    ]
+   },
+   {
+    "current": "five_six_no_24",
+    "mode": "off",
+    "state": {
+     "original": {
+      "nm_band": "a",
+      "iwd": {
+       "modifier_present": true,
+       "modifier_value": "0.7"
+      }
+     }
+    },
+    "band": "bg",
+    "iwd": {
+     "modifier_present": true,
+     "modifier_value": "0.01"
+    },
+    "out": [
+     "bg",
+     [
+      true,
+      "0.7"
+     ],
+     "bg",
+     [
+      true,
+      "0.7"
+     ]
+    ]
+   },
+   {
+    "current": "five_six_no_24",
+    "mode": "six_ghz_only",
+    "state": {
+     "original": {
+      "nm_band": "a",
+      "iwd": {
+       "modifier_present": true,
+       "modifier_value": "0.7"
+      }
+     }
+    },
+    "band": "bg",
+    "iwd": {
+     "modifier_present": true,
+     "modifier_value": "0.01"
+    },
+    "out": [
+     "bg",
+     [
+      true,
+      "0.7"
+     ],
+     "6GHz",
+     [
+      true,
+      "0.7"
+     ]
+    ]
+   },
+   {
+    "current": "five_six_no_24",
+    "mode": "five_six_no_24",
+    "state": {
+     "original": {
+      "nm_band": "a",
+      "iwd": {
+       "modifier_present": true,
+       "modifier_value": "0.7"
+      }
+     }
+    },
+    "band": "bg",
+    "iwd": {
+     "modifier_present": true,
+     "modifier_value": "0.01"
+    },
+    "out": [
+     "bg",
+     [
+      true,
+      "0.7"
+     ],
+     "bg",
+     [
+      true,
+      "0.01"
+     ]
+    ]
+   },
+   {
+    "current": "five_six_no_24",
+    "mode": "five_six_only",
+    "state": {
+     "original": {
+      "nm_band": "a",
+      "iwd": {
+       "modifier_present": true,
+       "modifier_value": "0.7"
+      }
+     }
+    },
+    "band": "bg",
+    "iwd": {
+     "modifier_present": true,
+     "modifier_value": "0.01"
+    },
+    "out": [
+     "bg",
+     [
+      true,
+      "0.7"
+     ],
+     "bg",
+     [
+      true,
+      "0.0"
+     ]
+    ]
+   },
+   {
+    "current": "five_six_only",
+    "mode": "off",
+    "state": {
+     "original": {
+      "nm_band": "a",
+      "iwd": {
+       "modifier_present": true,
+       "modifier_value": "0.7"
+      }
+     }
+    },
+    "band": "bg",
+    "iwd": {
+     "modifier_present": true,
+     "modifier_value": "0.01"
+    },
+    "out": [
+     "bg",
+     [
+      true,
+      "0.7"
+     ],
+     "bg",
+     [
+      true,
+      "0.7"
+     ]
+    ]
+   },
+   {
+    "current": "five_six_only",
+    "mode": "six_ghz_only",
+    "state": {
+     "original": {
+      "nm_band": "a",
+      "iwd": {
+       "modifier_present": true,
+       "modifier_value": "0.7"
+      }
+     }
+    },
+    "band": "bg",
+    "iwd": {
+     "modifier_present": true,
+     "modifier_value": "0.01"
+    },
+    "out": [
+     "bg",
+     [
+      true,
+      "0.7"
+     ],
+     "6GHz",
+     [
+      true,
+      "0.7"
+     ]
+    ]
+   },
+   {
+    "current": "five_six_only",
+    "mode": "five_six_no_24",
+    "state": {
+     "original": {
+      "nm_band": "a",
+      "iwd": {
+       "modifier_present": true,
+       "modifier_value": "0.7"
+      }
+     }
+    },
+    "band": "bg",
+    "iwd": {
+     "modifier_present": true,
+     "modifier_value": "0.01"
+    },
+    "out": [
+     "bg",
+     [
+      true,
+      "0.7"
+     ],
+     "bg",
+     [
+      true,
+      "0.01"
+     ]
+    ]
+   },
+   {
+    "current": "five_six_only",
+    "mode": "five_six_only",
+    "state": {
+     "original": {
+      "nm_band": "a",
+      "iwd": {
+       "modifier_present": true,
+       "modifier_value": "0.7"
+      }
+     }
+    },
+    "band": "bg",
+    "iwd": {
+     "modifier_present": true,
+     "modifier_value": "0.01"
+    },
+    "out": [
+     "bg",
+     [
+      true,
+      "0.7"
+     ],
+     "bg",
+     [
+      true,
+      "0.0"
+     ]
+    ]
+   }
+  ],
+  "retryable": [
+   {
+    "journal": {
+     "schema": 1,
+     "settings_before": {
+      "band_policy": "off"
+     },
+     "mutations": {
+      "iwd": {
+       "planned": true
+      }
+     }
+    },
+    "out": true
+   },
+   {
+    "journal": {
+     "schema": 2,
+     "settings_before": {
+      "band_policy": "off"
+     },
+     "mutations": {
+      "iwd": {
+       "planned": true
+      }
+     }
+    },
+    "out": false
+   },
+   {
+    "journal": {
+     "schema": 1,
+     "settings_before": {},
+     "mutations": {
+      "iwd": {
+       "planned": true
+      }
+     }
+    },
+    "out": false
+   },
+   {
+    "journal": {
+     "schema": 1,
+     "settings_before": {
+      "band_policy": "off"
+     },
+     "mutations": {}
+    },
+    "out": false
+   },
+   {
+    "journal": {
+     "schema": 1,
+     "settings_before": {
+      "band_policy": "off"
+     },
+     "mutations": {
+      "iwd": {
+       "planned": false
+      }
+     }
+    },
+    "out": false
+   },
+   {
+    "journal": {
+     "schema": 1,
+     "settings_before": {
+      "band_policy": "off"
+     },
+     "mutations": []
+    },
+    "out": false
+   },
+   {
+    "journal": {
+     "schema": 1,
+     "settings_before": {
+      "band_policy": "off"
+     },
+     "mutations": {},
+     "operation": "automatic_high_band_reconnect",
+     "profile_before": {
+      "uuid": "u"
+     },
+     "rollback_reconnect_required": true,
+     "rollback_reconnect_uuid": "u"
+    },
+    "out": true
+   },
+   {
+    "journal": {
+     "schema": 1,
+     "settings_before": {
+      "band_policy": "off"
+     },
+     "mutations": {},
+     "operation": "manual_high_band_reconnect",
+     "profile_before": {
+      "uuid": "u"
+     },
+     "rollback_reconnect_required": true,
+     "rollback_reconnect_uuid": "u"
+    },
+    "out": false
+   },
+   {
+    "journal": {
+     "schema": 1,
+     "settings_before": {
+      "band_policy": "off"
+     },
+     "mutations": {},
+     "operation": "automatic_high_band_reconnect",
+     "profile_before": {
+      "uuid": "u"
+     },
+     "rollback_reconnect_required": true,
+     "rollback_reconnect_uuid": "v"
+    },
+    "out": false
+   },
+   {
+    "journal": {
+     "schema": 1,
+     "settings_before": {
+      "band_policy": "off"
+     },
+     "mutations": {},
+     "operation": "automatic_high_band_reconnect",
+     "profile_before": {
+      "uuid": "u"
+     },
+     "rollback_reconnect_required": false,
+     "rollback_reconnect_uuid": "u"
+    },
+    "out": false
+   },
+   {
+    "journal": {
+     "schema": 1,
+     "settings_before": {
+      "band_policy": "off"
+     },
+     "mutations": {},
+     "operation": "automatic_high_band_reconnect",
+     "profile_before": {
+      "uuid": "u"
+     },
+     "rollback_reconnect_required": true,
+     "rollback_reconnect_uuid": ""
+    },
+    "out": false
+   }
   ]
  },
  "report_scrub": [

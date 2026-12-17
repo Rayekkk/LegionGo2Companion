@@ -490,6 +490,10 @@ def wifi_pure():
         "channel_labels": [
             {"raw": s, "out": w._iw_channel_label(s)} for s in info_samples
         ],
+        **wifi_parsing(w.Plugin),
+        "iwd_conf": wifi_iwd_conf(w),
+        "targets": wifi_targets(w.Plugin),
+        "retryable": wifi_retryable(w.Plugin),
     }
 
 
@@ -569,6 +573,92 @@ def log_events():
     records = [({**good, **change}, "backend") for change in changes]
     records += [(good, "fan"), (good, "kernel"), ([], "backend"), (None, "wifi"), ({}, "firmware")]
     return [{"raw": raw, "source": source, "event": normalize_event(raw, source)} for raw, source in records]
+
+
+def wifi_parsing(plugin):
+    names = ["Home", " Home ", r"Sie\xc4\x87", r"a\x5cx41b", r"bad\xff", "", "x" * 33, r"tab\x09", "caf\u00e9", "line\u2028end"]
+    rows = [r"AA\:BB\:CC\:00\:11\:22:Home:5180 MHz:80", r"a\\b:c", "a::b", "open\\", "", "x:y\u2028z"]
+    scan = ("BSS aa:bb:cc:00:00:01(on wlan0) -- associated\n\tfreq: 5180.0\n\tsignal: -48.50 dBm\n\tSSID: Home\n"
+            "BSS AA:BB:CC:00:00:02(on wlan0)\n\tfreq: 5955\n\tSSID: Home\n"
+            "BSS not-a-bssid\n\tfreq: 2412\n\tsignal: -30.00 dBm\n\tSSID: Home\n"
+            "BSS aa:bb:cc:00:00:03(on wlan0)\n\tfreq: many\n\tsignal: -50 dBm\n\tSSID:  Home\n"
+            "BSS aa:bb:cc:00:00:04(on wlan0)\n\tfreq: 2412\n\tsignal: -50 dBm\n\tSSID: Home2\n")
+    frequencies = ["5180", "5180 MHz", "5180.0", " 2412 mhz ", "", "MHz", "-5", "1e3", "5180 GHz"]
+    versions = ["nmcli tool, version 1.58.0", "1.46.2-2", "version 2", "none", ""]
+    return {
+        "ssid": [{"raw": name, "out": plugin._iw_ssid(name)} for name in names],
+        "fields": [{"raw": row, "out": plugin._nmcli_fields(row)} for row in rows],
+        "scan": {"raw": scan, "ssid": "Home", "out": plugin._iw_scan_bss(plugin, scan, "Home")},
+        "mhz": [{"raw": value, "out": plugin._parse_mhz(value)} for value in frequencies],
+        "version": [{"raw": value, "out": list(plugin._parse_version(value))} for value in versions],
+    }
+
+
+def wifi_iwd_conf(w):
+    """What iwd's file is read as, and after each edit (None: no file)."""
+    import tempfile
+    plugin = w.Plugin.__new__(w.Plugin)
+    texts = [
+        None, "", "\n \n", "[General]\nCountry=PL\n", "[General]\r\nCountry=PL\r\n", "[General]\nCountry=PL",
+        "[Rank]\n", "[Rank]\nBandModifier2_4GHz=0.5\n", "[Rank]\r\n  BandModifier2_4GHz = 0.5 ; mine\r\nX=1\r\n[Scan]\r\n",
+        "[Rank]\nBandModifier5GHz=2\nBandModifier6GHz=x\n\n[Scan]\nA=1\n", "[Rank]\nBandModifier5GHz=0\n",
+        "[Rank]\nBandModifier5GHz=1\nBandModifier5GHz=1\nBandModifier6GHz=-1\n", "[rank]\nBandModifier2_4GHz=1\n",
+        "[Rank]\nbandmodifier2_4ghz=1\n", "#[Rank]\n#BandModifier2_4GHz=1\n", "[Rank] # mine\nBandModifier2_4GHz=1",
+        "[Rank]\n[Rank]\n", "[Rank]\nBandModifier2_4GHz=1\nBandModifier2_4GHz=2\n", "BandModifier2_4GHz=1\n[Rank]\nA=1",
+    ]
+    edits = [["0.01", False], ["0.0", True], [None, False], [None, True], ["1\n[General]", False]]
+    cases = []
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder, "main.conf")
+        w.IWD_MAIN_CONF = str(path)
+
+        def write(text):
+            path.unlink(missing_ok=True)
+            if text is not None:
+                path.write_bytes(text.encode())
+
+        for text in texts:
+            write(text)
+            snapshot = plugin._get_iwd_rank_modifier_snapshot()
+            case = {"text": text, "snapshot": snapshot, "edits": [],
+                    "errors": [plugin._iwd_band_modifier_error(snapshot, band) for band in ("five", "six")]}
+            for value, cleanup in edits:
+                write(text)
+                try:
+                    plugin._set_iwd_rank_modifier(value, cleanup_created_rank=cleanup)
+                    after = path.read_bytes().decode() if path.exists() else None
+                    case["edits"].append({"value": value, "cleanup": cleanup, "after": after})
+                    plugin._restore_iwd_rank_modifier(snapshot)
+                    case["edits"][-1]["restored"] = path.read_bytes().decode() if path.exists() else None
+                except ValueError as error:
+                    case["edits"].append({"value": value, "cleanup": cleanup, "error": str(error)})
+            cases.append(case)
+    return cases
+
+
+def wifi_targets(plugin):
+    policies = ["off", "six_ghz_only", "five_six_no_24", "five_six_only"]
+    state = {"original": {"nm_band": "a", "iwd": {"modifier_present": True, "modifier_value": "0.7"}}}
+    now = {"modifier_present": True, "modifier_value": "0.01"}
+    cases = []
+    for current in policies:
+        for mode in policies:
+            values = plugin._band_policy_targets(current, mode, state, "bg", now)
+            iwd = [[value.get("modifier_present", False), value.get("modifier_value", "")] for value in values[1::2]]
+            cases.append({"current": current, "mode": mode, "state": state, "band": "bg", "iwd": now,
+                          "out": [values[0], iwd[0], values[2], iwd[1]]})
+    return cases
+
+
+def wifi_retryable(plugin):
+    good = {"schema": 1, "settings_before": {"band_policy": "off"}, "mutations": {"iwd": {"planned": True}}}
+    dropped = {**good, "mutations": {}, "operation": "automatic_high_band_reconnect", "profile_before": {"uuid": "u"},
+               "rollback_reconnect_required": True, "rollback_reconnect_uuid": "u"}
+    journals = [good, {**good, "schema": 2}, {**good, "settings_before": {}}, {**good, "mutations": {}},
+                {**good, "mutations": {"iwd": {"planned": False}}}, {**good, "mutations": []}, dropped,
+                {**dropped, "operation": "manual_high_band_reconnect"}, {**dropped, "rollback_reconnect_uuid": "v"},
+                {**dropped, "rollback_reconnect_required": False}, {**dropped, "rollback_reconnect_uuid": ""}]
+    return [{"journal": journal, "out": plugin._band_policy_rollback_retryable(journal)} for journal in journals]
 
 
 def main(reference):
