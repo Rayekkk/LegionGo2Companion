@@ -41,6 +41,15 @@ impl Uevent {
         })
     }
 
+    /// In place of events that got lost: it has no path and no subsystem.
+    pub fn lost() -> Self {
+        Self {
+            action: "lost".to_owned(),
+            path: String::new(),
+            values: BTreeMap::new(),
+        }
+    }
+
     /// `power_supply`, `hid`, `hidraw`...
     pub fn subsystem(&self) -> &str {
         self.values.get("SUBSYSTEM").map_or("", String::as_str)
@@ -69,7 +78,7 @@ impl Uevents {
         Ok(Self(fd))
     }
 
-    /// The next event, or `None` after `wait` without one.
+    /// The next event ([`Uevent::lost`] when the queue was full), or `None` after `wait` without one.
     pub fn next(&self, wait: std::time::Duration) -> std::io::Result<Option<Uevent>> {
         use nix::errno::Errno;
         use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
@@ -97,8 +106,7 @@ impl Uevents {
                     }
                 }
                 Ok(_) | Err(Errno::EAGAIN | Errno::EINTR) => {}
-                // ENOBUFS: events were lost; the caller's own check finds what they said
-                Err(Errno::ENOBUFS) => return Ok(None),
+                Err(Errno::ENOBUFS) => return Ok(Some(Uevent::lost())),
                 Err(e) => return Err(e.into()),
             }
             if std::time::Instant::now() >= end {

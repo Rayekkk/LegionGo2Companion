@@ -506,7 +506,7 @@ impl Core {
     }
 
     /// Whether the conflict guard keeps everything closed.
-    fn shut(&self) -> bool {
+    pub(crate) fn shut(&self) -> bool {
         self.blocked.get() || !self.scan_error.borrow().is_empty()
     }
 

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use dk::{Error, json};
@@ -11,28 +13,60 @@ use tokio::time::Instant;
 
 use super::*;
 use crate::core::testing::{Scratch, env, run};
+use crate::core::{Env, Fut, Module, Name, Op};
 
+/// A module this console does not have. It notes when it is told of a controller event.
+#[derive(Default)]
+struct Absent(RefCell<Vec<Instant>>);
+
+impl Module for Absent {
+    fn controller_event(&self) {
+        self.0.borrow_mut().push(Instant::now());
+    }
+    fn applicable<'a>(&'a self, _env: &'a Env, _device: &'a Device) -> Fut<'a, bool> {
+        Box::pin(async { Ok(false) })
+    }
+    fn start(&self, _op: Op) -> Fut<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn call(&self, _op: Op, _rpc: &'static str, _args: Vec<Value>) -> Fut<'_, Value> {
+        Box::pin(async { Ok(Value::Null) })
+    }
+    fn unload(&self, _op: Op) -> Fut<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn uninstall(&self, _op: Op) -> Fut<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn withdraw(&self, _op: Op) -> Fut<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// The plugin with this module only.
+pub(crate) fn core_of(env: &Env, name: Name, module: Rc<dyn Module>) -> Rc<Core> {
+    let modules = Name::ALL.map(|other| match other == name {
+        true => module.clone(),
+        false => Rc::new(Absent::default()),
+    });
+    Core::new(env.clone(), modules.into())
+}
+
+#[derive(Default)]
 struct FakeOps {
     lost: AtomicBool,
     busy: AtomicBool,
-    restarts: AtomicUsize,
-}
-
-impl FakeOps {
-    fn new(lost: bool) -> Arc<Self> {
-        Arc::new(Self {
-            lost: AtomicBool::new(lost),
-            busy: AtomicBool::new(false),
-            restarts: AtomicUsize::new(0),
-        })
-    }
+    /// Whether a restart brings the controller back.
+    cures: AtomicBool,
+    checks: Mutex<Vec<Instant>>,
+    restarts: Mutex<Vec<Instant>>,
 }
 
 impl RecoveryOps for FakeOps {
     fn lost_controller(&self, _root: &Root) -> Option<Option<String>> {
-        self.lost
-            .load(Ordering::SeqCst)
-            .then(|| Some("enabled".into()))
+        self.checks.lock().unwrap().push(Instant::now());
+        let lost = self.lost.load(Ordering::SeqCst);
+        lost.then(|| Some("enabled".into()))
     }
 
     fn updating_or_fwupd_busy(&self, _root: &Root) -> bool {
@@ -40,9 +74,283 @@ impl RecoveryOps for FakeOps {
     }
 
     fn restart_service(&self) -> Result<i32, Error> {
-        self.restarts.fetch_add(1, Ordering::SeqCst);
+        self.restarts.lock().unwrap().push(Instant::now());
+        if self.cures.load(Ordering::SeqCst) {
+            self.lost.store(false, Ordering::SeqCst);
+        }
         Ok(0)
     }
+}
+
+/// The running watch over a modelled InputPlumber.
+struct Watched {
+    began: Instant,
+    core: Rc<Core>,
+    ops: Arc<FakeOps>,
+    modules: Rc<Absent>,
+    wake: Arc<Notify>,
+    task: tokio::task::JoinHandle<()>,
+    _scratch: Scratch,
+}
+
+impl Watched {
+    fn over(core: Rc<Core>, modules: Rc<Absent>, scratch: Scratch, lost: bool) -> Self {
+        let ops = Arc::new(FakeOps::default());
+        ops.lost.store(lost, Ordering::SeqCst);
+        let wake = Arc::new(Notify::new());
+        let (c, o, w) = (core.clone(), ops.clone(), wake.clone());
+        Self {
+            began: Instant::now(),
+            task: tokio::task::spawn_local(async move { recover(&c, o, &w).await }),
+            core,
+            ops,
+            modules,
+            wake,
+            _scratch: scratch,
+        }
+    }
+
+    fn new(lost: bool) -> Self {
+        let scratch = Scratch::go2();
+        let env = env(&scratch);
+        let modules = Rc::new(Absent::default());
+        let core = core_of(&env, Name::Rgb, modules.clone());
+        Self::over(core, modules, scratch, lost)
+    }
+
+    /// Until this second since the begin.
+    async fn until(&self, second: u64) {
+        // half a second on: what is due then has happened
+        let at = Duration::from_secs(second) + Duration::from_millis(500);
+        tokio::time::sleep_until(self.began + at).await;
+    }
+
+    fn seconds(&self, at: &[Instant]) -> Vec<u64> {
+        let since = |at: &Instant| (*at - self.began).as_millis().div_ceil(1000) as u64;
+        at.iter().map(since).collect()
+    }
+
+    fn checks(&self) -> Vec<u64> {
+        self.seconds(&self.ops.checks.lock().unwrap())
+    }
+
+    fn restarts(&self) -> Vec<u64> {
+        self.seconds(&self.ops.restarts.lock().unwrap())
+    }
+
+    fn events(&self) -> Vec<u64> {
+        self.seconds(&self.modules.0.borrow())
+    }
+
+    fn logged(&self, event: &str) -> bool {
+        self.core.env.diag.find(event).is_some()
+    }
+}
+
+mod the_watch {
+    use super::*;
+
+    #[test]
+    fn restarts_inputplumber_once_for_a_loss_that_holds() {
+        run(async {
+            let w = Watched::new(true);
+            w.ops.cures.store(true, Ordering::SeqCst);
+            w.until(3600).await;
+            assert_eq!(w.checks(), [12, 17, 29]);
+            assert_eq!(w.restarts(), [17]);
+            assert!(w.logged("controller_recovered_after_restart"));
+        });
+    }
+
+    #[test]
+    fn leaves_a_loss_alone_that_inputplumber_repairs_itself() {
+        run(async {
+            let w = Watched::new(true);
+            w.until(14).await;
+            w.ops.lost.store(false, Ordering::SeqCst);
+            w.until(3600).await;
+            assert_eq!(w.checks(), [12, 17]);
+            assert!(w.restarts().is_empty());
+        });
+    }
+
+    #[test]
+    fn tells_the_modules_of_the_start_and_of_each_settled_event_once() {
+        run(async {
+            let w = Watched::new(false);
+            w.until(100).await;
+            w.wake.notify_one();
+            w.until(105).await;
+            w.wake.notify_one();
+            w.until(3600).await;
+            assert_eq!(w.events(), [12, 118]);
+            assert_eq!(w.checks(), w.events());
+        });
+    }
+
+    #[test]
+    fn waits_for_fwupd_and_gives_up_after_30_minutes_until_the_next_event() {
+        run(async {
+            let w = Watched::new(true);
+            w.ops.busy.store(true, Ordering::SeqCst);
+            w.until(3 * 3600).await;
+            assert!(w.restarts().is_empty());
+            assert_eq!(w.checks().len(), 2 * 31);
+            assert_eq!(w.events(), [12]);
+            assert!(w.logged("recovery_held_too_long"));
+            w.ops.busy.store(false, Ordering::SeqCst);
+            w.wake.notify_one();
+            w.until(3 * 3600 + 20).await;
+            assert_eq!(w.restarts().len(), 1);
+        });
+    }
+
+    #[test]
+    fn restarts_as_soon_as_a_hold_ends() {
+        run(async {
+            let w = Watched::new(true);
+            w.until(14).await;
+            w.core.env.shared.pause(); // between the two looks
+            w.until(130).await;
+            assert!(w.restarts().is_empty());
+            w.core.env.shared.resume();
+            w.until(200).await;
+            assert_eq!(w.restarts(), [142]);
+        });
+    }
+
+    #[test]
+    fn touches_nothing_while_another_plugin_holds_companion_closed() {
+        run(async {
+            for broken in [false, true] {
+                let scratch = Scratch::go2();
+                match broken {
+                    false => scratch.write("plugins/LeGoTDP/plugin.json", "{}"),
+                    // the plugins cannot be listed
+                    true => {
+                        let _ = std::fs::remove_dir_all(scratch.0.join("plugins"));
+                        scratch.write("plugins", "");
+                    }
+                }
+                let env = env(&scratch);
+                let modules = Rc::new(Absent::default());
+                let core = core_of(&env, Name::Rgb, modules.clone());
+                core.start().await;
+                assert!(core.shut(), "{broken}");
+                let w = Watched::over(core, modules, scratch, true);
+                w.until(3600).await;
+                assert!(w.checks().is_empty());
+                assert!(w.restarts().is_empty());
+            }
+        });
+    }
+
+    #[test]
+    fn ends_at_once_when_the_plugin_stops() {
+        run(async {
+            for second in [5, 14, 100] {
+                let w = Watched::new(true);
+                w.ops.busy.store(second == 100, Ordering::SeqCst);
+                w.until(second).await;
+                w.core.unload().await;
+                tokio::task::yield_now().await;
+                assert!(w.task.is_finished(), "{second}");
+                tokio::time::sleep(Duration::from_secs(600)).await;
+                assert!(w.restarts().is_empty());
+            }
+        });
+    }
+
+    #[test]
+    fn does_not_repeat_a_restart_that_did_not_help() {
+        run(async {
+            let w = Watched::new(true);
+            w.until(1000).await;
+            w.wake.notify_one();
+            w.until(3600).await;
+            assert_eq!(w.restarts(), [17]);
+            assert!(w.logged("restart_did_not_recover_controller"));
+        });
+    }
+
+    #[test]
+    fn spaces_restarts_by_ten_minutes_and_stops_after_three() {
+        run(async {
+            let w = Watched::new(true);
+            w.ops.cures.store(true, Ordering::SeqCst);
+            for (second, restarts) in [
+                (60, &[17, 622][..]), // asked for at 78, done when the ten minutes are over
+                (2000, &[17, 622, 2018]),
+                (4000, &[17, 622, 2018]),
+            ] {
+                w.until(second).await;
+                w.ops.lost.store(true, Ordering::SeqCst);
+                let told = w.events().len();
+                w.wake.notify_one();
+                w.until(second + 900).await;
+                assert_eq!(w.restarts(), restarts);
+                assert_eq!(w.events().len(), told + 1, "a later try is no event");
+            }
+            assert!(w.logged("restart_limited"));
+        });
+    }
+
+    #[test]
+    fn looks_again_twelve_seconds_after_a_wake() {
+        run(async {
+            let w = Watched::new(false);
+            let clock = w.core.env.clock.clone();
+            let slept = |hours: u64| clock.sleep_until(Some(Duration::from_secs(hours * 3600)));
+            // during the start: the modules still hear of it
+            w.until(5).await;
+            slept(1);
+            w.until(40).await;
+            assert_eq!(w.events(), [24]);
+            // alone: noticed within 30 s, no controller event
+            slept(2);
+            w.until(90).await;
+            assert_eq!(w.checks().len(), 2);
+            assert_eq!(w.events(), [24]);
+            // together with an event: one wait, one event
+            w.until(100).await;
+            slept(3);
+            w.wake.notify_one();
+            w.until(200).await;
+            assert_eq!(w.events(), [24, 113]);
+            assert_eq!(w.checks().len(), 3);
+        });
+    }
+
+    #[test]
+    fn starts_over_after_a_wake_during_a_hold() {
+        run(async {
+            let w = Watched::new(true);
+            w.ops.busy.store(true, Ordering::SeqCst);
+            w.until(1700).await;
+            let clock = &w.core.env.clock;
+            clock.sleep_until(Some(Duration::from_secs(3600)));
+            let checks = w.checks().len();
+            w.until(7200).await;
+            assert_eq!(w.checks().len(), checks + 2 * 31);
+        });
+    }
+}
+
+#[test]
+fn only_a_pad_of_the_console_or_a_lost_event_is_a_controller_event() {
+    let event = |path: &str, subsystem: &str| {
+        let text = format!("add@{path}\0SUBSYSTEM={subsystem}\0");
+        is_controller_event(&Uevent::parse(text.as_bytes()).unwrap())
+    };
+    assert!(event("/devices/usb3/3-1:1.2/0003:17EF:61EB.0005", "hid"));
+    assert!(event("/devices/usb3/3-1:1.2/0003:17EF:61EE.001F", "hid"));
+    assert!(!event("/devices/usb3/3-1:1.2/0003:17EF:61EB.0005", "usb"));
+    assert!(!event("/devices/usb3/3-1:1.2/0003:17EF:6182.0005", "hid"));
+    assert!(!event(
+        "/devices/0003:17EF:61EB.0005/hidraw/hidraw0",
+        "hidraw"
+    ));
+    assert!(is_controller_event(&Uevent::lost()));
 }
 
 #[test]
@@ -113,87 +421,6 @@ fn process_watch_detects_exit_and_pid_reuse() {
     );
     assert!(watch.consume_exit(&scratch.root()));
     assert!(!watch.consume_exit(&scratch.root()));
-}
-
-#[test]
-fn spacing_limited_restart_schedules_followup_at_end_of_spacing() {
-    run(async {
-        let scratch = Scratch::go2();
-        let env = env(&scratch);
-        let ops = FakeOps::new(true);
-        let mut rec = Recovery::new(ops.clone());
-
-        // First restart succeeds.
-        assert_eq!(
-            rec.check(&env.root, &env.diag, &|| false, "controller")
-                .await,
-            CheckOutcome::Restarted
-        );
-        assert_eq!(ops.restarts.load(Ordering::SeqCst), 1);
-
-        // Controller recovers briefly, then is lost again within 600 s.
-        ops.lost.store(false, Ordering::SeqCst);
-        assert_eq!(
-            rec.check(&env.root, &env.diag, &|| false, "verify").await,
-            CheckOutcome::Done
-        );
-        ops.lost.store(true, Ordering::SeqCst);
-
-        // Spacing limit must return CheckOutcome::Spaced(next_at) instead of dropping the retry.
-        let outcome = rec.check(&env.root, &env.diag, &|| false, "resume").await;
-        let CheckOutcome::Spaced(next_at) = outcome else {
-            panic!("expected CheckOutcome::Spaced, got {outcome:?}");
-        };
-        assert_eq!(ops.restarts.load(Ordering::SeqCst), 1);
-
-        // Once spacing expires, the scheduled check restarts InputPlumber.
-        tokio::time::sleep_until(next_at + Duration::from_secs(1)).await;
-        assert_eq!(
-            rec.check(&env.root, &env.diag, &|| false, "resume").await,
-            CheckOutcome::Restarted
-        );
-        assert_eq!(ops.restarts.load(Ordering::SeqCst), 2);
-    });
-}
-
-#[test]
-fn wake_coinciding_with_hid_event_does_not_double_window_or_drop_settled() {
-    run(async {
-        let scratch = Scratch::go2();
-        let env = env(&scratch);
-        let mut resume = ResumeWatch::new(&env.clock);
-        let wake = Arc::new(Notify::new());
-
-        // Simulate HID event arriving right after resume from suspend.
-        env.clock.sleep_until(Some(Duration::from_secs(30)));
-        wake.notify_one();
-
-        let mut settled_calls = 0usize;
-
-        // First iteration handles HID event and consumes resume.
-        let hid_event = tokio::select! {
-            _ = wake.notified() => true,
-            _ = tokio::time::sleep(SETTLE) => false,
-        };
-        assert!(hid_event);
-        let _ = resume.resumed();
-        let trigger = "controller";
-        let mut due = Some(Instant::now() + SETTLE);
-
-        // After 12 s (not 24 s), due fires without starting a second resume window,
-        // and settled is called because trigger stayed "controller".
-        tokio::time::sleep(SETTLE).await;
-        let woke = resume.resumed();
-        assert!(!woke);
-        if due.is_some_and(|at| Instant::now() >= at) {
-            due = None;
-            if matches!(trigger, "start" | "controller") {
-                settled_calls += 1;
-            }
-        }
-        assert_eq!(settled_calls, 1);
-        assert!(due.is_none());
-    });
 }
 
 #[test]

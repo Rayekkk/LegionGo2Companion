@@ -16,6 +16,7 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use crate::core::device::{Device, updater_running};
+use crate::core::uevent::Uevent;
 use crate::core::{Core, ResumeWatch, Root};
 use crate::diag::{Key, shown};
 
@@ -595,113 +596,118 @@ pub async fn watch(core: Rc<Core>) {
     }
     let wake = Arc::new(Notify::new());
     #[cfg(target_os = "linux")]
-    {
-        let w = wake.clone();
-        let c = core.clone();
-        tokio::task::spawn_local(async move {
-            let stop = c.closing();
-            let Ok(events) = crate::core::uevent::Uevents::open() else {
-                return;
-            };
-            let events = Arc::new(events);
-            while !stop.requested() {
-                let evs = events.clone();
-                let next =
-                    dk::blocking(move || evs.next(Duration::from_millis(500)).map_err(Error::from))
-                        .await;
-                match next {
-                    Ok(Some(ev))
-                        if ev.subsystem() == "hid"
-                            && ev.path.rsplit('/').next().is_some_and(is_controller_hid) =>
-                    {
-                        w.notify_one();
-                    }
-                    Ok(_) => {}
-                    Err(_) => {
-                        w.notify_one();
-                        tokio::time::sleep(Duration::from_millis(100)).await;
-                    }
-                }
-            }
-        });
-    }
+    tokio::task::spawn_local(listen(core.clone(), wake.clone()));
+    recover(&core, Arc::new(RealOps), &wake).await;
+}
 
-    let mut recovery = Recovery::new(Arc::new(RealOps));
-    let mut resume = ResumeWatch::new(&core.env.clock);
-    let mut trigger = "start";
-    let mut due: Option<Instant> = Some(Instant::now() + SETTLE);
-    let mut held: u32 = 0;
-    let closing = core.closing();
+/// Whether an event says that a controller came or went, or may have said it.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn is_controller_event(event: &Uevent) -> bool {
+    *event == Uevent::lost()
+        || event.subsystem() == "hid"
+            && event.path.rsplit('/').next().is_some_and(is_controller_hid)
+}
 
-    loop {
-        if closing.requested() {
-            return;
-        }
-        let now = Instant::now();
-        let wait = match due {
-            None => RESUME_POLL,
-            Some(at) => at.saturating_duration_since(now).min(RESUME_POLL),
-        };
-        let hid_event = tokio::select! {
-            _ = closing.wait() => return,
-            _ = wake.notified() => true,
-            _ = tokio::time::sleep(wait) => false,
-        };
-        if hid_event {
-            // Consume any wake that coincided with the HID event so a second settle window is not started.
-            let _ = resume.resumed();
-            trigger = "controller";
-            due = Some(Instant::now() + SETTLE);
-            held = 0;
-            continue;
-        }
-        let woke = resume.resumed();
-        if woke && !(trigger == "controller" && due.is_some()) {
-            trigger = "resume";
-            due = Some(Instant::now() + SETTLE);
-            held = 0;
-            continue;
-        }
-        if due.is_some_and(|at| Instant::now() >= at) {
-            due = None;
-            if matches!(trigger, "start" | "controller") && held == 0 {
-                core.controller_event().await;
-            }
-            let blocked = || core.controllers_open().is_err();
-            match recovery
-                .check(&core.env.root, &core.env.diag, &blocked, trigger)
-                .await
-            {
-                CheckOutcome::Restarted => {
-                    trigger = "verify";
-                    due = Some(Instant::now() + SETTLE);
-                    held = 0;
-                }
-                CheckOutcome::Spaced(next_at) => {
-                    due = Some(next_at);
-                    held = 0;
-                }
-                CheckOutcome::Held => {
-                    if held < HELD_RETRIES {
-                        held += 1;
-                        due = Some(Instant::now() + HELD_RETRY);
-                    } else {
-                        core.env
-                            .diag
-                            .event("inputplumber", "recovery_held_too_long")
-                            .warning()
-                            .with(Key::Reason, trigger)
-                            .log();
-                        held = 0;
-                    }
-                }
-                CheckOutcome::Done => {
-                    held = 0;
-                }
+/// Wakes [`recover`] on the kernel's events. Without them the start and every wake still trigger a check.
+#[cfg(target_os = "linux")]
+async fn listen(core: Rc<Core>, wake: Arc<Notify>) {
+    let failed = |exc: Error| {
+        core.env
+            .diag
+            .event("inputplumber", "hotplug_watch_unavailable")
+            .warning()
+            .error(&exc)
+            .log();
+    };
+    let events = match crate::core::uevent::Uevents::open() {
+        Ok(events) => Arc::new(events),
+        Err(exc) => return failed(exc.into()),
+    };
+    while !core.closing().requested() {
+        let events = events.clone();
+        let wait = Duration::from_millis(500);
+        match dk::blocking(move || events.next(wait).map_err(Error::from)).await {
+            Ok(Some(event)) if is_controller_event(&event) => wake.notify_one(),
+            Ok(_) => {}
+            Err(exc) => {
+                wake.notify_one();
+                return failed(exc);
             }
         }
     }
 }
 
+async fn recover(core: &Rc<Core>, ops: Arc<dyn RecoveryOps>, wake: &Notify) {
+    let closing = core.closing();
+    let blocked = || closing.requested() || core.shut() || core.controllers_open().is_err();
+    let mut recovery = Recovery::new(ops);
+    let mut resume = ResumeWatch::new(&core.env.clock);
+    let mut trigger = "start";
+    let mut due: Option<Instant> = Some(Instant::now() + SETTLE);
+    let mut held: u32 = 0;
+
+    loop {
+        let wait = due.map_or(RESUME_POLL, |at| {
+            at.saturating_duration_since(Instant::now())
+                .min(RESUME_POLL)
+        });
+        let hid_event = tokio::select! {
+            biased;
+            _ = closing.wait() => return,
+            _ = wake.notified() => true,
+            _ = tokio::time::sleep(wait) => false,
+        };
+        let woke = resume.resumed();
+        if hid_event || woke {
+            // A wake gives InputPlumber its time again, but the modules are still owed the event that waits.
+            let owed = due.is_some() && held == 0 && matches!(trigger, "start" | "controller");
+            if hid_event {
+                trigger = "controller";
+            } else if !owed {
+                trigger = "resume";
+            }
+            due = Some(Instant::now() + SETTLE);
+            held = 0;
+            continue;
+        }
+        if due.is_none_or(|at| Instant::now() < at) {
+            continue;
+        }
+        due = None;
+        if matches!(trigger, "start" | "controller") && held == 0 {
+            core.controller_event().await;
+        }
+        let outcome = tokio::select! {
+            biased;
+            _ = closing.wait() => return,
+            outcome = recovery.check(&core.env.root, &core.env.diag, &blocked, trigger) => outcome,
+        };
+        match outcome {
+            CheckOutcome::Held if held < HELD_RETRIES => {
+                held += 1;
+                due = Some(Instant::now() + HELD_RETRY);
+                continue;
+            }
+            CheckOutcome::Held => core
+                .env
+                .diag
+                .event("inputplumber", "recovery_held_too_long")
+                .warning()
+                .with(Key::Reason, trigger)
+                .log(),
+            CheckOutcome::Restarted => {
+                trigger = "verify";
+                due = Some(Instant::now() + SETTLE);
+            }
+            CheckOutcome::Spaced(at) => {
+                trigger = "spacing";
+                due = Some(at);
+            }
+            CheckOutcome::Done => {}
+        }
+        held = 0;
+    }
+}
+
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
