@@ -661,6 +661,219 @@ def wifi_retryable(plugin):
     return [{"journal": journal, "out": plugin._band_policy_rollback_retryable(journal)} for journal in journals]
 
 
+def fan_pure():
+    import support  # noqa: F401
+    import fan_backend
+    import fan_ec
+    import fan_guardian
+    import fan_policy as policy
+    from unittest.mock import patch
+
+    def answer(function, *args):
+        try:
+            return {"value": function(*args)}
+        except (ValueError, RuntimeError) as exc:
+            return {"error": str(exc)}
+
+    def edited(curve, index, point):
+        return [*curve[:index], point, *curve[index + 1:]]
+    silent, balanced = policy.TEMPLATES["silent"], policy.TEMPLATES["balanced"]
+    stopping = edited(silent, 2, [45, 0])
+    curves = [*policy.TEMPLATES.values(), stopping, None, [], "x", balanced[:7], balanced + [[101, 4800]],
+              edited(balanced, 0, [0]), edited(balanced, 0, [0, 1500.0]), edited(balanced, 0, ["0", 1500]),
+              edited(balanced, 0, [True, 1500]), edited(balanced, 0, [-1, 1500]), edited(balanced, 1, [0, 1500]),
+              edited(balanced, 1, [35, 1499]), edited(balanced, 1, [35, 900]), edited(balanced, 1, [35, 4801]),
+              edited(balanced, 2, [45, 1500]), edited(balanced, 3, [55, 1700]), edited(balanced, 7, [99, 4800]),
+              edited(balanced, 7, [100, 4400]), [[i, 1500] for i in range(7)] + [[100, 1500]],
+              [[i, 1500] for i in range(7)] + [[100, 1999]], [[i, 1500] for i in range(7)] + [[100, 2000]],
+              [[i, 0] for i in range(7)] + [[100, 0]], [[i, 0] for i in range(7)] + [[100, 2000]]]
+    good = {"schema": 4, "enabled": True, "revision": 3, "display_unit": "percent", "global_curve": silent,
+            "presets": {"silent": stopping, "max": balanced}, "assign_tdp_presets": True}
+    settings = [policy.defaults(), good, {**good, "old_curves": [1]}, None, [], {}]
+    settings += [{**good, key: value} for key, value in [
+        ("schema", 3), ("schema", 5), ("schema", "4"), ("schema", True), ("enabled", 1), ("enabled", None),
+        ("revision", -1), ("revision", 1.0), ("revision", True), ("display_unit", "hz"), ("display_unit", None),
+        ("presets", None), ("presets", {"turbo": silent}), ("presets", {"silent": None}), ("global_curve", None),
+        ("assign_tdp_presets", 1), ("global_curve", [[i, 1500] for i in range(7)] + [[100, 1500]]),
+        ("presets", {"custom": [[i, 1500] for i in range(7)] + [[100, 1700]]}),
+        ("global_curve", [[i, 1500] for i in range(7)] + [[100, 1400]])]]
+    settings += [{key: value for key, value in good.items() if key != gone} for gone in good]
+    temperatures = [10.0, 34.9, 35.0, 35.1, 44.999, 45.0, 52.345, 60.0, 74.5, 84.99, 99.9, 100.0, 104.0]
+
+    def run(curve, steps):
+        """Every command of one control: [time, temperature, rpm read] with a new curve or a forced maximum between."""
+        control = policy.CurveControl(0.0, steps[0][1], curve)
+        seen = []
+        for step in steps:
+            now, temperature, rpm, *more = step
+            if more and more[0] == "max":
+                control.force_max(now)
+            elif more:
+                curve = more[0]
+                control.retarget(temperature, now)
+            target = control.step(curve, temperature, now)
+            seen.append([target, control.is_stalled(rpm, now)])
+        return {"start": steps[0][1], "steps": steps, "seen": seen}
+
+    def walk(seed, curve):
+        import random
+        rng, temperature, steps = random.Random(seed), 60.0, []
+        for i in range(400):
+            temperature = min(103.0, max(25.0, temperature + rng.uniform(-3, 3) + rng.choice([-.6, 0, .6])))
+            more = [rng.choice([silent, balanced, stopping, policy.TEMPLATES["aggressive"]])] if rng.random() < .01 else \
+                ["max"] if rng.random() < .004 else []
+            steps.append([round(i * .25 + rng.random() * .1, 3), round(temperature, 3), rng.choice([0, 800, 1600, 3000, 4800]),
+                          *more])
+        return {"curve": curve, **run(curve, steps)}
+    targets = [0, 256, 1499, 1500, 1501, 1535, 1536, 1791, 3000, 3073, 4351, 4607, 4608, 4799, 4800, 4801, 1, 255, 257]
+    packets = [{"kind": kind, "active": active, "automatic": automatic, "error": error, **more}
+               for kind in ("ready", "telemetry", "closed", "x") for active in (False, True) for automatic in (False, True)
+               for error in ("", "why") for more in ({}, {"session": "session-a"}, {"session": "session-b"}, {"session": 1},
+                   {"session": "session-a", "override": 0, "automatic_reads": 3}, {"session": "session-a", "override": 0},
+                   {"session": "session-a", "override": 1500, "automatic_reads": 3})]
+    packets += [None, [], {}, {"kind": "ready", "active": 1, "automatic": True, "error": ""},
+                {"kind": "ready", "active": True, "automatic": False, "error": None, "session": "session-a"}]
+
+    def accept(known, packet):
+        client = fan_backend.Client()
+        if known:
+            client.state["session"] = known
+        client._accept(packet)
+        return True
+    sample = {"sampled_at": 100.0, "rpm": 2400, "override": 2400, "temperatures": {"k10temp": 60.5, "amdgpu": 58.0}}
+    samples = [sample, {**sample, "override": 0}, {}] + [{**sample, key: value} for key, value in [
+        ("sampled_at", 97.4), ("sampled_at", 97.5), ("sampled_at", 100.1), ("rpm", 10001), ("rpm", -1), ("rpm", 0),
+        ("rpm", 2400.0), ("temperatures", {"k10temp": 60}), ("temperatures", {"k10temp": 9.9, "amdgpu": 50.0}),
+        ("temperatures", {"k10temp": 105.1, "amdgpu": 50.0}), ("temperatures", None),
+        ("temperatures", {"k10temp": 50.0, "amdgpu": 50.0, "nvme": 40.0})]]
+
+    def measured(value):
+        with patch.object(fan_backend.time, "monotonic", return_value=100.0):
+            result = fan_backend.measured_readings(value, "passive")
+        return {**result, "error": bool(result["error"])}
+    ioports = ["0000-0cf7 : PCI Bus 0000:00\n  004e-004f : legion", "0000-0cf7 : PCI Bus 0000:00\n  0040-0043 : timer0",
+               "  004e-004e : a\n  004f-0050 : b:c\n  0050-0051 : d", "004d-004d : x\n0050-0050 : y", "garbage\n\n 4e - 4f : z",
+               "0020-0060 : wide", "004e : alone"]
+
+    def platform(dmi):
+        def read(path, *_args, **_kwargs):
+            return dmi[path.name]
+        with patch.object(fan_ec.platform, "system", return_value="Linux"), \
+                patch.object(fan_ec.platform, "machine", return_value="x86_64"), \
+                patch.object(fan_ec.pathlib.Path, "read_text", read):
+            return fan_ec.platform_check()["bios_version"]
+    go2 = {"sys_vendor": "LENOVO", "product_name": "83N0", "product_version": "Legion Go 8ASP2", "board_name": "LNVNB161216",
+           "bios_version": "RRCN16WW"}
+    consoles = [go2, {**go2, "product_name": "83N1", "product_version": "Legion Go 8AHP2", "bios_version": "RQCN17WW", "board_name": "?"},
+                {**go2, "product_name": "83N6", "product_version": "Legion Go S 8APU1", "bios_version": "S0CN30WW", "board_name": "?"},
+                {**go2, "product_name": "83L3", "product_version": "Legion Go S 8ARP1", "bios_version": "QCCN20WW", "board_name": "?"}]
+    consoles += [{**console, key: value} for console in consoles for key, value in [
+        ("sys_vendor", "ASUS"), ("product_version", "Legion Go"), ("board_name", "other"), ("bios_version", "XXCN1WW"),
+        ("product_name", "83E1"), ("product_name", "83Q2"), ("product_name", "")]]
+    cases = {
+        "curves": [{"curve": curve, **answer(policy.validate_curve, curve)} for curve in curves],
+        "settings": [{"saved": value, **answer(policy.validate_settings, value)} for value in settings],
+        "defaults": policy.defaults(), "templates": policy.TEMPLATES, "presets": list(policy.PRESETS),
+        "targets": [{"curve": curve, "temperature": t, "target": policy.target_for(curve, t)}
+                    for curve in (silent, balanced, stopping) for t in temperatures],
+        "encoded": [{"rpm": rpm, **answer(policy.encode_target, rpm)} for rpm in targets],
+        "walks": [walk(seed, curve) for seed, curve in enumerate((silent, balanced, stopping, stopping))],
+        "stops": [{"args": args, "late": policy.stop_timed_out(*args)}
+                  for args in ((0, 0, 99.0), (900, 0, 20.0), (900, 0, 20.1), (0, 256, 20.1), (0, 0, 20.1))],
+        "transitions": [{"from": a, "to": b, **answer(fan_ec.transition_bytes, a, b)} for a in targets for b in targets],
+        "packets": [{"known": known, "packet": packet, **answer(accept, known, packet)}
+                    for known in ("", "session-a") for packet in packets],
+        "readings": [{"sample": value, "reading": measured(value)} for value in samples],
+        "ioports": [{"text": text, "claims": fan_guardian.ec_port_claims(text)} for text in ioports],
+        "platforms": [{"dmi": dmi, **answer(platform, dmi)} for dmi in consoles],
+    }
+    # a line of JSON text each, or the file would have a line for every number
+    return [{key: json.dumps(value, separators=(",", ":")) for key, value in cases.items()}]
+
+
+def fan_ec():
+    """Every access to the two ports, in order: r<port><value>, w<port><value>, lock, unlock."""
+    import support  # noqa: F401
+    import errno
+    import fan_ec
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    class Ports:
+        def __init__(self, selectors, registers, disturbed, broken):
+            self.selectors, self.memory = list(selectors), {0xC300: 1, 0xC301: 16, 0xC307: 45, **registers}
+            self.disturbed, self.broken, self.count, self.trace, self.fd = disturbed, broken, 0, [], 0
+
+        def access(self):
+            self.count += 1
+            if self.count == self.broken:
+                raise OSError(errno.EIO, "Input/output error")
+
+        def read(self, port):
+            self.access()
+            primary, secondary, high, low = self.selectors
+            value = primary if port == 0x4E else secondary if primary == 0x2E else \
+                {0x10: low, 0x11: high}.get(secondary, self.memory.get(high << 8 | low, 0))
+            value ^= self.disturbed.get(self.count, 0)
+            self.trace.append(["r", port, value])
+            return value
+
+        def write(self, port, value):
+            self.access()
+            self.trace.append(["w", port, value])
+            primary, secondary, high, low = self.selectors
+            if port == 0x4E:
+                self.selectors[0] = value
+            elif primary == 0x2E:
+                self.selectors[1] = value
+            elif secondary in (0x10, 0x11):
+                self.selectors[3 if secondary == 0x10 else 2] = value
+            else:
+                self.memory[high << 8 | low] = value
+
+    def run(steps, override=0, registers=None, selectors=(0xAA, 0x12, 0xC6, 0xC9), disturbed=None, broken=0, stop_at=0):
+        registers = {0xC6C8: override & 255, 0xC6C9: override >> 8, **(registers or {})}
+        ports = Ports(selectors, registers, disturbed or {}, broken)
+        ec, results, asked = fan_ec.EC(ports), [], []
+
+        def stopped():
+            asked.append(1)
+            return len(asked) == stop_at
+
+        def flock(_fd, how):
+            ports.trace.append(["unlock"] if how == "un" else ["lock"])
+        fcntl = SimpleNamespace(flock=flock, LOCK_UN="un", LOCK_EX=2, LOCK_NB=4)
+        work = {"status": ec.status, "plausible": ec.plausible, "release": ec.release, "nothing": lambda: None}
+        with patch.dict(sys.modules, fcntl=fcntl), patch.object(fan_ec, "diagnostic_event"):
+            for step in steps:
+                try:
+                    with ec.transaction():
+                        value = ec.set_target(step, stopped) if isinstance(step, int) else work[step]()
+                    results.append({"value": value})
+                except Exception as exc:
+                    results.append({"error": str(exc), "type": type(exc).__name__})
+        return {"steps": steps, "registers": [[key, value] for key, value in sorted(registers.items())],
+                "selectors": list(selectors), "disturbed": [[key, value] for key, value in (disturbed or {}).items()],
+                "broken": broken, "stop_at": stop_at, "results": results,
+                "trace": " ".join("".join([a[0], *(f"{n:02x}" for n in a[1:])]) for a in ports.trace),
+                "left": [*ports.selectors, ports.memory[0xC6C8], ports.memory[0xC6C9]]}
+    readings = {0xC6C0: 0x60, 0xC6C1: 0x09, 0xC6C2: 0x50, 0xC6C3: 0x09, 0xC683: 3}
+    pairs = [(0, 1500), (0, 4800), (0, 0), (1500, 1600), (1500, 4800), (4800, 1500), (4700, 4800), (4800, 4700), (3073, 1791),
+             (1500, 0), (4800, 0), (256, 1500), (256, 4800), (256, 0), (2400, 2400), (77, 1500), (9000, 1500), (2400, 900)]
+    cases = [run(["status", "plausible", "status"], registers=readings),
+             run(["status"], registers={0xC6C1: 0x40}), run(["nothing"], selectors=(0x2E, 0x10, 0, 0)),
+             run(["status"], selectors=(0x55, 0x37, 0x12, 0x34), registers=readings),
+             run([1500, 4800, 1500, 0, 2000, "release", "status"], registers=readings)]
+    cases += [run([target, "status"], override) for override, target in pairs]
+    cases += [run(["release", "status"], override) for override in (0, 1, 256, 1500, 1536, 4800, 0x0500, 0x0600, 0xFFFF)]
+    cases += [run([4800], 1500, stop_at=at) for at in (1, 2, 3, 4)]
+    length = len(run([4800], 1500)["trace"].split()) - 2
+    cases += [run([4800, "release"], 1500, broken=at) for at in range(1, length + 1, 13)]
+    cases += [run([4800, "release"], 1500, disturbed={at: 1}) for at in range(1, length + 1, 7)]
+    cases += [run(["plausible"], registers=readings, disturbed={at: 4}) for at in range(20, 400, 47)]
+    return [json.dumps(case, separators=(",", ":")) for case in cases]
+
+
 def main(reference):
     sys.dont_write_bytecode = True
     sys.path[:0] = [str(Path(reference, folder).resolve()) for folder in (".", "tests")]
@@ -672,7 +885,8 @@ def main(reference):
                "controller_filters": controller_filters(), "controller_states": controller_states(),
                "tdp_pure": tdp_pure(), "wifi_pure": wifi_pure(),
                "report_scrub": report_scrub(), "report_edid": report_edid(), "report_ec": report_ec(),
-               "report_ports": report_ports(), "log_events": log_events()}
+               "report_ports": report_ports(), "log_events": log_events(),
+               "fan_pure": fan_pure(), "fan_ec": fan_ec()}
     target = Path(__file__).resolve().parents[1] / "backend/src/testdata/vectors.json"
     target.write_text(json.dumps(vectors, indent=1) + "\n", encoding="utf-8", newline="\n")
 

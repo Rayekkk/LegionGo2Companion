@@ -1,0 +1,629 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
+
+//! What the fan's processes read of the system, over a folder in the place of `/` and a bus of our own.
+
+use std::io::{Read, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::Path;
+use std::sync::mpsc;
+
+use dk::{Error, Map, Value, json};
+use nix::sys::socket::{ControlMessage, MsgFlags, sendmsg};
+
+use super::bench::{Bench, until};
+use super::pure::{cases, same};
+use crate::core::testing::env;
+use crate::fan::client::{accepted, recovered};
+use crate::fan::ec::{Ports, outcome_of};
+use crate::fan::guardian::check_awake;
+use crate::fan::hw::{
+    Channel, Console, DevPort, Files, Host, Sensors, ec_port_claims, last_session, own_fan,
+    remember_firmware, validated_firmware,
+};
+use crate::fan::sleep::{Login, SleepGuard};
+
+const FIRMWARE: &str = "var/lib/legiongo2companion-fan/fan_firmware.json";
+const HWMON: &str = "sys/class/hwmon";
+
+#[track_caller]
+fn fails<T>(result: Result<T, Error>, name: &str, text: &str) {
+    let error = result.err().expect(text);
+    assert_eq!((error.name(), error.message()), (name, text));
+}
+
+// ---- what the guardian told the plugin
+
+#[test]
+fn the_same_reports_are_believed() {
+    for case in cases("packets") {
+        let known = case["known"].as_str().unwrap();
+        same(
+            &case,
+            accepted(known, case["packet"].clone()).map(|_| json!(true)),
+        );
+    }
+}
+
+#[test]
+fn only_the_receipt_of_this_session_proves_a_release() {
+    let object = |value: Value| value.as_object().unwrap().clone();
+    let lost = "Fan watchdog connection lost; recovery is being checked.";
+    let seen = object(json!({"session": "session-a", "error": lost, "rpm": 1800, "active": true}));
+    let receipt = json!({"session": "session-a", "monotonic": 10.0, "automatic": true, "active": false,
+        "reason": "EC owner died", "outcome": "retry", "state": {"override": 0, "automatic_reads": 3}});
+    let known = recovered(&seen, object(receipt.clone()), 9.0, 11.0).unwrap();
+    assert_eq!(
+        Value::Object(known),
+        json!({"session": "session-a", "error": "EC owner died", "rpm": 1800, "active": false, "override": 0,
+            "automatic_reads": 3, "kind": "closed", "automatic": true, "target": 0, "stop_verified": false,
+            "outcome": "retry"})
+    );
+    // a reason of the session itself says more
+    let mut own = seen.clone();
+    own.insert("error".into(), json!("Invalid EC temperature reading."));
+    let known = recovered(&own, object(receipt.clone()), 9.0, 11.0).unwrap();
+    assert_eq!(known["error"], "Invalid EC temperature reading.");
+    for (key, value) in [
+        ("/session", json!("session-b")),
+        ("/monotonic", json!(8.9)), // before our last command
+        ("/monotonic", json!(11.1)),
+        ("/automatic", json!(false)),
+        ("/active", json!(true)),
+        ("/state/override", json!(1800)),
+        ("/state/automatic_reads", json!(2)),
+        ("/state", json!(null)),
+    ] {
+        let mut other = receipt.clone();
+        *other.pointer_mut(key).unwrap() = value;
+        assert_eq!(recovered(&seen, object(other), 9.0, 11.0), None, "{key}");
+    }
+    assert_eq!(recovered(&seen, Map::new(), 9.0, 11.0), None);
+    assert_eq!(recovered(&Map::new(), object(receipt), 9.0, 11.0), None);
+}
+
+// ---- the ports and their owners
+
+#[test]
+fn a_claimed_port_is_seen_as_before() {
+    for case in cases("ioports") {
+        let claims = ec_port_claims(case["text"].as_str().unwrap());
+        assert_eq!(case["claims"], json!(claims), "{case}");
+    }
+}
+
+#[test]
+fn one_access_is_one_byte_at_its_port() {
+    let bench = Bench::new();
+    let file = bench.path("port");
+    std::fs::write(&file, [0; 0x60]).unwrap();
+    let mut port = DevPort::open(&file).unwrap();
+    port.write(0x4E, 7).unwrap();
+    port.write(0x4F, 9).unwrap();
+    assert_eq!(port.read(0x4F), Ok(9));
+    let mut expected = [0; 0x60];
+    (expected[0x4E], expected[0x4F]) = (7, 9);
+    assert_eq!(std::fs::read(&file).unwrap(), expected);
+    assert_eq!(outcome_of(&port.read(0x60).unwrap_err()), "retry");
+    let mut other = DevPort::open(&file).unwrap();
+    assert_eq!((port.try_lock(), other.try_lock()), (Ok(true), Ok(false)));
+    port.unlock().unwrap();
+    assert_eq!(other.try_lock(), Ok(true));
+    symlink(&file, bench.path("link")).unwrap();
+    assert!(DevPort::open(&bench.path("link")).is_err());
+}
+
+/// The path of the program is gone when Decky has deleted the plugin's folder for an update.
+#[test]
+fn the_processes_run_this_very_program() {
+    let command = Console.program("fan-backup", &["3".into()]);
+    assert_eq!(command.get_program(), "/proc/self/exe");
+    assert!(command.get_args().eq(["fan-backup", "3"]));
+}
+
+#[test]
+fn the_owners_lock_is_ours_alone() {
+    let bench = Bench::new();
+    let root = bench.root();
+    let folder = bench.run("");
+    let held = own_fan(&root).unwrap();
+    let busy = "Another Fan Control instance still owns EC recovery.";
+    fails(own_fan(&root), "Retry", busy);
+    drop(held);
+    let mode = |mode| std::fs::set_permissions(&folder, PermissionsExt::from_mode(mode)).unwrap();
+    mode(0o755);
+    fails(
+        own_fan(&root),
+        "RuntimeError",
+        "Unsafe fan runtime directory.",
+    );
+    mode(0o700);
+    std::fs::hard_link(bench.run("owner.lock"), bench.path("other")).unwrap();
+    fails(own_fan(&root), "RuntimeError", "Unsafe fan ownership file.");
+    std::fs::remove_file(bench.run("owner.lock")).unwrap();
+    symlink(bench.path("other"), bench.run("owner.lock")).unwrap();
+    assert!(own_fan(&root).is_err());
+    std::fs::remove_dir_all(&folder).unwrap();
+    std::fs::create_dir(bench.path("elsewhere")).unwrap();
+    symlink(
+        bench.path("elsewhere"),
+        bench.path("run/legiongo2companion-fan"),
+    )
+    .unwrap();
+    fails(
+        own_fan(&root),
+        "RuntimeError",
+        "Unsafe fan runtime directory.",
+    );
+}
+
+#[test]
+fn the_first_cause_of_a_fault_stays() {
+    let bench = Bench::new();
+    let _held = own_fan(&bench.root()).unwrap();
+    std::fs::create_dir(bench.run("session-old")).unwrap();
+    let files = Files::create(&bench.root()).unwrap();
+    assert!(!bench.run("session-old").exists());
+    let sample = json!({"rpm": 1800, "name": "k10temp", "nested": {"a": 1}, "flag": true});
+    let sample = sample.as_object().unwrap().clone();
+    files.record_fault(&"x".repeat(2000), "tach", "fault", sample);
+    files.record_fault("later", "release", "retry", Map::new());
+    let record = bench.json("last-fault.json");
+    assert_eq!(record["reason"], "x".repeat(512));
+    assert_eq!(record["sample"], json!({"rpm": 1800, "name": "k10temp"}));
+    let info = std::fs::metadata(bench.run("last-fault.json")).unwrap();
+    assert_eq!(info.permissions().mode() & 0o777, 0o600);
+    let next = Files::create(&bench.root()).unwrap();
+    next.record_fault("another session", "tach", "fault", Map::new());
+    let record = bench.json("last-fault.json");
+    assert_eq!(record["reason"], "another session");
+    assert!(last_session(&bench.root()).is_empty());
+    std::fs::write(bench.run("last.json"), "[]").unwrap();
+    assert!(last_session(&bench.root()).is_empty());
+}
+
+#[test]
+fn only_our_own_file_skips_the_self_test() {
+    let bench = Bench::new();
+    let (root, diag) = (bench.root(), env(&bench.scratch).diag);
+    let pair = |bios: &str, ec: &str| (bios.to_owned(), ec.to_owned());
+    let (shipped, new) = (pair("RRCN16WW", "1.16"), pair("RRCN17WW", "1.17"));
+    let known = || validated_firmware(&root).into_iter().collect::<Vec<_>>();
+    assert_eq!(known(), std::slice::from_ref(&shipped));
+    remember_firmware(&root, &diag, &new);
+    assert_eq!(known(), [shipped.clone(), new.clone()]);
+    let file = bench.path(FIRMWARE);
+    let good = std::fs::read(&file).unwrap();
+    for bad in [
+        &b"{"[..],
+        b"",
+        b"[]",
+        br#"{"validated": 1}"#,
+        br#"{"validated": [["RRCN17WW"], ["a", 1], 5]}"#,
+        &[b' '; 9000],
+    ] {
+        std::fs::write(&file, bad).unwrap();
+        assert_eq!(known(), std::slice::from_ref(&shipped));
+    }
+    let folder = file.parent().unwrap();
+    let mode = |mode| std::fs::set_permissions(folder, PermissionsExt::from_mode(mode)).unwrap();
+    std::fs::write(&file, &good).unwrap();
+    mode(0o770);
+    assert_eq!(known(), std::slice::from_ref(&shipped));
+    remember_firmware(&root, &diag, &pair("RRCN18WW", "1.18")); // is logged, and the session goes on
+    assert!(diag.find("firmware_record_failed").is_some());
+    mode(0o700);
+    assert_eq!(known().len(), 2);
+    std::fs::rename(&file, bench.path("other")).unwrap();
+    symlink(bench.path("other"), &file).unwrap();
+    assert_eq!(known(), [shipped]);
+}
+
+#[test]
+fn a_sleep_shows_as_a_gap_between_two_clocks() {
+    let mut before = None;
+    check_awake(&mut before).unwrap();
+    *before.as_mut().unwrap() += 0.5; // no more than the clocks may differ
+    check_awake(&mut before).unwrap();
+    *before.as_mut().unwrap() -= 1.0;
+    let text = "Suspend/resume detected; firmware automatic restored.";
+    fails(check_awake(&mut before), "Pause", text);
+}
+
+// ---- the sensors
+
+#[test]
+fn both_sensors_and_their_limits() {
+    let bench = Bench::new();
+    let root = bench.root();
+    let mut sensors = Sensors::open(&root).unwrap();
+    bench.heat(10, 105);
+    let read = sensors.read().unwrap();
+    assert_eq!(read.highest(), 105.0);
+    assert_eq!(read.to_json(), json!({"k10temp": 10.0, "amdgpu": 105.0}));
+    for (cpu, gpu) in [(9, 50), (50, 106), (106, 50)] {
+        bench.heat(cpu, gpu);
+        let text = "Invalid APU temperature reading.";
+        fails(sensors.read(), "RuntimeError", text);
+        assert_eq!(sensors.last["code"], "sensor_range");
+    }
+    bench
+        .scratch
+        .write(&format!("{HWMON}/hwmon1/temp1_input"), "x\n");
+    assert_eq!(outcome_of(&sensors.read().err().unwrap()), "fault");
+    assert_eq!(sensors.last["sensor_name"], "k10temp"); // still 106 °C
+    std::fs::remove_dir_all(bench.path(&format!("{HWMON}/hwmon0"))).unwrap();
+    let text = "Both independent APU sensors are required.";
+    fails(Sensors::open(&root), "Retry", text);
+}
+
+/// 2.5.0 turned the fan off for good when an external graphics card was connected or unplugged.
+#[test]
+fn an_external_card_is_not_the_apu() {
+    let bench = Bench::new();
+    let root = bench.root();
+    bench.heat(45, 44);
+    let card = |hwmon: u32, label: &str, temperature: u32| {
+        let folder = format!("{HWMON}/hwmon{hwmon}");
+        bench.scratch.write(&format!("{folder}/name"), "amdgpu\n");
+        bench
+            .scratch
+            .write(&format!("{folder}/in0_label"), "vddgfx\n");
+        let temperature = format!("{temperature}000\n");
+        bench
+            .scratch
+            .write(&format!("{folder}/temp1_input"), &temperature);
+        if !label.is_empty() {
+            bench.scratch.write(&format!("{folder}/in1_label"), label);
+        }
+    };
+    // the only one is taken as it is
+    assert_eq!(
+        Sensors::open(&root).unwrap().read().unwrap().highest(),
+        45.0
+    );
+    card(7, "", 90);
+    let ambiguous = "Ambiguous APU temperature sensors.";
+    fails(Sensors::open(&root), "RuntimeError", ambiguous); // neither shows an APU's rail
+    let label = format!("{HWMON}/hwmon1/in1_label");
+    bench.scratch.write(&label, "vddnb\n");
+    let mut sensors = Sensors::open(&root).unwrap();
+    assert_eq!(sensors.read().unwrap().to_json()["amdgpu"], 44.0);
+    card(8, "vddnb\n", 50);
+    fails(Sensors::open(&root), "RuntimeError", ambiguous);
+}
+
+#[test]
+fn a_device_unplugged_while_they_are_listed_is_worth_another_try() {
+    let bench = Bench::new();
+    // its folder is listed, its files are gone already
+    std::fs::create_dir(bench.path(&format!("{HWMON}/hwmon9"))).unwrap();
+    let error = Sensors::open(&bench.root()).err().unwrap();
+    assert_eq!(error.name(), "Retry", "{error}");
+}
+
+#[test]
+fn packets_never_wait_for_the_other_side() {
+    let (ours, theirs) = Channel::pair().unwrap();
+    assert!(!ours.readable(0.0).unwrap());
+    theirs.send(&json!({"a": 1})).unwrap();
+    theirs.send(&json!({"b": 2})).unwrap();
+    assert_eq!(ours.receive().unwrap().unwrap(), b"{\"a\":1}");
+    let full = (0..100_000).find_map(|_| theirs.send(&json!("x".repeat(4000))).err());
+    assert_eq!(full.unwrap().name(), "BlockingIOError");
+    ours.receive().unwrap();
+    theirs.finish().unwrap();
+    while ours.receive().unwrap().is_some() {}
+    assert!(ours.readable(0.0).unwrap());
+}
+
+// ---- sleep
+
+/// A string on the bus.
+fn text(data: &mut Vec<u8>, text: &str) {
+    data.resize(data.len().next_multiple_of(4), 0);
+    data.extend((text.len() as u32).to_le_bytes());
+    data.extend(text.as_bytes());
+    data.push(0);
+}
+
+fn message(kind: u8, fields: &[(u8, &str)], reply_to: u32, files: u32, body: &[u8]) -> Vec<u8> {
+    let mut head = vec![];
+    for (code, value) in fields {
+        head.resize(head.len().next_multiple_of(8), 0);
+        match code {
+            8 => {
+                head.extend([8, 1, b'g', 0, value.len() as u8]);
+                head.extend(value.as_bytes());
+                head.push(0);
+            }
+            _ => {
+                head.extend([*code, 1, b's', 0]);
+                text(&mut head, value);
+            }
+        }
+    }
+    for (code, value) in [(5, reply_to), (9, files)] {
+        if value > 0 {
+            head.resize(head.len().next_multiple_of(8), 0);
+            head.extend([code, 1, b'u', 0]);
+            head.extend(value.to_le_bytes());
+        }
+    }
+    let mut data = vec![b'l', kind, 0, 1];
+    for number in [body.len() as u32, 1, head.len() as u32] {
+        data.extend(number.to_le_bytes());
+    }
+    data.extend(head);
+    data.resize(data.len().next_multiple_of(8), 0);
+    data.extend(body);
+    data
+}
+
+const LOGIN1: &str = "org.freedesktop.login1";
+
+fn sleep_signal(sender: &str, preparing: bool) -> Vec<u8> {
+    let interface = "org.freedesktop.login1.Manager";
+    let member = "PrepareForSleep";
+    let fields = [(2, interface), (3, member), (7, sender), (8, "b")];
+    message(4, &fields, 0, 0, &u32::from(preparing).to_le_bytes())
+}
+
+fn owner_changed(name: &str) -> Vec<u8> {
+    let mut body = vec![];
+    for value in [name, ":1.5", ""] {
+        text(&mut body, value);
+    }
+    let interface = "org.freedesktop.DBus";
+    let fields = [
+        (2, interface),
+        (3, "NameOwnerChanged"),
+        (7, interface),
+        (8, "sss"),
+    ];
+    message(4, &fields, 0, 0, &body)
+}
+
+/// What the bus does differently from a console that is awake.
+#[derive(Clone, Copy, PartialEq)]
+enum Odd {
+    Nothing,
+    Preparing,
+    SleepBetween,
+    Refuses(&'static str, &'static str),
+    NoOwner,
+    NoFile,
+    NoAnswer(&'static str),
+    Hangup,
+    NoAuth,
+}
+
+/// A bus with login1 on it, its connection, what it was asked, and the other end of the inhibitor.
+struct FakeBus {
+    bench: Bench,
+    asked: mpsc::Receiver<(&'static str, Vec<u8>)>,
+    stream: mpsc::Receiver<UnixStream>,
+    inhibitor: UnixStream,
+}
+
+impl FakeBus {
+    fn new(odd: Odd) -> Self {
+        let bench = Bench::new();
+        let listener = UnixListener::bind(bench.path("bus")).unwrap();
+        let (inhibitor, given) = UnixStream::pair().unwrap();
+        let (asked, asks) = mpsc::channel();
+        let (streams, stream) = mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut bus, _) = listener.accept().unwrap();
+            let _ = streams.send(bus.try_clone().unwrap());
+            let _ = serve(&mut bus, odd, &asked, given);
+        });
+        Self {
+            bench,
+            asked: asks,
+            stream,
+            inhibitor,
+        }
+    }
+
+    fn open(&self) -> Result<Login, Error> {
+        Login::open(&self.bench.path("bus"))
+    }
+}
+
+fn line(bus: &mut UnixStream) -> std::io::Result<String> {
+    let mut line = vec![];
+    while !line.ends_with(b"\r\n") {
+        let mut byte = [0];
+        bus.read_exact(&mut byte)?;
+        line.extend(byte);
+    }
+    Ok(String::from_utf8(line).unwrap())
+}
+
+fn serve(
+    bus: &mut UnixStream,
+    odd: Odd,
+    asked: &mpsc::Sender<(&'static str, Vec<u8>)>,
+    inhibitor: UnixStream,
+) -> std::io::Result<()> {
+    let uid = nix::unistd::geteuid().to_string();
+    let uid: String = uid.bytes().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(line(bus)?, format!("\0AUTH EXTERNAL {uid}\r\n"));
+    if odd == Odd::NoAuth {
+        return bus.write_all(b"REJECTED EXTERNAL\r\n");
+    }
+    bus.write_all(b"OK 0123456789abcdef\r\n")?;
+    assert_eq!(line(bus)?, "NEGOTIATE_UNIX_FD\r\n");
+    bus.write_all(b"AGREE_UNIX_FD\r\n")?;
+    assert_eq!(line(bus)?, "BEGIN\r\n");
+    let mut inhibitor = Some(inhibitor);
+    loop {
+        let mut data = vec![0; 16];
+        bus.read_exact(&mut data)?;
+        let number = |at: usize| u32::from_le_bytes(data[at..at + 4].try_into().unwrap());
+        let (body, serial, fields) = (number(4), number(8), number(12));
+        let more = (fields as usize).next_multiple_of(8) + body as usize;
+        data.resize(16 + more, 0);
+        bus.read_exact(&mut data[16..])?;
+        let is = |member: &&&str| {
+            let mut field = vec![3, 1, b's', 0];
+            text(&mut field, member);
+            data.windows(field.len()).any(|part| part == field)
+        };
+        let members = ["Hello", "AddMatch", "GetNameOwner", "Inhibit", "Get"];
+        let member = *members.iter().find(is).unwrap();
+        asked.send((member, data)).unwrap();
+        let reply = |signature: &str, body: &[u8]| {
+            message(2, &[(7, ":1.5"), (8, signature)], serial, 0, body)
+        };
+        let mut words = vec![];
+        match odd {
+            Odd::Refuses(what, name) if what == member => {
+                text(&mut words, "no");
+                let fields = [(4, name), (7, ":1.5"), (8, "s")];
+                bus.write_all(&message(3, &fields, serial, 0, &words))?;
+                continue;
+            }
+            Odd::NoAnswer(what) if what == member => continue,
+            Odd::Hangup if member == "Inhibit" => return bus.shutdown(std::net::Shutdown::Both),
+            _ => {}
+        }
+        match member {
+            "Hello" => {
+                text(&mut words, ":1.99");
+                bus.write_all(&reply("s", &words))?;
+                bus.write_all(&owner_changed(":1.99"))?; // a signal for someone else
+            }
+            "GetNameOwner" => {
+                text(&mut words, if odd == Odd::NoOwner { "" } else { ":1.5" });
+                bus.write_all(&reply("s", &words))?;
+            }
+            "Inhibit" if odd == Odd::NoFile => bus.write_all(&reply("h", &[0; 4]))?,
+            "Inhibit" => {
+                if odd == Odd::SleepBetween {
+                    bus.write_all(&sleep_signal(":1.5", true))?;
+                }
+                let data = message(2, &[(7, ":1.5"), (8, "h")], serial, 1, &[0; 4]);
+                let given = inhibitor.take().unwrap();
+                let (parts, files) = ([std::io::IoSlice::new(&data)], [given.as_raw_fd()]);
+                let rights = [ControlMessage::ScmRights(&files)];
+                let flags = MsgFlags::empty();
+                let sent = sendmsg::<()>(bus.as_raw_fd(), &parts, &rights, flags, None)?;
+                assert_eq!(sent, data.len());
+            }
+            "Get" => {
+                let preparing = u8::from(odd == Odd::Preparing);
+                let value = [1, b'b', 0, 0, preparing, 0, 0, 0];
+                bus.write_all(&reply("v", &value))?;
+            }
+            _ => bus.write_all(&reply("", &[]))?,
+        }
+    }
+}
+
+fn held(inhibitor: &UnixStream) -> bool {
+    inhibitor.set_nonblocking(true).unwrap();
+    let mut inhibitor = inhibitor;
+    matches!(inhibitor.read(&mut [0]), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock)
+}
+
+#[test]
+fn the_inhibitor_is_held_as_long_as_the_session() {
+    let bus = FakeBus::new(Odd::Nothing);
+    let mut login = bus.open().unwrap();
+    let asked: Vec<_> = bus.asked.try_iter().collect();
+    let members: Vec<_> = asked.iter().map(|(member, _)| *member).collect();
+    // the signals first: no sleep can begin unseen between two of them
+    let order = [
+        "Hello",
+        "AddMatch",
+        "AddMatch",
+        "GetNameOwner",
+        "Inhibit",
+        "Get",
+    ];
+    assert_eq!(members, order);
+    let mut arguments = vec![];
+    let why = "Release custom fan override before sleep";
+    for argument in ["sleep", "LegionGo2Companion", why, "delay"] {
+        text(&mut arguments, argument);
+    }
+    assert!(asked[4].1.ends_with(&arguments));
+    login.check().unwrap();
+    assert!(held(&bus.inhibitor));
+    drop(login);
+    assert!(!held(&bus.inhibitor));
+}
+
+#[test]
+fn a_session_never_starts_into_a_sleep() {
+    let preparing = "Sleep is preparing; fan control remains off.";
+    let requested = "Suspend requested; firmware automatic restored before sleep.";
+    let refused = "org.freedesktop.login1.OperationInProgress";
+    for (odd, text) in [
+        (Odd::Preparing, preparing),
+        (Odd::SleepBetween, requested),
+        (Odd::Refuses("Inhibit", refused), preparing),
+    ] {
+        let bus = FakeBus::new(odd);
+        fails(bus.open(), "Pause", text);
+        assert!(until(1.0, || !held(&bus.inhibitor)));
+    }
+}
+
+#[test]
+fn no_protection_no_fan() {
+    let outcome = |odd| outcome_of(&FakeBus::new(odd).open().err().unwrap()).to_owned();
+    assert_eq!(outcome(Odd::NoOwner), "fault");
+    assert_eq!(outcome(Odd::NoFile), "fault");
+    assert_eq!(outcome(Odd::Hangup), "pause"); // the bus went away
+    assert_eq!(outcome(Odd::NoAnswer("Inhibit")), "retry");
+    assert_eq!(outcome(Odd::NoAnswer("Hello")), "retry");
+    let denied = "org.freedesktop.DBus.Error.AccessDenied";
+    for odd in [Odd::NoAuth, Odd::Refuses("Inhibit", denied)] {
+        let error = FakeBus::new(odd).open().err().unwrap();
+        assert_eq!(error.name(), "PermissionError", "{error}");
+    }
+    assert!(Login::open(Path::new("/nowhere/bus")).is_err());
+}
+
+#[test]
+fn every_sign_of_a_sleep_ends_the_session() {
+    let check = |signals: &[Vec<u8>]| {
+        let bus = FakeBus::new(Odd::Nothing);
+        let mut login = bus.open().unwrap();
+        let mut stream = bus.stream.recv().unwrap();
+        for signal in signals {
+            stream.write_all(signal).unwrap();
+        }
+        login.check()
+    };
+    let awake = sleep_signal(":1.5", false);
+    check(&[]).unwrap();
+    check(&[awake.clone(), owner_changed("org.example")]).unwrap();
+    let requested = "Suspend requested; firmware automatic restored before sleep.";
+    fails(
+        check(&[awake.clone(), sleep_signal(":1.5", true)]),
+        "Pause",
+        requested,
+    );
+    let restarted = "login1 restarted; fan sleep protection must be renewed.";
+    fails(check(&[owner_changed(LOGIN1)]), "Pause", restarted);
+    let foreign = "Unexpected sleep signal owner; fan control withdrawn.";
+    fails(
+        check(&[sleep_signal(":1.6", true)]),
+        "RuntimeError",
+        foreign,
+    );
+    let flood = "Fan sleep event queue exceeded its bounded budget.";
+    fails(check(&vec![awake; 40]), "RuntimeError", flood);
+    // the bus goes away
+    let bus = FakeBus::new(Odd::Nothing);
+    let mut login = bus.open().unwrap();
+    let stream = bus.stream.recv().unwrap();
+    stream.shutdown(std::net::Shutdown::Both).unwrap();
+    assert_eq!(outcome_of(&login.check().unwrap_err()), "pause");
+}
