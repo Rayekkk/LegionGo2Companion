@@ -23,6 +23,10 @@ struct Faults {
     failed_read_once: bool,
     fail_detect_count: usize,
     detect_calls: Vec<Duration>,
+    /// Told of each read before it asks for the lock.
+    reading: Option<std::sync::mpsc::Sender<()>>,
+    /// The process ends at this write, before or after it: nothing that follows happens.
+    dies_at: Option<(&'static str, bool)>,
     stop_after_write: Option<(String, crate::core::Stop)>,
 }
 
@@ -45,7 +49,10 @@ impl FakeSysfs {
 }
 
 impl Sysfs for FakeSysfs {
-    fn read_attr(&self, root: &Root, op: Option<&Op>, path: &Path) -> Result<String, Error> {
+    fn read_attr(&self, env: &Env, op: Option<&Op>, path: &Path) -> Result<String, Error> {
+        if let Some(reading) = &self.faults.lock().unwrap().reading {
+            let _ = reading.send(());
+        }
         let is_charge_types = path.file_name().and_then(|n| n.to_str()) == Some("charge_types");
         if is_charge_types {
             let mut f = self.faults.lock().unwrap();
@@ -64,10 +71,13 @@ impl Sysfs for FakeSysfs {
                 return Err(Error::os(None, "temporary firmware read failure"));
             }
         }
-        self.real.read_attr(root, op, path)
+        self.real.read_attr(env, op, path)
     }
 
     fn write_mode(&self, root: &Root, op: &Op, path: &Path, mode: &str) -> Result<(), Error> {
+        let dies = self.faults.lock().unwrap().dies_at;
+        let dies = dies.filter(|(at, _)| *at == mode).map(|(_, after)| after);
+        assert_ne!(dies, Some(false), "killed before the write");
         let stop = {
             let mut f = self.faults.lock().unwrap();
             if f.fail_write_for.as_deref() == Some(mode) {
@@ -95,6 +105,7 @@ impl Sysfs for FakeSysfs {
             .join(" ");
         std::fs::write(path, content)?;
         drop(_held);
+        assert_ne!(dies, Some(true), "killed after the write");
         if let Some(stop) = stop {
             stop.request();
         }
@@ -169,6 +180,18 @@ impl Rig {
 
     fn writes(&self) -> Vec<String> {
         self.faults.lock().unwrap().writes.clone()
+    }
+
+    /// The plugin started anew.
+    fn restarted(&self) -> Battery {
+        let mut faults = self.faults.lock().unwrap();
+        faults.dies_at = None;
+        faults.fail_write_for = None;
+        Battery::with_sysfs(self.module.sysfs.clone())
+    }
+
+    fn saved(&self) -> Value {
+        serde_json::from_str(&std::fs::read_to_string(self.settings_path()).unwrap()).unwrap()
     }
 
     fn settings_path(&self) -> PathBuf {
@@ -641,9 +664,244 @@ fn unsafe_paths_outside_sysfs_and_directories_are_rejected() {
     let rig = Rig::new();
     let real = RealSysfs;
     let dir = rig.scratch.0.join("sys/class/power_supply/BAT0");
-    assert!(real.read_attr(&rig.env.root, None, &dir).is_err());
+    assert!(real.read_attr(&rig.env, None, &dir).is_err());
 
     let outside = rig.scratch.0.join("outside");
     std::fs::write(&outside, "x").unwrap();
-    assert!(real.read_attr(&rig.env.root, None, &outside).is_err());
+    assert!(real.read_attr(&rig.env, None, &outside).is_err());
+}
+
+#[test]
+fn a_conflict_behind_an_interrupted_change_can_still_be_left() {
+    run(async {
+        // killed while protection was turned on for the first time, or off again later
+        for first in [true, false] {
+            let rig = Rig::new();
+            if first {
+                rig.faults.lock().unwrap().dies_at = Some(("Long_Life", true));
+                let died = rig.call("battery_set_enabled", vec![json!(true)]).await;
+                assert_eq!(died["ok"], json!(false));
+            } else {
+                rig.call("battery_set_enabled", vec![json!(true)]).await;
+                rig.faults.lock().unwrap().dies_at = Some(("Fast", true));
+                rig.call("battery_set_enabled", vec![json!(false)]).await;
+            }
+            assert!(rig.saved().get("pending").is_some());
+            let fresh = rig.restarted();
+            rig.faults.lock().unwrap().conflict = true;
+            rig.faults.lock().unwrap().writes.clear();
+            fresh.withdraw(rig.op(Kind::Cleanup).0).await.unwrap();
+            assert_eq!(rig.writes(), vec!["Standard", "Fast"]);
+            assert_eq!(rig.current(), "Fast");
+            assert!(rig.saved().get("pending").is_none());
+            assert_ne!(rig.saved()["state"]["managed"], json!(true));
+        }
+    });
+}
+
+#[test]
+fn leaving_a_conflict_goes_on_after_a_kill() {
+    run(async {
+        for (mode, after) in [
+            ("Standard", false),
+            ("Standard", true),
+            ("Fast", false),
+            ("Fast", true),
+        ] {
+            let rig = Rig::new();
+            rig.call("battery_set_enabled", vec![json!(true)]).await;
+            rig.faults.lock().unwrap().conflict = true;
+            rig.faults.lock().unwrap().dies_at = Some((mode, after));
+            let died = rig.call("battery_release_control", vec![]).await;
+            assert_eq!(died["ok"], json!(false), "{mode} {after}");
+            let fresh = rig.restarted();
+            fresh.withdraw(rig.op(Kind::Cleanup).0).await.unwrap();
+            assert_eq!(rig.current(), "Fast", "{mode} {after}");
+            assert!(!rig.faults.lock().unwrap().conflict);
+            assert_ne!(rig.saved()["state"]["managed"], json!(true));
+            assert!(rig.saved().get("pending").is_none());
+        }
+    });
+}
+
+#[test]
+fn a_conflict_that_stays_changes_no_settings() {
+    run(async {
+        let rig = Rig::new();
+        rig.call("battery_set_enabled", vec![json!(true)]).await;
+        let saved = rig.saved();
+        rig.faults.lock().unwrap().conflict = true;
+        rig.faults.lock().unwrap().fail_write_for = Some("Standard".into());
+        let res = rig.call("battery_release_control", vec![]).await;
+        assert_eq!(res["ok"], json!(false));
+        assert_eq!(res["state"]["recovery_pending"], json!(false));
+        assert_eq!(rig.saved(), saved);
+
+        // one that is not ours is never written without the button
+        let rig = Rig::new();
+        rig.faults.lock().unwrap().conflict = true;
+        rig.module.withdraw(rig.op(Kind::Cleanup).0).await.unwrap();
+        assert!(rig.writes().is_empty());
+        let res = rig.call("battery_reset_charging_mode", vec![]).await;
+        assert_eq!(res["ok"], json!(true));
+        assert_eq!(rig.writes(), vec!["Standard"]);
+        assert_eq!(res["state"]["managed"], json!(false));
+    });
+}
+
+#[test]
+fn a_release_that_fails_keeps_the_protection_and_its_settings() {
+    run(async {
+        let rig = Rig::new();
+        rig.call("battery_set_enabled", vec![json!(true)]).await;
+        let saved = rig.saved();
+        rig.faults.lock().unwrap().fail_write_for = Some("Fast".into());
+        let res = rig.call("battery_release_control", vec![]).await;
+        assert_eq!(res["ok"], json!(false));
+        let error = res["error"].as_str().unwrap();
+        assert!(
+            error.ends_with("Previous settings were restored."),
+            "{error}"
+        );
+        assert_eq!(res["state"]["managed"], json!(true));
+        assert_eq!(rig.current(), "Long_Life");
+        assert_eq!(rig.saved(), saved);
+        assert!(rig.module.withdraw(rig.op(Kind::Cleanup).0).await.is_err());
+        // nor does an update stop for it
+        rig.module.uninstall(rig.op(Kind::Cleanup).0).await.unwrap();
+        assert!(rig.env.diag.find("restore_failed").is_some());
+
+        // nothing can be saved: no hardware is written
+        let file = rig.settings_path();
+        rig.faults.lock().unwrap().fail_write_for = None;
+        rig.faults.lock().unwrap().writes.clear();
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        let res = rig.call("battery_release_control", vec![]).await;
+        assert_eq!(res["ok"], json!(false));
+        assert!(rig.writes().is_empty());
+        assert_eq!(rig.current(), "Long_Life");
+    });
+}
+
+#[test]
+fn a_hardware_rollback_that_fails_is_told_and_recovered_later() {
+    run(async {
+        let rig = Rig::new();
+        // Long_Life is written, not confirmed, and Fast is refused
+        rig.faults.lock().unwrap().fail_read_once_after_write = true;
+        rig.faults.lock().unwrap().fail_write_for = Some("Fast".into());
+        let res = rig.call("battery_set_enabled", vec![json!(true)]).await;
+        assert_eq!(res["ok"], json!(false));
+        let error = res["error"].as_str().unwrap();
+        assert!(error.contains("Hardware rollback failed: "), "{error}");
+        assert_eq!(res["state"]["recovery_pending"], json!(true));
+        assert_eq!(res["state"]["managed"], json!(false));
+        assert_eq!(rig.saved()["pending"]["before_mode"], json!("Fast"));
+
+        let fresh = rig.restarted();
+        fresh.start(rig.op(Kind::Start).0).await.unwrap();
+        assert_eq!(rig.current(), "Fast");
+        assert!(rig.saved().get("pending").is_none());
+        fresh.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+    });
+}
+
+#[test]
+fn a_kill_during_a_change_goes_back_to_what_was_saved() {
+    run(async {
+        // before the first write: nothing to undo
+        let rig = Rig::new();
+        rig.faults.lock().unwrap().dies_at = Some(("Long_Life", false));
+        rig.call("battery_set_enabled", vec![json!(true)]).await;
+        let fresh = rig.restarted();
+        fresh.start(rig.op(Kind::Start).0).await.unwrap();
+        assert!(rig.writes().is_empty());
+        assert!(rig.saved().get("pending").is_none());
+        fresh.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+
+        // in a release: protection is still what was chosen
+        fresh
+            .call(
+                rig.op(Kind::Work).0,
+                "battery_set_enabled",
+                vec![json!(true)],
+            )
+            .await
+            .unwrap();
+        rig.faults.lock().unwrap().dies_at = Some(("Fast", true));
+        rig.module.uninstall(rig.op(Kind::Cleanup).0).await.unwrap();
+        assert_eq!(rig.current(), "Fast");
+        let fresh = rig.restarted();
+        fresh.start(rig.op(Kind::Start).0).await.unwrap();
+        assert_eq!(rig.current(), "Long_Life");
+        fresh.withdraw(rig.op(Kind::Cleanup).0).await.unwrap();
+        assert_eq!(rig.current(), "Fast");
+        fresh.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+    });
+}
+
+#[test]
+fn a_damaged_record_or_choice_is_never_written_to_the_hardware() {
+    run(async {
+        let good = json!({
+            "version": 1, "before_mode": "Fast", "target": "Long_Life", "previous": {},
+        });
+        let mut records = vec![json!("x"), json!([])];
+        for (key, value) in [
+            ("version", json!(2)),
+            ("before_mode", json!("Bypass")),
+            ("target", Value::Null),
+            ("previous", json!({"pending": {}})),
+            (
+                "previous",
+                json!({"state": {"managed": true, "baseline": "Fast"}}),
+            ),
+        ] {
+            let mut record = good.clone();
+            record[key] = value;
+            records.push(record);
+        }
+        for record in records {
+            for conflict in [false, true] {
+                let rig = Rig::new();
+                std::fs::create_dir_all(&rig.env.settings).unwrap();
+                let text = json!({"pending": record}).to_string();
+                std::fs::write(rig.settings_path(), text).unwrap();
+                rig.externally_select("Long_Life");
+                rig.faults.lock().unwrap().conflict = conflict;
+                rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+                let res = rig.call("battery_release_control", vec![]).await;
+                assert_eq!(res["ok"], json!(false), "{record}");
+                assert!(rig.writes().is_empty(), "{record}");
+                assert_eq!(rig.saved()["pending"], record);
+                rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+            }
+        }
+    });
+}
+
+/// While another module holds the firmware's lock the battery is a mains supply: only a read without the lock sees it.
+#[test]
+fn choosing_the_modules_reads_the_battery_under_the_firmware_lock() {
+    run(async {
+        let rig = Rig::for_dmi(&[("sys_vendor", "LENOVO"), ("product_name", "83E1")]);
+        let kind = rig.scratch.0.join("sys/class/power_supply/BAT0/type");
+        let (reading, begun) = std::sync::mpsc::channel();
+        rig.faults.lock().unwrap().reading = Some(reading);
+        std::fs::write(&kind, "Mains").unwrap();
+        let (held, go) = std::sync::mpsc::channel();
+        let shared = rig.env.shared.clone();
+        let other = std::thread::spawn(move || {
+            let _lock = shared.firmware(Duration::ZERO).unwrap();
+            held.send(()).unwrap();
+            begun.recv().unwrap();
+            std::thread::sleep(Duration::from_millis(20)); // an unlocked read is over by now
+            std::fs::write(kind, "Battery").unwrap();
+        });
+        go.recv().unwrap();
+        let device = Device::detect(&rig.env.root);
+        assert!(rig.module.applicable(&rig.env, &device).await.unwrap());
+        other.join().unwrap();
+    });
 }

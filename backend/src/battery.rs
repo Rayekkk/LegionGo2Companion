@@ -18,7 +18,7 @@ use dk::{Error, Map, Value, json};
 use tokio::time::Instant;
 
 use crate::core::root::read_text;
-use crate::core::work::STOPPED;
+use crate::core::work::{LOCK_LIMIT, STOPPED};
 use crate::core::{
     Console, Device, Env, Fut, Module, Monitor, Op, ResumeWatch, Root, Store, require_ok,
 };
@@ -182,7 +182,8 @@ impl BatteryState {
 
 /// Low-level sysfs access replaced by tests to inject EINVAL, readback mismatches, or write failures.
 trait Sysfs: Send + Sync {
-    fn read_attr(&self, root: &Root, op: Option<&Op>, path: &Path) -> Result<String, Error>;
+    /// `op` is `None` only while the modules of this console are chosen, before any runs.
+    fn read_attr(&self, env: &Env, op: Option<&Op>, path: &Path) -> Result<String, Error>;
     fn write_mode(&self, root: &Root, op: &Op, path: &Path, mode: &str) -> Result<(), Error>;
     fn is_writable(&self, root: &Root, path: &Path) -> Result<bool, Error>;
 }
@@ -207,11 +208,11 @@ fn checked_path(root: &Root, path: &Path) -> Result<PathBuf, Error> {
 }
 
 impl Sysfs for RealSysfs {
-    fn read_attr(&self, root: &Root, op: Option<&Op>, path: &Path) -> Result<String, Error> {
-        let resolved = checked_path(root, path)?;
+    fn read_attr(&self, env: &Env, op: Option<&Op>, path: &Path) -> Result<String, Error> {
+        let resolved = checked_path(&env.root, path)?;
         let _held = match op {
-            Some(op) => Some(op.firmware()?),
-            None => None,
+            Some(op) => op.firmware()?,
+            None => env.shared.firmware(LOCK_LIMIT)?,
         };
         read_text(&resolved, 512)
     }
@@ -283,18 +284,19 @@ impl DetectError {
 
 fn optional_attr(
     sysfs: &dyn Sysfs,
-    root: &Root,
+    env: &Env,
     op: Option<&Op>,
     path: &Path,
 ) -> Result<Option<String>, Error> {
-    match sysfs.read_attr(root, op, path) {
+    match sysfs.read_attr(env, op, path) {
         Ok(val) => Ok(Some(val)),
         Err(err) if err.errno() == Some(ENOENT) => Ok(None),
         Err(err) => Err(err),
     }
 }
 
-fn detect_device(sysfs: &dyn Sysfs, root: &Root, op: Option<&Op>) -> Result<Detected, DetectError> {
+fn detect_device(sysfs: &dyn Sysfs, env: &Env, op: Option<&Op>) -> Result<Detected, DetectError> {
+    let root = &env.root;
     if Device::detect(root).console.is_none() {
         return Err(DetectError::Other(battery_err(
             "Battery protection is supported only on the Lenovo Legion Go consoles.",
@@ -320,13 +322,13 @@ fn detect_device(sysfs: &dyn Sysfs, root: &Root, op: Option<&Op>) -> Result<Dete
             continue;
         }
         let kind = sysfs
-            .read_attr(root, op, &candidate.join("type"))
+            .read_attr(env, op, &candidate.join("type"))
             .map_err(DetectError::Other)?;
         if kind != "Battery" {
             continue;
         }
         let scope =
-            optional_attr(sysfs, root, op, &candidate.join("scope")).map_err(DetectError::Other)?;
+            optional_attr(sysfs, env, op, &candidate.join("scope")).map_err(DetectError::Other)?;
         let name = candidate
             .file_name()
             .and_then(|n| n.to_str())
@@ -336,7 +338,7 @@ fn detect_device(sysfs: &dyn Sysfs, root: &Root, op: Option<&Op>) -> Result<Dete
         if scope.as_deref() != Some("System") && (scope.is_some() || !is_bat_name(name)) {
             continue;
         }
-        let present = optional_attr(sysfs, root, op, &candidate.join("present"))
+        let present = optional_attr(sysfs, env, op, &candidate.join("present"))
             .map_err(DetectError::Other)?;
         if present.as_deref() == Some("0") {
             continue;
@@ -358,7 +360,7 @@ fn detect_device(sysfs: &dyn Sysfs, root: &Root, op: Option<&Op>) -> Result<Dete
     }
     let battery = batteries.remove(0);
     let attribute = battery.join("charge_types");
-    let raw = match sysfs.read_attr(root, op, &attribute) {
+    let raw = match sysfs.read_attr(env, op, &attribute) {
         Ok(raw) => raw,
         Err(err) if err.errno() == Some(EINVAL) => return Err(DetectError::Conflict(attribute)),
         Err(err) => return Err(DetectError::Other(err)),
@@ -378,6 +380,15 @@ fn detect_device(sysfs: &dyn Sysfs, root: &Root, op: Option<&Op>) -> Result<Dete
         options,
         current,
     })
+}
+
+/// A change of the mode that did not end.
+struct Pending {
+    before: String,
+    target: String,
+    previous: Map<String, Value>,
+    /// What `previous` holds.
+    state: BatteryState,
 }
 
 struct Inner {
@@ -472,64 +483,65 @@ impl Worker {
         store.replace(payload)
     }
 
-    fn recover_pending(&self, op: &Op) -> Result<(), Error> {
-        let store = self.store(&op.env);
+    /// The record of an interrupted change, checked.
+    fn pending(&self, store: &Store) -> Result<Option<Pending>, Error> {
         if let Some(lost) = store.lost() {
             return Err(battery_err(format!(
                 "Saved battery ownership could not be recovered. {lost}"
             )));
         }
-        let Some(pending) = store.get("pending")? else {
-            return Ok(());
+        let Some(record) = store.get("pending")?.filter(|record| !record.is_null()) else {
+            return Ok(None);
         };
-        if pending.is_null() {
-            return Ok(());
-        }
-        let Some(obj) = pending.as_object() else {
-            return Err(battery_err(
-                "The interrupted battery change has an invalid recovery record; no hardware was changed.",
-            ));
+        let mode = |key: &str| {
+            let mode = record.get(key).and_then(Value::as_str);
+            mode.filter(|mode| ALLOWED_MODES.contains(mode))
+                .map(str::to_owned)
         };
-        let version_ok = obj
-            .get("version")
-            .and_then(|v| v.as_i64())
-            .is_some_and(|v| v == 1);
-        let before = obj
-            .get("before_mode")
-            .and_then(Value::as_str)
-            .filter(|m| ALLOWED_MODES.contains(m));
-        let target = obj
-            .get("target")
-            .and_then(Value::as_str)
-            .filter(|m| ALLOWED_MODES.contains(m));
-        let previous = obj
-            .get("previous")
-            .and_then(Value::as_object)
-            .filter(|p| !p.contains_key("pending"));
-        let (Some(before), Some(target), Some(previous)) =
-            (before.filter(|_| version_ok), target, previous)
+        let version = record.get("version").and_then(Value::as_i64);
+        let previous = record.get("previous").and_then(Value::as_object);
+        let previous = previous.filter(|previous| !previous.contains_key("pending"));
+        let (Some(1), Some(before), Some(target), Some(previous)) =
+            (version, mode("before_mode"), mode("target"), previous)
         else {
             return Err(battery_err(
                 "The interrupted battery change has an invalid recovery record; no hardware was changed.",
             ));
         };
-        let prev_state = previous
-            .get("state")
-            .cloned()
-            .unwrap_or_else(|| BatteryState::default().to_json());
-        BatteryState::parse(&prev_state)?;
+        let state = match previous.get("state") {
+            Some(state) => BatteryState::parse(state)?,
+            None => BatteryState::default(),
+        };
+        Ok(Some(Pending {
+            before,
+            target,
+            previous: previous.clone(),
+            state,
+        }))
+    }
 
+    fn recover_pending(&self, op: &Op) -> Result<(), Error> {
+        let store = self.store(&op.env);
+        let Some(Pending {
+            before,
+            target,
+            previous,
+            ..
+        }) = self.pending(&store)?
+        else {
+            return Ok(());
+        };
         let device =
-            detect_device(&*self.sysfs, &op.env.root, Some(op)).map_err(DetectError::into_error)?;
+            detect_device(&*self.sysfs, &op.env, Some(op)).map_err(DetectError::into_error)?;
         if device.current == target && target != before {
-            if !device.options.iter().any(|o| o == before) {
+            if !device.options.contains(&before) {
                 return Err(battery_err(
                     "The original charging mode is unavailable; recovery remains pending.",
                 ));
             }
             self.sysfs
-                .write_mode(&op.env.root, op, &device.path, before)?;
-            let raw = self.sysfs.read_attr(&op.env.root, Some(op), &device.path)?;
+                .write_mode(&op.env.root, op, &device.path, &before)?;
+            let raw = self.sysfs.read_attr(&op.env, Some(op), &device.path)?;
             let (_, actual) = parse_modes(&raw)?;
             if actual != before {
                 return Err(battery_err(
@@ -537,7 +549,7 @@ impl Worker {
                 ));
             }
         }
-        store.replace(previous.clone()).map_err(|exc| {
+        store.replace(previous).map_err(|exc| {
             battery_err(format!(
                 "Battery recovery could not be saved: {}",
                 shown(&exc)
@@ -597,7 +609,7 @@ impl Worker {
                 );
             }
         }
-        match detect_device(&*self.sysfs, &op.env.root, Some(op)) {
+        match detect_device(&*self.sysfs, &op.env, Some(op)) {
             Ok(device) => {
                 out.insert("supported".into(), json!(true));
                 out.insert("enabled".into(), json!(device.current == "Long_Life"));
@@ -605,7 +617,7 @@ impl Worker {
                 out.insert("options".into(), json!(device.options));
                 if let Ok(Some(cap)) = optional_attr(
                     &*self.sysfs,
-                    &op.env.root,
+                    &op.env,
                     Some(op),
                     &device.battery.join("capacity"),
                 ) && let Ok(n) = cap.parse::<u8>()
@@ -615,7 +627,7 @@ impl Worker {
                 }
                 if let Ok(status) = optional_attr(
                     &*self.sysfs,
-                    &op.env.root,
+                    &op.env,
                     Some(op),
                     &device.battery.join("status"),
                 ) {
@@ -636,7 +648,7 @@ impl Worker {
     fn restore_mode(&self, op: &Op, path: &Path, before: &str, target: &str) -> Result<(), Error> {
         let actual = self
             .sysfs
-            .read_attr(&op.env.root, Some(op), path)
+            .read_attr(&op.env, Some(op), path)
             .and_then(|raw| parse_modes(&raw).map(|(_, cur)| cur))
             .ok();
         if let Some(ref cur) = actual
@@ -650,7 +662,7 @@ impl Worker {
         if actual.as_deref() != Some(before) {
             self.sysfs.write_mode(&op.env.root, op, path, before)?;
         }
-        let raw = self.sysfs.read_attr(&op.env.root, Some(op), path)?;
+        let raw = self.sysfs.read_attr(&op.env, Some(op), path)?;
         let (_, restored) = parse_modes(&raw)?;
         if restored != before {
             return Err(battery_err(
@@ -701,7 +713,7 @@ impl Worker {
                     attempted = true;
                     self.sysfs
                         .write_mode(&op.env.root, op, &device.path, target)?;
-                    let raw = self.sysfs.read_attr(&op.env.root, Some(op), &device.path)?;
+                    let raw = self.sysfs.read_attr(&op.env, Some(op), &device.path)?;
                     let (_, actual) = parse_modes(&raw)?;
                     if actual != target {
                         return Err(battery_err(
@@ -766,7 +778,7 @@ impl Worker {
         self.recover_pending(op)?;
         let mut state = self.load(&op.env)?;
         let device =
-            detect_device(&*self.sysfs, &op.env.root, Some(op)).map_err(DetectError::into_error)?;
+            detect_device(&*self.sysfs, &op.env, Some(op)).map_err(DetectError::into_error)?;
         if !state.managed {
             state.managed = true;
             state.baseline = Some(device.current.clone());
@@ -791,24 +803,21 @@ impl Worker {
         Ok(self.status_locked(op))
     }
 
-    fn clear_conflict(&self, op: &Op, path: &Path) -> Result<Detected, Error> {
+    fn clear_conflict(&self, op: &Op, path: &Path) -> Result<(), Error> {
         let res = (|| {
             self.sysfs.write_mode(&op.env.root, op, path, "Standard")?;
-            let detected = match detect_device(&*self.sysfs, &op.env.root, Some(op)) {
-                Ok(dev) if dev.current == "Standard" => dev,
-                Ok(_) | Err(DetectError::Conflict(_)) => {
-                    return Err(battery_err(
-                        "The battery did not confirm the Standard charging mode.",
-                    ));
-                }
-                Err(DetectError::Other(err)) => return Err(err),
-            };
-            Ok(detected)
+            match detect_device(&*self.sysfs, &op.env, Some(op)) {
+                Ok(dev) if dev.current == "Standard" => Ok(()),
+                Ok(_) | Err(DetectError::Conflict(_)) => Err(battery_err(
+                    "The battery did not confirm the Standard charging mode.",
+                )),
+                Err(DetectError::Other(err)) => Err(err),
+            }
         })();
         match res {
-            Ok(dev) => {
+            Ok(()) => {
                 op.event("mode_reset").with(Key::Outcome, "confirmed").log();
-                Ok(dev)
+                Ok(())
             }
             Err(exc) => {
                 op.event("mode_reset")
@@ -821,29 +830,59 @@ impl Worker {
         }
     }
 
+    /// Leave a mode conflict for the mode the system had. It comes before any recovery, which has to read the mode; a
+    /// record of its own lets an interrupted one go on.
+    fn leave_conflict(&self, op: &Op) -> Result<(), Error> {
+        let store = self.store(&op.env);
+        let pending = self.pending(&store)?;
+        let state = match &pending {
+            Some(pending) => pending.state.clone(),
+            None => self.load(&op.env)?,
+        };
+        let Some(before) = state
+            .baseline
+            .or(pending.as_ref().map(|p| p.before.clone()))
+        else {
+            return Ok(()); // not ours
+        };
+        let Err(DetectError::Conflict(path)) = detect_device(&*self.sysfs, &op.env, Some(op))
+        else {
+            return Ok(());
+        };
+        let saved = store.all()?;
+        let mut previous = match pending {
+            Some(pending) => pending.previous,
+            None => saved.clone(),
+        };
+        previous.remove("pending");
+        let mut journal = previous.clone();
+        journal.insert(
+            "pending".into(),
+            json!({"version": 1, "before_mode": before, "target": "Standard", "previous": previous}),
+        );
+        store.replace(journal)?;
+        self.clear_conflict(op, &path).inspect_err(|_| {
+            let now = detect_device(&*self.sysfs, &op.env, Some(op));
+            if matches!(now, Err(DetectError::Conflict(_))) {
+                let _ = store.replace(saved); // nothing changed, nothing to recover
+            }
+        })
+    }
+
     fn release(&self, op: &Op, keep_choice: bool) -> Result<Value, Error> {
         let _op = self.op_guard();
+        self.leave_conflict(op)?;
         self.recover_pending(op)?;
         let state = self.load(&op.env)?;
         if !state.managed {
             self.lock().error.clear();
             return Ok(self.status_locked(op));
         }
-        let (device, cleared_conflict) = match detect_device(&*self.sysfs, &op.env.root, Some(op)) {
-            Ok(dev) => (dev, false),
-            Err(DetectError::Conflict(path)) => (self.clear_conflict(op, &path)?, true),
-            Err(DetectError::Other(err)) => return Err(err),
-        };
-        let target = if cleared_conflict
-            || state
-                .last_applied
-                .as_deref()
-                .is_some_and(|last| last == device.current)
-        {
-            state.baseline.as_deref()
-        } else {
-            None
-        };
+        let device =
+            detect_device(&*self.sysfs, &op.env, Some(op)).map_err(DetectError::into_error)?;
+        // only our own mode is replaced
+        let ours = state.last_applied.as_ref() == Some(&device.current);
+        let target = state.baseline.as_deref().filter(|_| ours);
         let next = if keep_choice {
             state.clone()
         } else {
@@ -856,7 +895,7 @@ impl Worker {
 
     fn reset_charging_mode(&self, op: &Op) -> Result<Value, Error> {
         let _op = self.op_guard();
-        let path = match detect_device(&*self.sysfs, &op.env.root, Some(op)) {
+        let path = match detect_device(&*self.sysfs, &op.env, Some(op)) {
             Err(DetectError::Conflict(path)) => path,
             Ok(_) => {
                 return Err(battery_err(
@@ -891,8 +930,8 @@ impl Worker {
                     .log();
                 return Ok(());
             }
-            let device = detect_device(&*self.sysfs, &op.env.root, Some(op))
-                .map_err(DetectError::into_error)?;
+            let device =
+                detect_device(&*self.sysfs, &op.env, Some(op)).map_err(DetectError::into_error)?;
             let target = if state.requested_enabled == Some(true) {
                 "Long_Life".to_owned()
             } else {
@@ -987,7 +1026,7 @@ async fn run_change(
 impl Module for Battery {
     fn applicable<'a>(&'a self, env: &'a Env, device: &'a Device) -> Fut<'a, bool> {
         let console = device.console;
-        let root = env.root.clone();
+        let env = env.clone();
         let sysfs = self.sysfs.clone();
         Box::pin(async move {
             match console {
@@ -996,7 +1035,7 @@ impl Module for Battery {
                 Some(Console::Go1 | Console::GoS) => {
                     dk::blocking(move || {
                         Ok(matches!(
-                            detect_device(&*sysfs, &root, None),
+                            detect_device(&*sysfs, &env, None),
                             Ok(_) | Err(DetectError::Conflict(_))
                         ))
                     })

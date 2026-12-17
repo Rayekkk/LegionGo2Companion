@@ -23,7 +23,7 @@ pub const PAUSED: &str = "ControllerPaused";
 /// The text for it.
 pub const PAUSED_TEXT: &str = "Controller operations are paused for firmware maintenance.";
 /// The longest wait for a hardware lock: far beyond the few seconds one slow firmware call takes.
-const LOCK_LIMIT: Duration = Duration::from_secs(30);
+pub(crate) const LOCK_LIMIT: Duration = Duration::from_secs(30);
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
@@ -130,7 +130,8 @@ pub struct Shared {
 }
 
 impl Shared {
-    /// The firmware lock for one read outside a module (the device report); refused after `limit`.
+    /// The firmware lock for one read outside a module's operation (the device report, choosing the modules); refused
+    /// after `limit`.
     pub fn firmware(&self, limit: Duration) -> Result<Held<'_>, Error> {
         self.firmware.enter(limit)
     }
@@ -269,7 +270,7 @@ impl Op {
     /// held. A start that was stopped gets no further call: with the EC busy each can take seconds of the 5 s Decky
     /// gives a stop.
     pub fn firmware(&self) -> Result<Held<'_>, Error> {
-        let held = self.env.shared.firmware.enter(LOCK_LIMIT)?;
+        let held = self.env.shared.firmware(LOCK_LIMIT)?;
         match self.kind == Kind::Start && self.stop.requested() {
             true => Err(stopped()),
             false => Ok(held),
