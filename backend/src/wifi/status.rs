@@ -22,12 +22,9 @@ use crate::core::store::Store;
 use crate::diag::shown;
 
 impl Net {
+    /// Read from the disk each time: the guard, another process, saves there too.
     fn store(&self) -> Result<Store, Error> {
-        let mut memory = self.memory();
-        let opened = memory.store.take().filter(|store| store.lost().is_none());
-        let store =
-            opened.unwrap_or_else(|| Store::open(&self.diag, &self.settings, "wifi_settings"));
-        memory.store = Some(store.clone());
+        let store = Store::open(&self.diag, &self.settings, "wifi_settings");
         match store.lost() {
             Some(reason) => Err(Error::refusal(format!(
                 "WiFi settings recovery failed; the original network ownership cannot be determined. \

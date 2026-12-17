@@ -535,7 +535,6 @@ fn lost_settings_are_an_error_not_a_first_start() {
     for name in ["wifi_settings.json", "wifi_settings.json.last-good"] {
         rig.scratch.write(&format!("settings/{name}"), "{broken");
     }
-    rig.memory.lock().unwrap().store = None;
     rig.world().log.clear();
     let error = rig.net().status().unwrap_err();
     assert!(

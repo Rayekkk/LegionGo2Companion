@@ -20,7 +20,7 @@ use super::parse::{
 use crate::core::clock::Clock;
 use crate::core::device::Console;
 use crate::core::root::Root;
-use crate::core::store::{MAX_BYTES, Store};
+use crate::core::store::MAX_BYTES;
 use crate::core::work::{Op, STOPPED, Stop};
 use crate::diag::{Diag, Event};
 
@@ -140,7 +140,6 @@ impl Runner for System {
 /// What the module remembers between its calls.
 #[derive(Default)]
 pub(super) struct Memory {
-    pub store: Option<Store>,
     pub console: Option<Console>,
     pub six_ghz_supported: Option<bool>,
     pub discovering: bool,

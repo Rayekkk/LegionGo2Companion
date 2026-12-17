@@ -521,3 +521,15 @@ fn the_network_comes_back_also_when_iwd_must_do_it() {
     assert_eq!(rig.ran("net.connman.iwd.Network Connect"), 1);
     assert_eq!(rig.world().on().unwrap().0, HOME);
 }
+
+#[test]
+fn the_running_plugin_sees_what_the_guard_saved() {
+    let rig = Rig::iwd().with(PREFER);
+    rig.world().fails.push(("try-restart iwd", "busy"));
+    rig.set(OFF);
+    assert_eq!(rig.policy(), PREFER);
+    rig.world().fails.clear();
+    assert_eq!(rig.timer(), 0);
+    assert_eq!(rig.conf(), None);
+    assert_eq!(rig.policy(), OFF);
+}
