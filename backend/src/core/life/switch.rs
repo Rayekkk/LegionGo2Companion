@@ -238,14 +238,14 @@ impl Core {
             let op = self.op(name, Kind::Work);
             result = slot.module.restore(op, choice.resume.clone()).await;
         }
+        if result.is_ok() && !slot.choice().pending {
+            result = self.choose(name, Choice::on()).await;
+        }
         if slot.choice().pending {
-            // turned off meanwhile
+            // turned off meanwhile, also while that was saved
             self.withdraw(name, "module_recovery_failed").await;
             slot.starting.set(false);
             return Ok(());
-        }
-        if result.is_ok() {
-            result = self.choose(name, Choice::on()).await;
         }
         slot.starting.set(false);
         match &result {

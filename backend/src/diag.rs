@@ -184,13 +184,14 @@ pub fn shown(error: &Error) -> String {
 
 /// Whether an error's class is this plugin's (or DeckyKit's) own, so its text was written there.
 fn ours(error: &Error) -> bool {
-    const FOREIGN: [&str; 12] = [
+    const FOREIGN: [&str; 13] = [
         "AttributeError",
         "EOFError",
         "Exception",
         "IndexError",
         "KeyError",
         "MemoryError",
+        "NotConfirmed", // an answer's text, which can quote nmcli and so name a network
         "OSError",
         "OverflowError",
         "PanicException",

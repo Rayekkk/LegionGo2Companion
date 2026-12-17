@@ -300,8 +300,9 @@ impl Net {
         journal: &mut Object,
         mut extra: Object,
     ) -> Result<Option<Value>, Error> {
-        let mut armed = self.try_guard();
+        let (mut armed, mut stage) = (self.try_guard(), "probe");
         if armed.success {
+            stage = "timer";
             armed = self.set_timer(journal)?;
             if armed.success {
                 return Ok(None);
@@ -309,7 +310,7 @@ impl Net {
             self.remove_journal()?;
         }
         let event = self.event("rollback_not_armed").failure();
-        event.detail(&armed.stderr).log();
+        event.with(Key::Stage, stage).log();
         set(&mut extra, json!({"detail": armed.stderr}));
         Ok(Some(refusal(
             "rollback_watchdog_failed",

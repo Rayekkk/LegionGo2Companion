@@ -380,6 +380,29 @@ mod switching {
     }
 
     #[test]
+    fn turning_off_while_on_is_being_saved_is_done_too() {
+        run(async {
+            let fakes = Fakes::new();
+            let resume = json!({"control_enabled": true});
+            fakes.save_choices(json!({"rgb": {"enabled": true, "update": true, "resume": resume}}));
+            let core = fakes.core.clone();
+            let off = tokio::task::spawn_local(async move {
+                let slot = core.slot(Name::Rgb);
+                while !slot.starting.get() || slot.choice() != Choice::on() {
+                    tokio::task::yield_now().await;
+                }
+                let args = vec![json!("rgb"), json!(false)];
+                core.call(Source::Decky, "modules_set_enabled", args).await
+            });
+            fakes.core.start().await;
+            off.await.unwrap().unwrap();
+            seconds(1).await;
+            assert_eq!(fakes.saved("rgb"), json!({"enabled": false}));
+            assert!(has(&fakes.did(), "rgb.withdraw"));
+        });
+    }
+
+    #[test]
     fn a_slow_switch_holds_back_only_its_module() {
         run(async {
             let fakes = started().await;

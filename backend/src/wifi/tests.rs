@@ -78,6 +78,26 @@ fn a_refused_restore_keeps_its_code() {
     });
 }
 
+/// NetworkManager names the connection, which is the network's name, in its error.
+#[test]
+fn the_log_never_names_a_network_a_failed_restore_quotes() {
+    run(async {
+        let rig = Rig::wpa();
+        let said = "Error: Connection 'Home-Net' is not available on device wlan0.";
+        rig.world().fails.push(("con up", said));
+        let module = rig.module();
+        module.start(rig.op.clone()).await.unwrap();
+        let restored = module.restore(rig.op.clone(), saved("six_ghz_only")).await;
+        let error = restored.unwrap_err();
+        assert!(error.message().contains("Home-Net"), "{error}");
+        let event = rig.env.diag.event("wifi", "band_policy_restore_postponed");
+        event.error(&error).log();
+        let log = format!("{:?}", rig.env.diag.records());
+        assert!(!log.contains("Home-Net"), "{log}");
+        module.unload(rig.op.clone()).await.unwrap();
+    });
+}
+
 #[test]
 fn a_change_that_failed_leaves_the_monitor_running() {
     run(async {

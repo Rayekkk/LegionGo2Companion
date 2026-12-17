@@ -63,6 +63,10 @@ fn without_a_guard_nothing_changes() {
         let answer = rig.set(PREFER);
         assert_eq!(answer["error"], "rollback_watchdog_failed");
         assert_eq!(answer["detail"], "Permission denied");
+        let logged = rig.env.diag.find("rollback_not_armed").unwrap();
+        let stage = if step == "--probe" { "probe" } else { "timer" };
+        assert_eq!(logged["context"]["stage"], stage);
+        assert!(logged.get("error").is_none(), "{logged}");
         assert_eq!((rig.conf(), rig.policy()), (None, json!(OFF)));
         assert_eq!(rig.ran("try-restart"), 0);
         assert_eq!(rig.world().on(), Some((HOME, 2412)), "{step}");
