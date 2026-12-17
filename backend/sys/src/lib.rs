@@ -282,3 +282,71 @@ pub fn evdev_play_rumble(
         "Force feedback is only supported on Linux",
     ))
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::fs::File;
+    use std::os::unix::fs::FileExt;
+    use std::path::PathBuf;
+
+    /// A sparse file in the place of /dev/mem, removed afterwards.
+    struct Memory(PathBuf, File);
+
+    impl Memory {
+        fn new(name: &str) -> Self {
+            let path =
+                std::env::temp_dir().join(format!("legion-sys-{}-{name}", std::process::id()));
+            let mut options = File::options();
+            let file = options.read(true).write(true).create(true).truncate(true);
+            let file = file.open(&path).unwrap();
+            Self(path, file)
+        }
+
+        fn at(&self, address: u64) -> [u8; 3] {
+            let mut bytes = [0; 3];
+            self.1.read_exact_at(&mut bytes, address - 1).unwrap();
+            bytes
+        }
+    }
+
+    impl Drop for Memory {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    #[test]
+    fn one_byte_is_read_at_the_exact_address() {
+        let memory = Memory::new("read");
+        // Within a page, its first and last bytes, and above 4 GiB.
+        for address in [0xFEEC_2310, 0xFEEC_2000, 0xFEEC_2FFF, 0x1_0000_0001] {
+            memory.1.write_all_at(&[1, 2, 3], address - 1).unwrap();
+            assert_eq!(read_mmio_u8(&memory.0, address).unwrap(), 2, "{address:#x}");
+            assert_eq!(memory.at(address), [1, 2, 3]);
+        }
+        assert!(read_mmio_u8(&memory.0.with_extension("none"), 1).is_err());
+    }
+
+    #[test]
+    fn only_the_asked_bit_changes() {
+        let memory = Memory::new("bit");
+        for address in [0xFEEC_2310, 0xFEEC_2FFF] {
+            for mask in [0x40, 0x20, 0x01, 0x80] {
+                for before in [0x00, 0xFF, 0xA5, 0x5A] {
+                    memory.1.write_all_at(&[7, before, 9], address - 1).unwrap();
+                    let change = |clear| rmw_mmio_bit(&memory.0, address, mask, clear).unwrap();
+                    // Asked twice: the second finds it done.
+                    for _ in 0..2 {
+                        assert!(change(true));
+                        assert_eq!(memory.at(address), [7, before & !mask, 9]);
+                    }
+                    for _ in 0..2 {
+                        assert!(change(false));
+                        assert_eq!(memory.at(address), [7, before | mask, 9]);
+                    }
+                }
+            }
+        }
+    }
+}
