@@ -99,10 +99,12 @@ and uses the system's authorization dialog. It never kills or restarts an
 active loader. A hung active service requires separate diagnosis because
 Decky 3.2.10 has a known shutdown/EOF failure.
 
-Uninstall removes the managed launcher/menu registration; a running app notices
-that its executable was deleted and quits. A plugin update replaces the
-executable; the app restarts itself in the new version once the new registration
-is ready, and asks first if a TDP or fan draft is unsaved. Unload alone removes
+Uninstall removes the private executable, the launcher and the menu registration.
+Decky also uninstalls the old version before every update, so a running app that
+notices its executable was deleted waits up to a minute for a new registration
+and keeps its window and drafts. If none comes, it quits. After an update it
+restarts itself in the new version once the new registration is ready, and asks
+first if a TDP or fan draft is unsaved. Unload alone removes
 the session, retaining the registration for a later reconnect. Tray preferences and unrelated user files
 are retained. Failure/uninstall tests use isolated fixtures; routine UI testing
 does not crash Decky or uninstall the user's working plugin.

@@ -42,13 +42,19 @@ private slots:
         QVERIFY(AppHost::trayCheckMs(false)>=30000);
     }
     void replacedExecutableQuitsAfterUninstallAndRestartsOnlyIntoARegisteredUpdate() {
-        QCOMPARE(AppHost::replacedStep(false,true,true,false),QString("stay"));
-        QCOMPARE(AppHost::replacedStep(false,false,false,true),QString("stay"));
-        QCOMPARE(AppHost::replacedStep(true,false,false,false),QString("quit"));
-        QCOMPARE(AppHost::replacedStep(true,false,false,true),QString("quit"));
-        QCOMPARE(AppHost::replacedStep(true,true,false,false),QString("wait"));
-        QCOMPARE(AppHost::replacedStep(true,true,true,true),QString("ask"));
-        QCOMPARE(AppHost::replacedStep(true,true,true,false),QString("restart"));
+        constexpr qint64 over=AppHost::updateWaitMs;
+        QCOMPARE(AppHost::replacedStep(false,true,true,false,0),QString("stay"));
+        QCOMPARE(AppHost::replacedStep(false,false,false,true,over),QString("stay"));
+        // Decky removes the old version first: a missing launcher is an uninstall only after a minute.
+        QCOMPARE(over,60000);
+        for(const bool editing:{false,true}) {
+            QCOMPARE(AppHost::replacedStep(true,false,false,editing,0),QString("wait"));
+            QCOMPARE(AppHost::replacedStep(true,false,false,editing,over-1),QString("wait"));
+            QCOMPARE(AppHost::replacedStep(true,false,false,editing,over),QString("quit"));
+        }
+        QCOMPARE(AppHost::replacedStep(true,true,false,false,0),QString("wait"));
+        QCOMPARE(AppHost::replacedStep(true,true,true,true,0),QString("ask"));
+        QCOMPARE(AppHost::replacedStep(true,true,true,false,0),QString("restart"));
     }
     void registrationIsReadyOnlyWhenTheRecordedExecutableMatches() {
         QTemporaryDir root;QDir directory(root.path());QVERIFY(directory.mkpath("bundle"));

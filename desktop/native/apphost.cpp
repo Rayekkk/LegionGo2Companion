@@ -82,9 +82,9 @@ bool AppHost::registered(const QString &sessionPath) {
     const QFileInfo metadata(QDir(plugin).filePath("plugin.json"));
     return QDir::isAbsolutePath(plugin) && metadata.isFile() && !metadata.isSymLink();
 }
-QString AppHost::replacedStep(bool replaced, bool launcher, bool registered, bool editing) {
+QString AppHost::replacedStep(bool replaced, bool launcher, bool registered, bool editing, qint64 goneMs) {
     if(!replaced)return "stay";
-    if(!launcher)return "quit"; // uninstall removes the launcher; nothing can start or reach a backend
+    if(!launcher)return goneMs<updateWaitMs?"wait":"quit"; // uninstalled: nothing can start or reach a backend
     if(!registered)return "wait";
     return editing?"ask":"restart";
 }
@@ -102,19 +102,24 @@ bool AppHost::registrationReady(const QString &runtimePath) {
 QString AppHost::launcherPath() const { return QDir(QFileInfo(sessionPath_).absolutePath()).filePath("launch.py"); }
 // A new build's backend replaces this private copy, and uninstall deletes it, while it runs
 // (/proc/self/exe then ends in " (deleted)"). An update brings a backend the old app was not built for.
-void AppHost::checkReplaced() {
+bool AppHost::replacedOnDisk() {
 #ifdef Q_OS_LINUX
     char target[4096];
     const ssize_t size=readlink("/proc/self/exe",target,sizeof target);
-    const bool replaced=size>0 && QByteArray(target,int(size)).endsWith(" (deleted)");
+    return size>0 && QByteArray(target,int(size)).endsWith(" (deleted)");
+#else
+    return false;
+#endif
+}
+void AppHost::checkReplaced(bool replaced) {
     const QFileInfo launcher(launcherPath());
     const bool present=replaced && launcher.isFile() && !launcher.isSymLink();
+    if(!replaced || present)gone_.invalidate();else if(!gone_.isValid())gone_.start();
     const QString step=replacedStep(replaced,present,present && registrationReady(QDir(launcher.absolutePath()).filePath("runtime.json")),
-        window_ && window_->property("editing").toBool());
+        window_ && window_->property("editing").toBool(),gone_.isValid()?gone_.elapsed():0);
     if(step=="quit") { CompanionDiagnostics::event("application_removed");emit quitRequested();return; }
     if(step=="restart") { CompanionDiagnostics::event("application_replaced");restartNow();return; }
     if((step=="ask")!=updateWaiting_) { updateWaiting_=step=="ask";emit changed(); }
-#endif
 }
 void AppHost::restartNow() {
     if(capture_)return;
@@ -176,7 +181,10 @@ void AppHost::setContext(bool fresh, bool gamescope) {
 void AppHost::update(bool recheckTray) {
     if(capture_) { emit changed();return; }
     const bool before=installed_, available=trayAvailable_, visible=tray_.isVisible();
-    installed_=registered(sessionPath_);
+    // Between the two halves of an update the registration is gone too: the window stays as it is until
+    // checkReplaced() decides.
+    const bool replaced=replacedOnDisk();
+    installed_=replaced || registered(sessionPath_);
     // A lost tray host must bring a window hidden to the tray back within one or two monitor ticks.
     // A window started hidden for the tray (autostart) also waits for the tray host that way.
     const bool hiddenInTray=window_ && !window_->isVisible() && (visible?closeToTray():desktop_);
@@ -189,7 +197,7 @@ void AppHost::update(bool recheckTray) {
     if(visible && !tray_.isVisible() && window_ && !window_->isVisible())showWindow();
     if(before && !installed_)showWindow();
     if(before!=installed_ || available!=trayAvailable_ || visible!=tray_.isVisible())emit changed();
-    if(!relaunch_)checkReplaced();
+    if(!relaunch_)checkReplaced(replaced);
 }
 bool AppHost::hideWindow() {
     if(!window_ || !tray_.isVisible())return false;

@@ -32,10 +32,12 @@ public:
     // runtime.json next to the session names the plugin folder, and its plugin.json still exists.
     static bool registered(const QString &sessionPath);
     static int trayCheckMs(bool hiddenInTray) { return hiddenInTray?1500:30000; }
+    // Decky uninstalls the old version before it installs an update: how long a missing launcher may come back.
+    static constexpr qint64 updateWaitMs=60000;
     // What to do once this executable was replaced or removed on disk: "stay", "quit" (plugin
-    // uninstalled), "wait" (the new version is not registered yet), "ask" (an unsaved edit is open)
-    // or "restart" (start the new version, then quit).
-    static QString replacedStep(bool replaced, bool launcher, bool registered, bool editing);
+    // uninstalled: the launcher is gone for updateWaitMs), "wait" (the new version is not registered
+    // yet), "ask" (an unsaved edit is open) or "restart" (start the new version, then quit).
+    static QString replacedStep(bool replaced, bool launcher, bool registered, bool editing, qint64 goneMs);
     // The launcher's own precondition: runtime.json names an executable with the recorded SHA-256.
     static bool registrationReady(const QString &runtimePath);
     // A game's name from Steam's files under steamRoot (app manifests, non-Steam shortcuts), or "".
@@ -79,7 +81,9 @@ private:
     QQuickWindow *window_=nullptr;
     QString serviceState_="unknown", serviceError_;
     QHash<QString,QString> names_;
+    QElapsedTimer gone_; // since the launcher was first seen missing
     QElapsedTimer trayCheck_; // isSystemTrayAvailable() is a synchronous D-Bus call on Linux
     void update(bool recheckTray=false);
-    void checkReplaced();
+    static bool replacedOnDisk();
+    void checkReplaced(bool replaced);
 };
