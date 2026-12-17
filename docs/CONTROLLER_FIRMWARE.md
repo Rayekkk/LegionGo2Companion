@@ -4,8 +4,8 @@ Companion checks Lenovo's controller firmware feed, downloads and verifies the
 images, and installs them with fwupd's `legion-hid` plugin, the engine SteamOS
 itself uses for the Legion Go 2 controllers.
 
-Installation is enabled (`INSTALL_ENABLED = True` in `backend/src/firmware.rs`;
-`False` is the kill switch, which leaves Check and Download working and shows the
+Installation is enabled (`INSTALL_ENABLED = true` in `backend/src/firmware.rs`;
+`false` is the kill switch, which leaves Check and Download working and shows the
 reason instead of Install).
 
 ## Source and new releases
@@ -71,7 +71,7 @@ buttons until a real update to a newer version has been verified; then delete it
    keeps the download. Before each pad write the attach and battery check runs
    again. Check is refused while another firmware updater runs. Companion then pauses its own
    controller writes (RGB, vibration, remap, gyro), checks power again, writes
-   the container to a private temporary directory and, for each newer
+   the container to a private folder in `/run` and, for each newer
    component (left, right, then receiver), re-reads the
    versions, matches the fwupd device by instance id and version, refuses while
    `fwupdtool`, `fwupdmgr` or Steam's `steamos-firmware-update` runs, and runs
@@ -83,7 +83,8 @@ buttons until a real update to a newer version has been verified; then delete it
 fwupd keeps running if Companion or Decky restarts during a write. A new
 Companion process that finds an updater running keeps RGB, vibration, remap and
 gyro paused until it exits (at most 30 minutes; after that they stay paused
-until the next restart).
+until the next restart). An updater that starts later (Steam, `fwupdmgr`, or
+Discover through the fwupd service) pauses them until it ends.
 
 A failure reports the error and returns to Check. Nothing is persisted, so there
 is no lock: re-check and retry, or use Legion Space on Windows. Neither fwupd nor

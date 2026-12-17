@@ -30,6 +30,8 @@ All notable changes to Legion Go 2 Companion, newest first.
 - **Vibration:** the settings are no longer sent to a sleeping controller every few seconds.
 - **Battery:** the protection can be turned off and reset also when the firmware reports two charging modes at once.
 - **Display:** changing to another screen no longer shows the HDR fix and brightness of the one before.
+- **Controller firmware:** RGB, vibration, button mapping and gyro now also wait for a firmware update that Steam or
+  Discover starts while the plugin runs, and a failed check or download says what went wrong.
 - **Desktop app:** an open window waits for the new version during an update instead of closing with unsaved changes.
 
 ## [2.5.0] - 2026-12-08
