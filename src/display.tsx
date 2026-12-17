@@ -6,7 +6,7 @@
 import { useQuickAccessVisible } from "@decky/api";
 import { PanelSection, PanelSectionRow, ToggleField } from "@decky/ui";
 import { FC, useCallback, useEffect, useRef, useState } from "react";
-import { rpc } from "./shared";
+import { errorText, rpc } from "./shared";
 import { detailsRows, infoRow, statusPlaceholder } from "@rayek/deckykit/frontend/ui";
 import { EDID_FIX_LABEL, EDID_FIX_NOTE, edidStatus, steamosNotice } from "../desktop/native/display.mjs";
 
@@ -27,6 +27,7 @@ export const DisplayPage: FC<{ visible?: boolean }> = ({ visible: tabShown = tru
   const [state, setState] = useState<State | null>(null);
   const [statusError, setStatusError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState("");  // Why the last change failed, until the next one.
   const [details, setDetails] = useState(false);
   const mounted = useRef(true);
   const isVisible = useRef(visible);
@@ -82,14 +83,15 @@ export const DisplayPage: FC<{ visible?: boolean }> = ({ visible: tabShown = tru
 
   const toggle = useCallback(async (value: boolean) => {
     if (!mounted.current || writing.current || !isVisible.current || !statusTrusted.current) return;
-    writing.current = true; readRevision.current += 1; setBusy(true);
+    writing.current = true; readRevision.current += 1; setBusy(true); setRefused("");
     const visit = visitRevision.current;
     if (latestState.current) acceptState({ ...latestState.current, edid_fix: value });
     try {
       const next = await setEdidFix(value);
       if (mounted.current && visit === visitRevision.current) acceptState(next);
-    } catch {
+    } catch (failure) {
       statusTrusted.current = false;
+      if (mounted.current) setRefused(errorText(failure));
       if (mounted.current) setStatusError("Display status is unavailable. Confirming the result of the previous change.");
     } finally {
       writing.current = false;
@@ -111,7 +113,7 @@ export const DisplayPage: FC<{ visible?: boolean }> = ({ visible: tabShown = tru
     <PanelSectionRow>
       <ToggleField
         label={EDID_FIX_LABEL}
-        description={`${EDID_FIX_NOTE} ${edidStatus(state)}.`}
+        description={refused || `${EDID_FIX_NOTE} ${edidStatus(state)}.`}
         checked={state.edid_fix}
         disabled={busy || !!state.settings_error}
         onChange={(v) => void toggle(v)}

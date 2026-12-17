@@ -74,5 +74,17 @@ run(async () => {
     guard(response); assert.equal(render().type.name, 'Controls');
     plugin.onDismount(); h.reset();
   }
+  // A backend that stopped is not a plugin conflict: the page says what the failed call said.
+  const stopped = "The plugin's backend stopped. Restart Decky; if it stops again, the Decky log says why.";
+  for (const [failed, expected] of [[{ ok: false, error: stopped }, stopped], [new Error(stopped), stopped],
+    [new Error(''), "Companion's backend doesn't answer. If it stays this way, restart Decky."],
+    [null, "Companion's backend doesn't answer. If it stays this way, restart Decky."]]) {
+    response = () => { if (failed instanceof Error) throw failed; return failed; };
+    plugin = h.exports.default(); await settle(); render(); await settle();
+    const paused = text(render());
+    assert.ok(paused.includes(expected), paused);
+    assert.doesNotMatch(paused, /standalone plugin is installed/);
+    plugin.onDismount(); h.reset();
+  }
   console.log('Guard hides every hardware page, stops reports, explains conflicts and requires a fresh start.');
 });

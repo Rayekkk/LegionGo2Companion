@@ -69,15 +69,17 @@ let guardRead: Promise<GuardStatus> | null = null;
 let guardUnavailable = false;
 let guardRevision = 0;
 const validGuard = (status: GuardStatus) => !!status && typeof status === "object" && !Array.isArray(status) && typeof status.blocked === "boolean";
-const pauseUnavailableGuard = () => {
+const pauseUnavailableGuard = (failure?: unknown) => {
   if (!guardUnavailable) console.warn("[legiongo2companion] frontend.connection_unavailable");
   guardUnavailable = true;
   // A missing/malformed reply is transient, not a latched plugin conflict.
   tdpWatcherEnabled = vibeWatcherEnabled = false;
   stopTdpWatcher(); stopVibrationWatcher();
   pauseOverview();
+  const text = errorText(failure, "");
   guardListeners.forEach(listener => listener({version: PLUGIN_VERSION, blocked: true,
-    guard_error: "Could not verify installed plugins. Check the Decky connection and try again."}));
+    guard_error: text && text !== "Unknown error" ? text
+      : "Companion's backend doesn't answer. If it stays this way, restart Decky."}));
 };
 const updateGuard = (status: GuardStatus) => {
   if (!frontendActive) return;
@@ -102,15 +104,15 @@ const refreshGuard = async () => {
   try {
     const next = await request;
     if (frontendActive && revision === guardRevision) {
-      if (!validGuard(next)) throw new Error("Compatibility status is unavailable.");
+      if (!validGuard(next)) { pauseUnavailableGuard(); return; }
       if (guardUnavailable) console.info("[legiongo2companion] frontend.connection_restored");
       guardUnavailable = false;
       updateGuard(next);
     }
   }
-  catch {
+  catch (failure) {
     if (!frontendActive || revision !== guardRevision) return;
-    pauseUnavailableGuard();
+    pauseUnavailableGuard(failure);
   } finally { if (guardRead === request) guardRead = null; }
 };
 
@@ -318,12 +320,12 @@ const Content: FC = () => {
   if (status.blocked) return <PageShell>
     <PanelSection title="Companion paused">
       {infoRow("All modules are paused",
-        "All hardware controls, including gyro diagnostics and battery protection, are unavailable while a standalone plugin is installed.")}
+        `All hardware controls, including gyro diagnostics and battery protection, are unavailable${status.standalone_plugins?.length ? " while a standalone plugin is installed" : ""}.`)}
       {!!status.standalone_plugins?.length && infoRow("Installed standalone plugins", status.standalone_plugins.join(", "))}
       {infoRow(status.restart_required ? "Ready for a restart" : "How to resume", status.guard_error || (status.restart_required
         ? "Companion stays paused for safety and no conflicting plugin is installed now. Restart Decky or the console to start Companion safely."
         : "In Decky Settings, uninstall the plugins listed above and keep their saved settings. Then restart Decky or the console. Disabling a plugin is not enough; it must be uninstalled."))}
-      {infoRow("Your settings are kept", "This safeguard does not erase Companion profiles or the standalone settings available for import.")}
+      {infoRow("Your settings are kept", "This safeguard does not erase Companion profiles or the standalone plugins' settings.")}
       <PanelSectionRow><ButtonItem layout="below" onClick={() => void refreshGuard()}>Check again</ButtonItem></PanelSectionRow>
     </PanelSection>
     {status.device?.firmware !== false && <FirmwarePanel visible={visible} allowUpdates={false} />}

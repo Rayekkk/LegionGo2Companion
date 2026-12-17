@@ -64,6 +64,22 @@ run(async () => {
     assert.equal(findButton(tree, 'Restart Gaming Mode'), undefined);
     h.unmount();
   }
+  {
+    const h = harness('display.tsx', 'DisplayPage'); h.render();
+    const fix = () => find(h.render(), 'Fix HDR brightness in games').props;
+    h.respond('display_get_state', display); await settle();
+    fix().onChange(false); await settle();
+    h.respond('display_set_edid_fix', { ok: false, error: 'No space left on device' }); await settle();
+    h.render(); h.respond('display_get_state', display); await settle();
+    assert.deepEqual([fix().checked, fix().description], [true, 'No space left on device'],
+      'a refused change goes back and says why');
+    h.fire(); h.respond('display_get_state', display); await settle();
+    assert.equal(fix().description, 'No space left on device', 'a later read keeps the reason');
+    fix().onChange(false); await settle();
+    h.respond('display_set_edid_fix', { ...display, edid_fix: false }); await settle();
+    assert.match(fix().description, /^Games see/);
+    h.unmount();
+  }
   // The texts both UIs share (src/display.tsx and the Desktop ModulePage.qml import the same module).
   const D = await import(require('node:url').pathToFileURL(require('node:path').join(__dirname, '../desktop/native/display.mjs')).href);
   assert.equal(D.steamosNotice({ steamos_update_needed: false }), '');
