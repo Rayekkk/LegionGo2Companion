@@ -491,6 +491,23 @@ fn a_full_disk_does_not_keep_the_network_away() {
     assert_eq!(rig.world().on().unwrap().0, HOME);
 }
 
+/// Otherwise the guard would later undo a change reported as done.
+#[test]
+fn a_change_that_cannot_be_recorded_is_undone_at_once() {
+    let rig = Rig::wpa();
+    let journal = rig.env.root.path(&args()[1]);
+    let fills = Box::new(move |_: &mut World| {
+        std::fs::remove_file(&journal).unwrap();
+        std::fs::create_dir(&journal).unwrap();
+    });
+    rig.world().before.push(("con up", fills));
+    let answer = rig.set(SIX_ONLY);
+    assert_eq!(answer["success"], false, "{answer}");
+    assert_eq!(rig.world().home().band, "");
+    assert_eq!(rig.world().on().unwrap().0, HOME);
+    assert_eq!(rig.policy(), OFF);
+}
+
 #[test]
 fn the_network_comes_back_also_when_iwd_must_do_it() {
     let rig = Rig::iwd();

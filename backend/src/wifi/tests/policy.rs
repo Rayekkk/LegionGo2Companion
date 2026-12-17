@@ -194,6 +194,27 @@ fn six_only_is_a_band_of_the_profile_on_wpa_supplicant() {
     assert_eq!(rig.policy(), OFF);
 }
 
+/// Turning it off is the way out where there is no 6 GHz any more.
+#[test]
+fn six_only_can_be_turned_off_without_its_network() {
+    for elsewhere in [false, true] {
+        let rig = Rig::wpa().with(SIX_ONLY);
+        rig.world().profiles.push(Profile::new(OTHER, "Office"));
+        rig.world().link = None;
+        if elsewhere {
+            rig.world().connect(OTHER, LOW);
+        }
+        let answer = rig.set(OFF);
+        assert_eq!(answer["success"], true, "{answer}");
+        assert_eq!(rig.world().home().band, "");
+        assert_eq!(rig.policy(), OFF);
+        if elsewhere {
+            assert_eq!(rig.world().on().unwrap().0, OTHER);
+            assert_eq!(rig.ran("con down"), 0);
+        }
+    }
+}
+
 #[test]
 fn six_only_searches_no_five_ghz_and_needs_networkmanager_1_58() {
     let rig = Rig::wpa();
