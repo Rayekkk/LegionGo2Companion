@@ -23,6 +23,8 @@ use tokio::time::Instant;
 use crate::core::active_app::{DEFAULT_APP, app_id, reported, scan};
 use crate::core::device::processes;
 use crate::core::root::read_text;
+#[cfg(any(target_os = "linux", test))]
+use crate::core::uevent::Uevent;
 use crate::core::work::{PAUSED, STOPPED};
 use crate::core::{
     Console, Device, Env, Fut, Module, Monitor, Op, ResumeWatch, Root, Store, settled_read,
@@ -356,42 +358,15 @@ struct RealHw;
 
 impl VibeHw for RealHw {
     fn discover_go2(&self, root: &Root) -> Option<(PathBuf, &'static str)> {
-        // /sys/bus/hid/drivers/<driver>/<device_id>/rumble_intensity
-        if let Ok(drivers) = std::fs::read_dir(root.path("sys/bus/hid/drivers")) {
-            for drv in drivers.flatten() {
-                if let Ok(devs) = std::fs::read_dir(drv.path()) {
-                    for dev in devs.flatten() {
-                        let p = dev.path();
-                        if p.join(SIGNATURE_ATTR).exists() {
-                            return Some((p, "glob-hid"));
-                        }
-                    }
-                }
-            }
-        }
-        // /sys/module/*/drivers/hid:*/<device_id>/rumble_intensity
-        if let Ok(mods) = std::fs::read_dir(root.path("sys/module")) {
-            for m in mods.flatten() {
-                if let Ok(drivers) = std::fs::read_dir(m.path().join("drivers")) {
-                    for drv in drivers.flatten() {
-                        if drv
-                            .file_name()
-                            .to_str()
-                            .is_some_and(|n| n.starts_with("hid:"))
-                            && let Ok(devs) = std::fs::read_dir(drv.path())
-                        {
-                            for dev in devs.flatten() {
-                                let p = dev.path();
-                                if p.join(SIGNATURE_ATTR).exists() {
-                                    return Some((p, "glob-module"));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        None
+        // Resolved to /sys/devices/...: the path the kernel's events name the pad by.
+        let found = std::fs::read_dir(root.path("sys/bus/hid/devices"))
+            .ok()?
+            .flatten()
+            .filter_map(|dev| std::fs::canonicalize(dev.path()).ok())
+            .filter(|dev| dev.join(SIGNATURE_ATTR).exists())
+            .min()?;
+        // The panel shows the method; 2.5.0 called this same search "pyudev".
+        Some((found, "pyudev"))
     }
 
     fn discover_go_s(&self, root: &Root) -> Option<PathBuf> {
@@ -592,6 +567,8 @@ struct Inner {
     active_app_id: String,
     active_app_ts: Option<Duration>,
     drift_interval: Duration,
+    /// Go S: what the controller should have did not all reach it; only then does the periodic check send.
+    go_s_unsent: bool,
     is_go_s: Option<bool>,
 }
 
@@ -611,6 +588,7 @@ impl Inner {
             active_app_id: DEFAULT_APP.to_owned(),
             active_app_ts: None,
             drift_interval: DRIFT_INTERVAL,
+            go_s_unsent: false,
             is_go_s: None,
         }
     }
@@ -1029,11 +1007,17 @@ impl Worker {
             .filter(|k| new_fields.contains(k) || stored.iter().any(|s| s == k))
             .collect();
         if fields.is_empty() {
-            self.lock().last_applied_values = None;
+            let mut inner = self.lock();
+            inner.last_applied_values = None;
+            inner.go_s_unsent = false;
             return Ok(true);
         }
         let _apply = self.apply_lock.lock().unwrap_or_else(|e| e.into_inner());
-        self.lock().last_applied_values = None;
+        {
+            let mut inner = self.lock();
+            inner.last_applied_values = None;
+            inner.go_s_unsent = true;
+        }
         let Some(hid) = self.hw.discover_go_s(&op.env.root) else {
             return Ok(false);
         };
@@ -1108,10 +1092,36 @@ impl Worker {
                 return Ok(false);
             }
         }
-        self.lock().last_applied_values = Some(values.clone());
+        let mut inner = self.lock();
+        inner.last_applied_values = Some(values.clone());
+        inner.go_s_unsent = false;
         Ok(true)
     }
 
+    /// The profile in effect now, for a pass nobody asked for (start, hotplug, wake, periodic check). Read and applied
+    /// under one lock: an edit in between must not be overwritten by what it replaced.
+    fn apply_active(&self, op: &Op, sys_path: Option<&Path>) -> Result<(bool, Profile), Error> {
+        let _settings = self.settings_guard();
+        let values = self.active_values(&op.env)?;
+        let applied = self.apply_settings_locked(op, &values, sys_path, false, &[], true)?;
+        Ok((applied, values))
+    }
+
+    /// The periodic check; a failing one backs off, for every write to a sleeping pad may be felt.
+    fn check_profile(&self, op: &Op) -> Result<bool, Error> {
+        let _settings = self.settings_guard();
+        let applied = self
+            .active_values(&op.env)
+            .and_then(|values| self.apply_settings_locked(op, &values, None, false, &[], true));
+        let mut inner = self.lock();
+        inner.drift_interval = match applied {
+            Ok(true) => DRIFT_INTERVAL,
+            _ => (inner.drift_interval * 2).min(DRIFT_MAX_INTERVAL),
+        };
+        applied
+    }
+
+    #[cfg(test)]
     fn apply_settings(
         &self,
         op: &Op,
@@ -1263,12 +1273,19 @@ impl Worker {
             .unwrap()
             .insert("changed".into(), json!(changed));
 
+        let values = Profile::coerce(payload.get("settings"));
         // Heartbeat with no app or profile change only renews the lease.
         // Retries for an unresponsive pad belong exclusively to the drift loop's backoff.
         if !changed {
+            let mut inner = self.lock();
+            // A wake or hotplug while no report came may have sent the Go S another profile: its loop has to know.
+            let other = inner.last_applied_values.as_ref();
+            if other.is_some_and(|applied| *applied != values) {
+                inner.go_s_unsent = true;
+            }
             return Ok(ok(Some(payload)));
         }
-        let values = Profile::coerce(payload.get("settings"));
+        self.lock().drift_interval = DRIFT_INTERVAL;
         let applied = self.apply_settings_locked(op, &values, None, false, &[], true)?;
         if applied {
             Ok(ok(Some(payload)))
@@ -1450,6 +1467,7 @@ impl Worker {
             .get(&profile_id)
             .map(|e| e.settings.clone())
             .unwrap_or_default();
+        self.lock().drift_interval = DRIFT_INTERVAL;
         let applied = self.apply_settings_locked(op, &values, None, false, &[], false)?;
         let state = json!({
             "settings": values.to_json(),
@@ -1502,9 +1520,7 @@ async fn run_reapply(op: &Op, worker: &Worker) -> Result<Value, Error> {
                 if do_forget {
                     w.lock().forget_device();
                 }
-                let values = w.active_values(&op.env)?;
-                let applied = w.apply_settings(op, &values, None, false, &[], true)?;
-                Ok((applied, values))
+                w.apply_active(op, None)
             })
             .await?;
         let state = json!({"settings": values.to_json()});
@@ -1527,6 +1543,7 @@ async fn run_reapply(op: &Op, worker: &Worker) -> Result<Value, Error> {
 
 async fn drift_loop(op: Op, worker: Worker) -> Result<(), Error> {
     let mut last_check = Instant::now();
+    // The Go S cannot be read back: nothing to compare, so only a failed send is tried again.
     let periodic = !worker.is_go_s(&op.env.root);
     let mut resume = ResumeWatch::new(&op.env.clock);
     loop {
@@ -1556,20 +1573,22 @@ async fn drift_loop(op: Op, worker: Worker) -> Result<(), Error> {
             continue;
         }
         let now = Instant::now();
-        let interval = worker.lock().drift_interval;
-        if !periodic || now.saturating_duration_since(last_check) < interval {
+        let (interval, unsent) = {
+            let inner = worker.lock();
+            (inner.drift_interval, inner.go_s_unsent)
+        };
+        if !periodic && !unsent {
+            last_check = now; // a failed send is tried again an interval after it failed
+            continue;
+        }
+        if now.saturating_duration_since(last_check) < interval {
             continue;
         }
         let w = worker.clone();
-        let applied = match op
-            .blocking(move |op| {
-                let values = w.active_values(&op.env)?;
-                w.apply_settings(op, &values, None, false, &[], true)
-            })
-            .await
-        {
+        let applied = match op.blocking(move |op| w.check_profile(op)).await {
             Ok(a) => a,
             Err(exc) if exc.name() == STOPPED => return Err(exc),
+            Err(exc) if exc.name() == PAUSED => continue,
             Err(exc) => {
                 op.event("drift_verification")
                     .warning()
@@ -1590,171 +1609,179 @@ async fn drift_loop(op: Op, worker: Worker) -> Result<(), Error> {
         } else {
             ev.warning().log();
         }
-        worker.lock().drift_interval = if applied {
-            DRIFT_INTERVAL
-        } else {
-            (interval * 2).min(DRIFT_MAX_INTERVAL)
-        };
         last_check = now;
     }
 }
 
-#[cfg(target_os = "linux")]
-async fn hotplug_loop(op: Op, worker: Worker) -> Result<(), Error> {
-    use crate::core::uevent::Uevents;
-    let Ok(events) = Uevents::open() else {
-        return Ok(());
-    };
-    let events = Arc::new(events);
+/// Waits this long for the kernel's next event. After an error or [`Uevent::lost`] some may be missing.
+#[cfg(any(target_os = "linux", test))]
+type NextEvent = Arc<dyn Fn(Duration) -> std::io::Result<Option<Uevent>> + Send + Sync>;
+
+#[cfg(any(target_os = "linux", test))]
+async fn hotplug_loop(op: Op, worker: Worker, next: NextEvent) -> Result<(), Error> {
+    const WAIT: Duration = Duration::from_millis(500);
+    let mut lost = false;
     loop {
-        if op.stopped() {
-            return Err(Error::new(STOPPED, "The module is stopping."));
-        }
+        op.wait_stop(Duration::ZERO).await?;
         if op.env.shared.paused() {
-            op.wait_stop(Duration::from_millis(500)).await?;
+            op.wait_stop(WAIT).await?;
             continue;
         }
-        let evs = events.clone();
-        let next = match op
-            .blocking(move |_| evs.next(Duration::from_millis(500)).map_err(Error::from))
-            .await
-        {
-            Ok(ev) => ev,
-            Err(exc) if exc.name() == STOPPED => return Err(exc),
-            Err(exc) if exc.name() == PAUSED => {
-                op.wait_stop(Duration::from_millis(500)).await?;
-                continue;
+        let n = next.clone();
+        let read = move || match n(WAIT)? {
+            Some(event) if event == Uevent::lost() => {
+                Err(std::io::Error::other("kernel events were lost"))
             }
-            Err(_) => {
-                op.wait_stop(Duration::from_millis(100)).await?;
-                continue;
-            }
+            event => Ok(event),
         };
-        let Some(ev) = next else {
-            continue;
-        };
-        if ev.subsystem() != "hid" {
-            continue;
-        }
-        let sys_path = op.env.root.path(&format!("sys{}", ev.path));
-        if matches!(ev.action.as_str(), "remove" | "unbind") {
-            let same_dev = {
-                let mut inner = worker.lock();
-                if inner
-                    .go_s_seen
-                    .as_ref()
-                    .is_some_and(|(p, _)| p == &sys_path)
-                {
-                    inner.go_s_seen = None;
-                }
-                inner.device_path.as_ref() == Some(&sys_path)
-            };
-            if !op.env.shared.paused() && same_dev {
-                let w = worker.clone();
-                let p = sys_path.clone();
-                let gone = op
-                    .blocking(move |_| Ok(!w.hw.attr_exists(&p.join(SIGNATURE_ATTR))))
-                    .await
-                    .unwrap_or(false);
-                if gone {
-                    worker.lock().forget_device();
-                    let w = worker.clone();
-                    let _ = op
-                        .blocking(move |op| {
-                            w.emit_device_status(&op.env);
-                            Ok(())
-                        })
-                        .await;
-                }
-            }
-            continue;
-        }
-        if op.env.shared.paused() || !matches!(ev.action.as_str(), "add" | "bind" | "change") {
-            continue;
-        }
-        let check_present = |op: Op, w: Worker, p: PathBuf| async move {
-            op.blocking(move |op| {
-                Ok(if w.is_go_s(&op.env.root) {
-                    w.hw.discover_go_s(&op.env.root).as_deref() == Some(p.as_path())
-                } else {
-                    w.hw.attr_exists(&p.join(SIGNATURE_ATTR))
-                })
-            })
-            .await
-        };
-        let mut found = match check_present(op.clone(), worker.clone(), sys_path.clone()).await {
-            Ok(v) => v,
-            Err(exc) if exc.name() == STOPPED => return Err(exc),
+        let event = match op.blocking(move |_| Ok(read())).await {
             Err(_) => continue,
+            Ok(Ok(event)) => event,
+            Ok(Err(exc)) => {
+                op.event("hotplug_read_failed")
+                    .warning()
+                    .error(&exc.into())
+                    .repeat()
+                    .log();
+                lost = true;
+                op.wait_stop(Duration::from_secs(1)).await?;
+                continue;
+            }
         };
-        if !found {
-            if !matches!(ev.action.as_str(), "add" | "bind") {
-                continue;
-            }
-            for _ in 0..10 {
-                match op.sleep(Duration::from_millis(100)).await {
-                    Ok(()) => {}
-                    Err(exc) if exc.name() == PAUSED => break,
-                    Err(exc) => return Err(exc),
-                }
-                match check_present(op.clone(), worker.clone(), sys_path.clone()).await {
-                    Ok(true) => {
-                        found = true;
-                        break;
-                    }
-                    Ok(false) => {}
-                    Err(exc) if exc.name() == STOPPED => return Err(exc),
-                    Err(_) => break,
-                }
-            }
-            if !found {
-                continue;
-            }
+        if std::mem::take(&mut lost) {
+            handled(&op, device_rescan(&op, &worker).await);
         }
-        if op.check().is_err() {
+        let Some(event) = event.filter(|e| e.subsystem() == "hid") else {
             continue;
-        }
-        let action = ev.action.clone();
-        op.event("hotplug")
-            .with(Key::Source, action.as_str())
-            .with(Key::Supported, true)
-            .log();
-        {
-            let mut inner = worker.lock();
-            inner.device_path = Some(sys_path.clone());
-            inner.discovery_method = Some(format!("udev-{action}"));
-            inner.ff_node = None;
-            inner.attr_cache.retain(|(p, _), _| p != &sys_path);
-            inner.caps_cache.remove(&sys_path);
-        }
-        let w = worker.clone();
-        let p = sys_path.clone();
-        let applied = op
-            .blocking(move |op| {
-                let values = w.active_values(&op.env)?;
-                w.apply_settings(op, &values, Some(&p), false, &[], true)
-            })
-            .await
-            .unwrap_or(false);
-        let ev_log = op
-            .transition("profile_apply", if applied { "True" } else { "False" })
-            .with(Key::Source, action.as_str())
-            .with(Key::Outcome, if applied { "confirmed" } else { "deferred" })
-            .baseline();
-        if applied {
-            ev_log.log();
-        } else {
-            ev_log.warning().log();
-        }
-        worker.lock().drift_interval = DRIFT_INTERVAL;
-        let w = worker.clone();
-        let _ = op
-            .blocking(move |op| {
-                w.emit_device_status(&op.env);
-                Ok(())
-            })
-            .await;
+        };
+        let sys_path = op.env.root.path(&format!("sys{}", event.path));
+        let result = match event.action.as_str() {
+            "remove" | "unbind" => device_removed(&op, &worker, sys_path).await,
+            action @ ("add" | "bind" | "change") => {
+                device_added(&op, &worker, sys_path, action).await
+            }
+            _ => Ok(()),
+        };
+        handled(&op, result);
     }
+}
+
+/// One failed event (a settings read) must not end the watch.
+#[cfg(any(target_os = "linux", test))]
+fn handled(op: &Op, result: Result<(), Error>) {
+    if let Err(exc) = result
+        && ![STOPPED, PAUSED].contains(&exc.name())
+    {
+        op.event("hotplug_event_failed")
+            .warning()
+            .error(&exc)
+            .repeat()
+            .log();
+    }
+}
+
+/// After lost events: one of them may have been the pad's bind.
+#[cfg(any(target_os = "linux", test))]
+async fn device_rescan(op: &Op, worker: &Worker) -> Result<(), Error> {
+    let w = worker.clone();
+    let found = op.blocking(move |op| {
+        w.lock().go_s_seen = None; // a rebind runs the driver's setup again
+        Ok(w.get_device_path(&op.env.root))
+    });
+    match found.await? {
+        Some(path) => device_added(op, worker, path, "bind").await,
+        None => Ok(()),
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+async fn device_removed(op: &Op, worker: &Worker, sys_path: PathBuf) -> Result<(), Error> {
+    {
+        let mut inner = worker.lock();
+        if inner
+            .go_s_seen
+            .as_ref()
+            .is_some_and(|(p, _)| p == &sys_path)
+        {
+            inner.go_s_seen = None; // a rebind on the same path runs the driver's setup again
+        }
+        if inner.device_path.as_ref() != Some(&sys_path) {
+            return Ok(());
+        }
+    }
+    let w = worker.clone();
+    op.blocking(move |op| {
+        // A rebind can deliver the removal after the pad is back: trust sysfs, not the order of events.
+        if !w.hw.attr_exists(&sys_path.join(SIGNATURE_ATTR)) {
+            w.lock().forget_device();
+            w.emit_device_status(&op.env);
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[cfg(any(target_os = "linux", test))]
+async fn device_added(
+    op: &Op,
+    worker: &Worker,
+    sys_path: PathBuf,
+    action: &str,
+) -> Result<(), Error> {
+    // Only "add" and "bind" can race the driver's probe; waiting for another device's "change" would hold up the rest.
+    let mut tries = if action == "change" { 0 } else { 10 };
+    loop {
+        let (w, p) = (worker.clone(), sys_path.clone());
+        let present = op.blocking(move |op| {
+            Ok(match w.is_go_s(&op.env.root) {
+                true => w.hw.discover_go_s(&op.env.root).as_ref() == Some(&p),
+                false => w.hw.attr_exists(&p.join(SIGNATURE_ATTR)),
+            })
+        });
+        if present.await? {
+            break;
+        }
+        if tries == 0 {
+            return Ok(());
+        }
+        tries -= 1;
+        op.sleep(Duration::from_millis(100)).await?;
+    }
+    op.check()?;
+    op.event("hotplug")
+        .with(Key::Source, action)
+        .with(Key::Supported, true)
+        .log();
+    {
+        // Also a "change" of the pad in use: its firmware may have been reset.
+        let mut inner = worker.lock();
+        inner.device_path = Some(sys_path.clone());
+        inner.discovery_method = Some(format!("udev-{action}"));
+        inner.ff_node = None;
+        inner.attr_cache.retain(|(p, _), _| p != &sys_path);
+        inner.caps_cache.remove(&sys_path);
+    }
+    let w = worker.clone();
+    let (applied, _) = op
+        .blocking(move |op| w.apply_active(op, Some(&sys_path)))
+        .await?;
+    let ev = op
+        .transition("profile_apply", if applied { "True" } else { "False" })
+        .with(Key::Source, action)
+        .with(Key::Outcome, if applied { "confirmed" } else { "deferred" })
+        .baseline();
+    if applied {
+        ev.log();
+    } else {
+        ev.warning().log();
+    }
+    worker.lock().drift_interval = DRIFT_INTERVAL;
+    let w = worker.clone();
+    op.blocking(move |op| {
+        w.emit_device_status(&op.env);
+        Ok(())
+    })
+    .await
 }
 
 impl Module for Vibration {
@@ -1796,13 +1823,7 @@ impl Module for Vibration {
                 inner.setup_error = None;
             }
             let w = worker.clone();
-            let confirmed = match op
-                .blocking(move |op| {
-                    let values = w.active_values(&op.env)?;
-                    w.apply_settings(op, &values, None, false, &[], true)
-                })
-                .await
-            {
+            let confirmed = match op.blocking(move |op| Ok(w.apply_active(op, None)?.0)).await {
                 Ok(c) => c,
                 Err(exc) => {
                     worker.lock().setup_error = Some(shown(&exc));
@@ -1828,9 +1849,17 @@ impl Module for Vibration {
                 let w = worker.clone();
                 mons.push(op.monitor(move |op| drift_loop(op, w)));
                 #[cfg(target_os = "linux")]
-                {
-                    let w = worker.clone();
-                    mons.push(op.monitor(move |op| hotplug_loop(op, w)));
+                match crate::core::uevent::Uevents::open() {
+                    Ok(events) => {
+                        let w = worker.clone();
+                        let next: NextEvent = Arc::new(move |wait| events.next(wait));
+                        mons.push(op.monitor(move |op| hotplug_loop(op, w, next)));
+                    }
+                    Err(exc) => op
+                        .event("hotplug_unavailable")
+                        .warning()
+                        .error(&exc.into())
+                        .log(),
                 }
             }
             Ok(())

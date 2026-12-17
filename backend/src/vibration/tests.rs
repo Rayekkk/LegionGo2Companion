@@ -24,6 +24,7 @@ struct FakeState {
     drop_writes: bool,
     writes: Vec<(String, String)>,
     go_s_frames: Vec<[u8; GO_S_FRAME_SIZE]>,
+    go_s_fails: usize,
     hhd: bool,
     ff_node: Option<PathBuf>,
     rumble_calls: Vec<(u16, u16)>,
@@ -135,7 +136,12 @@ impl VibeHw for FakeHw {
         _dev_num: &str,
         frame: &[u8; GO_S_FRAME_SIZE],
     ) -> Result<bool, Error> {
-        self.state.lock().unwrap().go_s_frames.push(*frame);
+        let mut st = self.state.lock().unwrap();
+        if st.go_s_fails > 0 {
+            st.go_s_fails -= 1;
+            return Ok(false);
+        }
+        st.go_s_frames.push(*frame);
         Ok(true)
     }
 
@@ -291,7 +297,11 @@ fn heartbeat_without_app_or_profile_change_never_writes_even_when_unconfirmed() 
         rig.hw.lock().unwrap().writes.clear();
 
         // Pad stops accepting writes and last_applied_values is cleared (e.g. sleeping pad).
-        rig.hw.lock().unwrap().drop_writes = true;
+        {
+            let mut hw = rig.hw.lock().unwrap();
+            hw.drop_writes = true;
+            hw.attrs.insert("rumble_intensity".into(), "off".into()); // so that an apply would write
+        }
         rig.module.worker().lock().last_applied_values = None;
 
         // 5 heartbeats for the same app must ONLY renew the lease: zero hardware writes.
@@ -569,4 +579,437 @@ fn drift_loop_survives_controller_maintenance_pause() {
             .unwrap();
         assert_eq!(res.unwrap_err().name(), STOPPED);
     });
+}
+
+fn event(action: &str, path: &str) -> std::io::Result<Option<Uevent>> {
+    let text = format!("{action}@{path}\0ACTION={action}\0SUBSYSTEM=hid\0");
+    Ok(Uevent::parse(text.as_bytes()))
+}
+
+const PAD: &str = "/devices/usb1/0003:17EF:61EB.0001";
+
+impl Rig {
+    /// The pad where an event says it is.
+    fn at_pad(self) -> Self {
+        let dir = self.env.root.path(&format!("sys{PAD}"));
+        self.hw.lock().unwrap().dev_dir = Some(dir);
+        self
+    }
+
+    /// Run the watch over these events; it is stopped when it asks for one more, so it outlived them.
+    async fn hotplug(&self, events: Vec<std::io::Result<Option<Uevent>>>) {
+        let (op, stop) = self.op(Kind::Work);
+        let queue = Mutex::new(std::collections::VecDeque::from(events));
+        let next: NextEvent = Arc::new(move |_| {
+            queue.lock().unwrap().pop_front().unwrap_or_else(|| {
+                stop.request();
+                Ok(None)
+            })
+        });
+        let end = hotplug_loop(op, self.module.worker(), next).await;
+        assert_eq!(end.unwrap_err().name(), STOPPED);
+    }
+
+    fn logged(&self, action: &str) -> usize {
+        self.env
+            .diag
+            .records()
+            .iter()
+            .filter(|r| r["event"] == json!(action))
+            .count()
+    }
+}
+
+/// Run the periodic check for this long.
+async fn drift_for(rig: &Rig, seconds: u64) {
+    let (op, stop) = rig.op(Kind::Work);
+    let task = tokio::task::spawn_local(drift_loop(op, rig.module.worker()));
+    tokio::time::sleep(Duration::from_secs(seconds)).await;
+    stop.request();
+    assert_eq!(task.await.unwrap().unwrap_err().name(), STOPPED);
+}
+
+#[test]
+fn go_s_sends_a_failed_setting_again_with_back_off_and_nothing_after_it_arrived() {
+    run(async {
+        let rig = Rig::go_s();
+        rig.call("vibe_set_intensity", vec![json!(3), json!("0"), json!("0")])
+            .await;
+        rig.hw.lock().unwrap().go_s_frames.clear();
+        drift_for(&rig, 3600).await;
+        assert!(rig.hw.lock().unwrap().go_s_frames.is_empty());
+
+        // Refused now and at the next two tries, 30 and 60 s later; the third, 120 s later, arrives.
+        let args = vec![json!("250900"), json!(true), json!("Game")];
+        rig.call("vibe_set_profile_overwrite", args).await;
+        rig.hw.lock().unwrap().go_s_frames.clear();
+        rig.hw.lock().unwrap().go_s_fails = 3;
+        let answer = rig.call("vibe_set_active_app", vec![json!("250900")]).await;
+        assert_eq!(answer["error"], json!(NOT_CONFIRMED));
+        let (op, stop) = rig.op(Kind::Work);
+        let task = tokio::task::spawn_local(drift_loop(op, rig.module.worker()));
+        let left = || rig.hw.lock().unwrap().go_s_fails;
+        tokio::time::sleep(Duration::from_secs(25)).await;
+        assert_eq!(left(), 2);
+        tokio::time::sleep(Duration::from_secs(15)).await;
+        assert_eq!(left(), 1);
+        tokio::time::sleep(Duration::from_secs(40)).await;
+        assert_eq!(left(), 1);
+        tokio::time::sleep(Duration::from_secs(25)).await;
+        assert_eq!(left(), 0);
+        assert!(rig.hw.lock().unwrap().go_s_frames.is_empty());
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        stop.request();
+        assert!(task.await.unwrap().is_err());
+        let frames = rig.hw.lock().unwrap().go_s_frames.clone();
+        assert_eq!(frames.len(), 1, "one frame arrived and none after it");
+        assert_eq!(&frames[0][..2], &[0x08, 0x01]);
+    });
+}
+
+#[test]
+fn an_untouched_go_s_never_gets_a_frame() {
+    run(async {
+        let rig = Rig::go_s();
+        let worker = rig.module.worker();
+        let start = worker.apply_active(&rig.op(Kind::Start).0, None);
+        assert!(start.unwrap().0);
+        rig.call("vibe_set_active_app", vec![json!("250900")]).await;
+        rig.hotplug(vec![event("bind", PAD)]).await;
+        drift_for(&rig, 3600).await;
+        assert!(rig.hw.lock().unwrap().go_s_frames.is_empty());
+    });
+}
+
+/// After a restart only what was changed here is sent, and never while hhd owns the controller.
+#[test]
+fn a_restarted_go_s_gets_only_the_settings_changed_here() {
+    run(async {
+        let rig = Rig::go_s();
+        let args = vec![json!(false), json!("0"), json!("0")];
+        let answer = rig.call("vibe_set_touchpad_enabled", args).await;
+        assert_eq!(answer["ok"], json!(true), "{answer}");
+        let sent = std::mem::take(&mut rig.hw.lock().unwrap().go_s_frames);
+        let again = Vibration::with_hw(rig.module.hw.clone()).worker();
+        rig.hw.lock().unwrap().hhd = true;
+        let start = || again.apply_active(&rig.op(Kind::Start).0, None).unwrap().0;
+        assert!(!start());
+        assert!(rig.hw.lock().unwrap().go_s_frames.is_empty());
+        rig.hw.lock().unwrap().hhd = false;
+        assert!(start());
+        assert_eq!(rig.hw.lock().unwrap().go_s_frames, sent);
+        assert_eq!(&sent[0][..3], &[0x08, 0x03, 0x00]);
+        assert_eq!(sent.len(), 1);
+    });
+}
+
+#[test]
+fn a_stop_ends_a_check_before_the_next_attribute() {
+    run(async {
+        let rig = Rig::go2();
+        let worker = rig.module.worker();
+        assert!(worker.check_profile(&rig.op(Kind::Work).0).unwrap());
+        rig.hw.lock().unwrap().writes.clear();
+        let (op, stop) = rig.op(Kind::Work);
+        stop.request();
+        let applied = worker.apply_settings(&op, &Profile::default(), None, true, &[], true);
+        assert!(!applied.unwrap_or(false));
+        assert!(rig.writes().is_empty());
+    });
+}
+
+#[test]
+fn a_full_profile_list_takes_edits_but_no_new_game() {
+    run(async {
+        let rig = Rig::go2();
+        let worker = rig.module.worker();
+        let mut profiles = worker.load_profiles(&rig.env).unwrap();
+        let entry = |_| ProfileEntry {
+            overwrite: true,
+            settings: Profile::default(),
+            name: None,
+        };
+        for id in 1..=MAX_GAME_PROFILES {
+            profiles.insert(id.to_string(), entry(id));
+        }
+        worker.save_profiles(&rig.env, &profiles).unwrap();
+        let count = worker.load_profiles(&rig.env).unwrap().len();
+        assert!(count >= MAX_GAME_PROFILES);
+        let overwrite = |id: &str| vec![json!(id), json!(true), json!("Game")];
+        let answer = rig
+            .call("vibe_set_profile_overwrite", overwrite("999999"))
+            .await;
+        let limit = "The vibration profile limit has been reached.";
+        assert_eq!(answer["error"], json!(limit));
+        rig.call("vibe_set_active_app", vec![json!("7")]).await;
+        let edit = vec![json!(3), json!("7"), json!("7")];
+        let answer = rig.call("vibe_set_intensity", edit).await;
+        assert_eq!(answer["ok"], json!(true), "{answer}");
+        let after = worker.load_profiles(&rig.env).unwrap();
+        assert_eq!((after.len(), after["7"].settings.level), (count, 3));
+    });
+}
+
+#[test]
+fn a_go_s_that_just_appeared_gets_its_settings_after_the_drivers_setup() {
+    run(async {
+        let rig = Rig::go_s();
+        let answer = rig
+            .call("vibe_set_intensity", vec![json!(3), json!("0"), json!("0")])
+            .await;
+        assert_eq!(answer["ok"], json!(true));
+        assert_eq!(rig.env.clock.now(), Duration::from_secs(1000) + GO_S_SETTLE);
+        // Known by now: no second wait.
+        rig.call("vibe_set_intensity", vec![json!(2), json!("0"), json!("0")])
+            .await;
+        assert_eq!(rig.env.clock.now(), Duration::from_secs(1000) + GO_S_SETTLE);
+
+        // A stop during the wait sends nothing.
+        rig.module.worker().lock().go_s_seen = None;
+        rig.hw.lock().unwrap().go_s_frames.clear();
+        let (op, stop) = rig.op(Kind::Work);
+        stop.request();
+        let worker = rig.module.worker();
+        let sent = worker.apply_settings(&op, &Profile::default(), None, false, &[], true);
+        assert!(!sent.unwrap_or(false));
+        assert!(rig.hw.lock().unwrap().go_s_frames.is_empty());
+    });
+}
+
+#[test]
+fn the_check_of_a_silent_pad_backs_off_and_an_app_change_starts_it_over() {
+    run(async {
+        let rig = Rig::go2();
+        let worker = rig.module.worker();
+        rig.hw.lock().unwrap().fail_reads = true;
+        let mut intervals = Vec::new();
+        for _ in 0..5 {
+            assert!(!worker.check_profile(&rig.op(Kind::Work).0).unwrap());
+            intervals.push(worker.lock().drift_interval.as_secs());
+        }
+        assert_eq!(intervals, [60, 120, 240, 300, 300]);
+        // A report of the same app leaves it alone; another app's does not wait five minutes.
+        rig.call("vibe_set_active_app", vec![json!("0")]).await;
+        assert_eq!(worker.lock().drift_interval.as_secs(), 300);
+        rig.call("vibe_set_active_app", vec![json!("250900")]).await;
+        assert_eq!(worker.lock().drift_interval, DRIFT_INTERVAL);
+
+        worker.check_profile(&rig.op(Kind::Work).0).unwrap();
+        let args = vec![json!("250900"), json!(true), json!("Game")];
+        rig.call("vibe_set_profile_overwrite", args).await;
+        assert_eq!(worker.lock().drift_interval, DRIFT_INTERVAL);
+
+        rig.hw.lock().unwrap().fail_reads = false;
+        assert!(worker.check_profile(&rig.op(Kind::Work).0).unwrap());
+        assert_eq!(worker.lock().drift_interval, DRIFT_INTERVAL);
+    });
+}
+
+#[test]
+fn the_profile_is_read_under_the_lock_an_edit_holds() {
+    run(async {
+        let rig = Rig::go2();
+        rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+        let worker = rig.module.worker();
+        let (w, held) = (worker.clone(), worker.settings_guard());
+        let op = rig.op(Kind::Work).0;
+        let pass = std::thread::spawn(move || w.apply_active(&op, None).unwrap().1);
+        std::thread::sleep(Duration::from_millis(50)); // only makes a wrong order show
+        let mut profiles = worker.load_profiles(&rig.env).unwrap();
+        profiles.get_mut("0").unwrap().settings.level = 3;
+        worker.save_profiles(&rig.env, &profiles).unwrap();
+        drop(held);
+        assert_eq!(pass.join().unwrap().level, 3);
+        rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+    });
+}
+
+#[test]
+fn a_pad_that_comes_back_gets_its_profile_and_the_panel_its_status() {
+    run(async {
+        let mut rig = Rig::go2().at_pad();
+        let sent: Arc<Mutex<Vec<String>>> = Arc::default();
+        let events = sent.clone();
+        rig.env.emit = Arc::new(move |name, _| events.lock().unwrap().push(name.to_owned()));
+        let worker = rig.module.worker();
+        worker.lock().drift_interval = DRIFT_MAX_INTERVAL;
+        rig.hotplug(vec![Ok(None), event("bind", PAD)]).await;
+        assert_eq!(rig.hw.lock().unwrap().attrs["rumble_intensity"], "medium");
+        assert_eq!(worker.lock().discovery_method.as_deref(), Some("udev-bind"));
+        assert_eq!(worker.lock().drift_interval, DRIFT_INTERVAL);
+        assert_eq!(sent.lock().unwrap().len(), 1);
+
+        // Another HID device, or a removal that arrives after the rebind, changes nothing.
+        let other = "/devices/usb1/0003:046D:C52B.0002";
+        rig.hotplug(vec![event("change", other), event("remove", PAD)])
+            .await;
+        assert!(worker.lock().device_path.is_some());
+        assert_eq!(sent.lock().unwrap().len(), 1);
+
+        rig.hw.lock().unwrap().dev_dir = None;
+        rig.hotplug(vec![event("remove", PAD)]).await;
+        assert!(worker.lock().device_path.is_none());
+        assert_eq!(sent.lock().unwrap().len(), 2);
+    });
+}
+
+#[test]
+fn lost_events_are_followed_by_one_look_for_the_pad() {
+    run(async {
+        let rig = Rig::go2().at_pad();
+        let lost = || Err(std::io::Error::other("no buffer space"));
+        rig.hotplug(vec![lost(), Ok(Some(Uevent::lost())), Ok(None)])
+            .await;
+        assert_eq!(rig.hw.lock().unwrap().attrs["rumble_intensity"], "medium");
+        assert_eq!(rig.logged("hotplug_read_failed"), 1);
+        assert_eq!(rig.logged("hotplug"), 1);
+
+        // The Go S: once too, however many reads failed.
+        let rig = Rig::go_s();
+        rig.call("vibe_set_intensity", vec![json!(3), json!("0"), json!("0")])
+            .await;
+        rig.hw.lock().unwrap().go_s_frames.clear();
+        rig.hotplug(vec![lost(), lost(), lost(), Ok(None)]).await;
+        assert_eq!(rig.hw.lock().unwrap().go_s_frames.len(), 1);
+    });
+}
+
+#[test]
+fn a_failed_event_does_not_end_the_watch() {
+    run(async {
+        let rig = Rig::go2().at_pad();
+        let files = ["", ".last-good"].map(|end| format!("settings/vibration_settings.json{end}"));
+        for file in &files {
+            rig._scratch.write(file, "{broken"); // the settings are lost
+        }
+        rig.hotplug(vec![event("bind", PAD)]).await;
+        assert_eq!(rig.logged("hotplug_event_failed"), 1);
+        assert!(rig.writes().is_empty());
+        for file in &files {
+            std::fs::remove_file(rig._scratch.0.join(file)).unwrap();
+        }
+        rig.hotplug(vec![event("bind", PAD)]).await;
+        assert!(!rig.writes().is_empty());
+    });
+}
+
+#[test]
+fn a_rebound_go_s_waits_for_the_drivers_setup_again() {
+    run(async {
+        let rig = Rig::go_s();
+        let dir = rig.env.root.path(&format!("sys{PAD}"));
+        rig.hw.lock().unwrap().go_s_dir = Some(dir);
+        rig.call("vibe_set_intensity", vec![json!(3), json!("0"), json!("0")])
+            .await;
+        let before = rig.env.clock.now();
+        rig.hotplug(vec![event("unbind", PAD), event("bind", PAD)])
+            .await;
+        assert_eq!(rig.env.clock.now() - before, GO_S_SETTLE);
+        let frames = rig.hw.lock().unwrap().go_s_frames.clone();
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0], frames[1]);
+    });
+}
+
+#[test]
+fn a_wake_writes_only_what_the_pad_lost() {
+    run(async {
+        let rig = Rig::go2();
+        rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+        {
+            let mut hw = rig.hw.lock().unwrap();
+            hw.writes.clear();
+            hw.attrs.insert("rumble_intensity".into(), "off".into());
+        }
+        let op = rig.op(Kind::Work).0;
+        let answer = run_reapply(&op, &rig.module.worker()).await.unwrap();
+        assert_eq!(answer["ok"], json!(true));
+        assert_eq!(rig.writes(), [("rumble_intensity".into(), "medium".into())]);
+        rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+    });
+}
+
+#[cfg(unix)]
+mod real_files {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn the_pad_is_found_under_the_path_the_kernel_reports() {
+        let scratch = Scratch::go2();
+        scratch.write(&format!("sys{PAD}/rumble_intensity"), "low\n");
+        scratch.write("sys/devices/usb1/0003:046D:C52B.0002/name", "mouse\n");
+        let bus = scratch.0.join("sys/bus/hid/devices");
+        std::fs::create_dir_all(&bus).unwrap();
+        for name in ["0003:17EF:61EB.0001", "0003:046D:C52B.0002"] {
+            let device = std::path::Path::new("../../../devices/usb1").join(name);
+            symlink(device, bus.join(name)).unwrap();
+        }
+        let found = RealHw.discover_go2(&scratch.root()).unwrap();
+        let reported = scratch.root().path(&format!("sys{PAD}"));
+        assert_eq!(found, (std::fs::canonicalize(&reported).unwrap(), "pyudev"));
+        assert_eq!(found.0, reported);
+    }
+
+    /// The Go S as its driver shows it.
+    fn go_s() -> (Scratch, PathBuf) {
+        let scratch = Scratch::new();
+        let hid = "sys/devices/usb3/0003:1A86:E310.0003";
+        scratch.write(&format!("{hid}/touchpad/linux_mode"), "auto\n");
+        std::fs::write(
+            scratch.0.join(hid).join("report_descriptor"),
+            GO_S_USAGE_PAGE,
+        )
+        .unwrap();
+        scratch.write(&format!("{hid}/hidraw/hidraw4/dev"), "240:4\n");
+        let led = Path::new(GO_S_LED_REL).file_name().unwrap();
+        let leds = scratch.0.join(hid).join("leds").join(led);
+        std::fs::create_dir_all(&leds).unwrap();
+        let link = scratch.0.join(GO_S_LED_REL);
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        symlink(&leds, link).unwrap();
+        let driver = scratch.0.join("sys/bus/hid/drivers").join(GO_S_DRIVER);
+        std::fs::create_dir_all(&driver).unwrap();
+        symlink(driver, scratch.0.join(hid).join("driver")).unwrap();
+        let hid = std::fs::canonicalize(scratch.0.join(hid)).unwrap();
+        (scratch, hid)
+    }
+
+    #[test]
+    fn the_go_s_interface_needs_every_mark_of_its_driver() {
+        let (scratch, hid) = go_s();
+        let root = scratch.root();
+        assert_eq!(RealHw.discover_go_s(&root), Some(hid.clone()));
+        let node = root.path("dev/hidraw4");
+        assert_eq!(
+            RealHw.go_s_hidraw(&root, &hid),
+            Some((node, "240:4".into()))
+        );
+
+        std::fs::create_dir(hid.join("hidraw/hidraw5")).unwrap();
+        assert_eq!(RealHw.go_s_hidraw(&root, &hid), None, "which of the two?");
+
+        std::fs::write(hid.join("report_descriptor"), [0x05, 0x01]).unwrap();
+        assert_eq!(RealHw.discover_go_s(&root), None);
+        std::fs::write(hid.join("report_descriptor"), GO_S_USAGE_PAGE).unwrap();
+        std::fs::remove_file(hid.join("touchpad/linux_mode")).unwrap();
+        assert_eq!(RealHw.discover_go_s(&root), None);
+    }
+
+    #[test]
+    fn a_go_s_frame_goes_only_to_the_device_node_that_was_found() {
+        let scratch = Scratch::new();
+        scratch.write("dev/hidraw4", "");
+        let file = scratch.0.join("dev/hidraw4");
+        let frame = [0; GO_S_FRAME_SIZE];
+        assert!(!RealHw.go_s_send(&file, "240:4", &frame).unwrap());
+        assert_eq!(scratch.read("dev/hidraw4"), "");
+        // A character device of another number, and a link to one.
+        let null = Path::new("/dev/null");
+        assert!(!RealHw.go_s_send(null, "240:4", &frame).unwrap());
+        assert!(RealHw.go_s_send(null, "1:3", &frame).unwrap());
+        let link = scratch.0.join("dev/link");
+        symlink(null, &link).unwrap();
+        assert!(RealHw.go_s_send(&link, "1:3", &frame).is_err());
+    }
 }
