@@ -129,6 +129,7 @@ QtObject {
         if((page==="overview" || page==="tdp" || page==="controller") && canRead("set_panel_active") && now()-panelLeaseAt>=30) { panelLeaseAt=now();issue("set_panel_active",[true]); }
     }
     function refreshNow() {
+        error="";
         overviewDetailsAt=-1000;
         networkDetailsAt=-1000;
         controllerDetailsAt=-1000;
@@ -136,6 +137,7 @@ QtObject {
     }
     function navigate() {
         generation++;
+        error="";
         // Leaving the TDP page can destroy the page that set this, so it is cleared here.
         editApp = "";
         if(page === "overview") { overviewDetailsAt=-1000;networkDetailsAt=-1000; }

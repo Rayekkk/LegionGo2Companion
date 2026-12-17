@@ -54,6 +54,10 @@ ColumnLayout {
         if(dirty) { pendingScope=value; discardDialog.open(); } else { scope=value; load(); }
     }
     property string pendingScope:"global"
+    function scopeIndex() { return scopes.findIndex(s=>s.id===scope); }
+    readonly property string draftNotice:!dirty?"":[
+        Number(settings.revision)!==revision?"Settings changed in Decky or another window. Your draft is preserved; reload before saving.":"",
+        !scopeAvailable?"TDP curve assignments changed. Your draft is preserved. Discard it to return to the global curve.":""].filter(Boolean).join("\n")
     function save() { if(availableScope()) backend.mutate("fan_save_curve",[scope,clone(draft),revision]); }
     function changeUnit(value) {
         unitExpectedRevision=Number(settings.revision);
@@ -127,7 +131,10 @@ ColumnLayout {
             ColumnLayout {
                 Layout.fillWidth:true; Layout.minimumWidth:0; spacing:6
                 Label { textFormat:Text.PlainText; text:"Curve"; color:theme.muted; font.pixelSize:theme.fontSmall }
-                UiComboBox { objectName:"fanScope"; Layout.fillWidth:true; Layout.minimumWidth:0; model:panel.scopes; textRole:"label"; valueRole:"id"; currentIndex:panel.scopes.findIndex(s=>s.id===panel.scope); onActivated:panel.switchScope(currentValue); enabled:panel.editable; Accessible.name:"Curve" }
+                UiComboBox { objectName:"fanScope"; Layout.fillWidth:true; Layout.minimumWidth:0; model:panel.scopes; textRole:"label"; valueRole:"id"; currentIndex:panel.scopeIndex()
+                    // The list keeps naming the curve being edited while the discard question is open or was refused.
+                    onActivated: { panel.switchScope(currentValue); currentIndex=Qt.binding(panel.scopeIndex); }
+                    enabled:panel.editable; Accessible.name:"Curve" }
             }
             ColumnLayout {
                 Layout.fillWidth:true; Layout.minimumWidth:0; spacing:6
@@ -158,8 +165,7 @@ ColumnLayout {
             Label { textFormat:Text.PlainText; text:"Speed unit"; color:theme.muted }
             UiOptions { objectName:"fanUnits"; Layout.fillWidth:true; choices:[{id:"rpm",label:"RPM"},{id:"percent",label:"Percent"}]; value:panel.unit; enabled:panel.editable; onSelected:function(value){panel.changeUnit(value);} Accessible.name:"Speed unit" }
         }
-        Label { textFormat:Text.PlainText; visible:panel.dirty && Number(settings.revision)!==panel.revision; text:"Settings changed in Decky or another window. Your draft is preserved; reload before saving."; color:theme.warning; wrapMode:Text.WordWrap; Layout.fillWidth:true }
-        Label { textFormat:Text.PlainText; visible:panel.dirty && !panel.scopeAvailable; text:"TDP curve assignments changed. Your draft is preserved. Discard it to return to the global curve."; color:theme.warning; wrapMode:Text.WordWrap; Layout.fillWidth:true }
+        Label { textFormat:Text.PlainText; visible:text.length>0; text:panel.draftNotice; color:theme.warning; wrapMode:Text.WordWrap; Layout.fillWidth:true }
         Flow {
             Layout.fillWidth:true; spacing:10
             // An unchanged curve can still be saved to confirm a review or to give an inheriting preset its own curve.
@@ -178,7 +184,8 @@ ColumnLayout {
             note:"Each Companion TDP preset can have its own curve (not Steam's Performance setting). Others use the global curve."
             onEdited:function(value) { backend.mutate("fan_save_assignment_mode",[value,Number(settings.revision)]); } }
     }
-    UiConfirm { id:discardDialog; objectName:"fanDiscardDialog"; title:"Discard unsaved changes?"; text:"Your changes to this curve haven't been applied."; okText:"Discard"
+    UiConfirm { id:discardDialog; objectName:"fanDiscardDialog"; parent:fullscreen.visible?fullscreen.contentItem:panel
+        title:"Discard unsaved changes?"; text:"Your changes to this curve haven't been applied."; okText:"Discard"
         onAccepted: { panel.dirty=false; panel.scope=panel.pendingScope; panel.load(); } }
     ApplicationWindow {
         objectName:"fanFullscreen"
@@ -193,7 +200,9 @@ ColumnLayout {
             RowLayout {
                 Layout.fillWidth:true
                 Label { textFormat:Text.PlainText; text:"Fan curve editor"; color:theme.text; font.pixelSize:24; font.weight:Font.DemiBold; Layout.fillWidth:true; Layout.minimumWidth:0; wrapMode:Text.WordWrap }
-                UiComboBox { model:panel.scopes; textRole:"label"; valueRole:"id"; currentIndex:panel.scopes.findIndex(s=>s.id===panel.scope); onActivated:panel.switchScope(currentValue) }
+                UiComboBox { objectName:"editorScope"; model:panel.scopes; textRole:"label"; valueRole:"id"; currentIndex:panel.scopeIndex()
+                    // The list keeps naming the curve being edited while the discard question is open or was refused.
+                    onActivated: { panel.switchScope(currentValue); currentIndex=Qt.binding(panel.scopeIndex); } }
                 UiButton { text:"Back to Fan Control"; onClicked:fullscreen.close() }
             }
             CurveGraph {
@@ -204,6 +213,7 @@ ColumnLayout {
                 onEdited:function(points) { panel.draft=points; panel.dirty=true; }
             }
             Label { textFormat:Text.PlainText; text:"Drag a point, or select it and use the buttons. The 100°C point can't go below "+panel.speed(limits.last_min_rpm || 2000)+"."; color:theme.muted; font.pixelSize:theme.fontSmall; Layout.fillWidth:true; wrapMode:Text.WordWrap }
+            Label { objectName:"editorNotice"; textFormat:Text.PlainText; visible:text.length>0; text:backend.error || panel.draftNotice; color:theme.warning; wrapMode:Text.WordWrap; Layout.fillWidth:true }
             // Touch first: every edit the keyboard can do has a 48 px button.
             Flow {
                 objectName:"fanEditorBar"; Layout.fillWidth:true; spacing:10

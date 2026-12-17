@@ -292,6 +292,52 @@ TestCase {
         const slower=findChild(fan,"editorSlower");verify(slower.enabled && faster.enabled,"The 100 °C point speed is editable");
         slower.clicked();compare(fan.draft[7][0],100);compare(fan.draft[7][1],4700);
     }
+    function fanEditor() {
+        const curve=[[0,0],[45,1500],[55,2000],[65,2600],[75,3200],[85,3900],[95,4500],[100,4800]];
+        model.snapshots=Object.assign({},model.snapshots,{fan_get_state:{supported:true,ownership:{blocked:false},presets:["custom"],limits:{min_rpm:1500,max_rpm:4800},
+            settings:{revision:1,enabled:false,global_curve:curve,presets:{custom:curve},assign_tdp_presets:true,display_unit:"rpm"}}});
+        model.received={get_version:fake.clock,fan_get_state:fake.clock};
+        const fan=createTemporaryObject(fanFactory,this,{backend:model});verify(fan!==null);
+        const editor=findChild(fan,"fanFullscreen");verify(editor!==null);editor.show();tryCompare(editor,"visible",true);
+        findChild(fan,"editorNext").clicked();findChild(fan,"editorWarmer").clicked();verify(fan.dirty);
+        return {fan:fan,editor:editor};
+    }
+    function test_fullscreenEditorAsksAboutUnsavedChangesInItsOwnWindow() {
+        const page=fanEditor(),fan=page.fan,list=findChild(fan,"editorScope"),dialog=findChild(fan,"fanDiscardDialog");
+        list.currentIndex=1;list.activated(1);
+        tryCompare(dialog,"opened",true);
+        verify(dialog.contentItem.Window.window===page.editor,"not in the window behind the modal editor");
+        compare(list.currentIndex,0,"the list names the curve still being edited");
+        dialog.reject();tryCompare(dialog,"opened",false);
+        compare(fan.scope,"global");verify(fan.dirty);
+        list.currentIndex=1;list.activated(1);tryCompare(dialog,"opened",true);dialog.accept();
+        compare([fan.scope,fan.dirty,list.currentIndex],["custom",false,1]);
+        page.editor.close();tryCompare(page.editor,"visible",false);
+        fan.dirty=true;fan.switchScope("global");tryCompare(dialog,"opened",true);
+        verify(dialog.contentItem.Window.window!==page.editor,"without the editor it is on the page");
+        dialog.reject();
+    }
+    function test_fullscreenEditorSaysWhyNothingWasSaved() {
+        const page=fanEditor(),fan=page.fan,notice=findChild(fan,"editorNotice");
+        compare(notice.text,"");
+        findChild(fan,"editorSave").clicked();
+        compare(fake.calls[fake.calls.length-1].method,"fan_save_curve");
+        response(fake.calls.length-1,{},"The curve changed elsewhere.");
+        compare(notice.text,"The curve changed elsewhere.");
+        model.refreshNow();
+        const state=model.snapshots.fan_get_state;
+        model.snapshots=Object.assign({},model.snapshots,{fan_get_state:Object.assign({},state,{settings:Object.assign({},state.settings,{revision:2})})});
+        verify(notice.text.startsWith("Settings changed in Decky"),notice.text);
+        page.editor.close();
+    }
+    function test_theErrorMessageEndsWithTryAgainOrAnotherPage() {
+        for(const ends of [()=>model.refreshNow(),()=>{model.page="fan";}]) {
+            model.mutate("fan_save_unit",["rpm",1]);response(fake.calls.length-1,{},"Controller not connected.");
+            compare(model.error,"Controller not connected.");
+            ends();compare(model.error,"");
+        }
+        compare(fake.calls.filter(c=>c.method==="fan_save_unit").length,2,"the change itself is never sent again");
+    }
     function test_fanCannotBeTurnedOnWhileACurveDraftIsUnsaved() {
         const curve=[[0,0],[45,1500],[55,2000],[65,2600],[75,3200],[85,3900],[95,4500],[100,4800]];
         model.snapshots=Object.assign({},model.snapshots,{fan_get_state:{supported:true,ownership:{blocked:false},presets:[],

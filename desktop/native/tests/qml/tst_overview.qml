@@ -51,6 +51,17 @@ TestCase {
         fake.clock=10;view.tick=10;fake.connected=false;
         compare(findChild(view,"overviewTemperature").value,"—");
     }
+    function test_unknownBatteryProtectionIsNotShownAsOff() {
+        function readout(item) {
+            if(item.label==="Battery protection")return item;
+            for(const child of item.children || []) { const found=readout(child);if(found)return found; }
+            return null;
+        }
+        for(const [enabled,shown] of [[true,"On"],[false,"Off"],[null,"—"]]) {
+            fake.data=Object.assign({},fake.data,{battery_get_status:{capacity:78,charging_status:"Charging",enabled:enabled}});
+            compare(readout(view).value,shown);
+        }
+    }
     function test_overviewHasNoDuplicateQuickAccess() {
         compare(findChild(view,"overviewShortcut_fan"),null);
         compare(findChild(view,"overviewShortcut_wifi"),null);
