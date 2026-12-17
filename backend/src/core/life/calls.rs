@@ -166,9 +166,9 @@ impl Core {
         }
         if rpc == "wifi_set_band_policy"
             && answer.get("ok") == Some(&json!(true))
-            && slot.choice().update
+            && !slot.choice().resume.is_empty()
         {
-            // the user's new choice replaces the one an update is still bringing back
+            // the user's new choice replaces the one that still waits to be brought back
             self.choose(Name::Wifi, Choice::on()).await?;
         }
         Ok(answer)

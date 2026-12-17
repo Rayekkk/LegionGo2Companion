@@ -244,9 +244,11 @@ impl Core {
         }
         slot.starting.set(false);
         match &result {
-            Err(error) if !interrupted(error) && choice.update => {
-                // the module goes on without its choice; only what changed nothing is tried again
-                self.postpone_band(&choice, error)
+            Err(error) if !interrupted(error) && (choice.update || name == Name::Wifi) => {
+                // The module goes on without its choice, which waits; only what changed nothing is tried again. Without
+                // the module, a band policy that does not apply here could not even be turned off.
+                self.postpone_band(&choice, error);
+                result = Ok(());
             }
             Err(error) if !interrupted(error) => self.give_up(name, &choice, error).await,
             _ => {} // brought back, or kept for the next start

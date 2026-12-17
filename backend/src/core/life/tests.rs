@@ -512,6 +512,44 @@ mod band {
     }
 
     #[test]
+    fn a_policy_that_does_not_apply_now_does_not_keep_wifi_off() {
+        run(async {
+            let fakes = Fakes::new();
+            let resume = json!({"mode": "6ghz"});
+            fakes.save_choices(json!({"wifi": {"enabled": false, "resume": resume}}));
+            fakes.core.start().await;
+            refuse(&fakes, "unsupported_backend");
+            fakes.switch("wifi", true).await.unwrap();
+            seconds(1).await;
+            assert_eq!(fakes.status("wifi")["ready"], true);
+            assert_eq!(fakes.status("wifi")["enabled"], true);
+            assert_eq!(fakes.saved("wifi")["resume"], resume, "it waits");
+            fakes.module(Name::Wifi).works("restore");
+            seconds(20).await;
+            assert_eq!(fakes.saved("wifi"), json!({"enabled": true}));
+
+            // a choice of the user ends the wait
+            refuse(&fakes, "no_wifi");
+            fakes.save_choices(json!({"wifi": {"enabled": false, "resume": resume}}));
+            let fakes = fakes.restart();
+            fakes.core.start().await;
+            refuse(&fakes, "no_wifi");
+            fakes.switch("wifi", true).await.unwrap();
+            seconds(1).await;
+            let wifi = fakes.module(Name::Wifi);
+            wifi.on("wifi_set_band_policy", |_, _| async {
+                Ok(dk::rpc::ok(None))
+            });
+            let args = vec![json!("off"), json!(false)];
+            fakes.call("wifi_set_band_policy", args).await.unwrap();
+            assert_eq!(fakes.saved("wifi"), json!({"enabled": true}));
+            tries(&fakes);
+            seconds(600).await;
+            assert_eq!(tries(&fakes), 0);
+        });
+    }
+
+    #[test]
     fn an_uninstall_keeps_it_for_the_updated_plugin() {
         run(async {
             let fakes = started().await;
