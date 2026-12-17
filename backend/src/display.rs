@@ -33,13 +33,15 @@ const ABSENT_PROBE_MAX: Duration = Duration::from_secs(32);
 const CLEANUP_RETRY_MAX: Duration = Duration::from_secs(300);
 
 const EDID_BACKUP_REL: &str = "var/lib/legiongo2companion/edid-original.bin";
+/// Where 2.1.0 and earlier installed the display script; gamescope never reads it there.
+const LEGACY_SCRIPTS_REL: &str = "root/.config/gamescope/scripts";
 const SCRIPT_NAME: &str = "lenovo.legiongo2.oled.lua";
 const DEFAULT_SETTINGS_KEYS: [&str; 3] =
     ["edid_fix", "edid_write_pending", "edid_patched_identity"];
 
 /// Entry point for the unprivileged `display-io` helper process.
 pub fn io(args: &[String]) -> i32 {
-    edid::run_display_io(args)
+    edid::run_display_io(args, std::io::stdin())
 }
 
 #[derive(Clone, Debug)]
@@ -92,6 +94,14 @@ struct FileIdentity {
     inode: u64,
 }
 
+/// Whose gamescope scripts to look after.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ScriptUser {
+    config: PathBuf,
+    uid: u32,
+    gid: u32,
+}
+
 trait DisplayHw: Send + Sync {
     fn gamescope_running(&self, root: &Root) -> bool;
     fn display_candidates(&self, root: &Root) -> Vec<String>;
@@ -113,7 +123,9 @@ trait DisplayHw: Send + Sync {
         replacement: &[u8],
         expected_id: Option<FileIdentity>,
     ) -> Result<RewriteStatus, Error>;
-    fn script_io(&self, op: &str, base: &Path, leaf: &str, data: &[u8], uid: u32, gid: u32) -> i32;
+    /// The user gamescope runs as, else (Desktop Mode) the display's; `None`: not known yet.
+    fn script_user(&self, root: &Root, display: &str) -> Option<ScriptUser>;
+    fn script_io(&self, op: &str, user: &ScriptUser, leaf: &str, data: &[u8]) -> i32;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -375,7 +387,51 @@ impl DisplayHw for RealHw {
         })
     }
 
-    fn script_io(&self, op: &str, base: &Path, leaf: &str, data: &[u8], uid: u32, gid: u32) -> i32 {
+    fn script_user(&self, root: &Root, display: &str) -> Option<ScriptUser> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            use std::os::unix::fs::MetadataExt;
+            let account = |uid| {
+                nix::unistd::User::from_uid(nix::unistd::Uid::from_raw(uid))
+                    .ok()
+                    .flatten()
+            };
+            let gamescope = processes(root)
+                .find(|dir| read_text(&dir.join("comm"), 64).is_ok_and(|c| c == "gamescope-wl"));
+            let (uid, config) = match gamescope {
+                Some(process) => {
+                    let mut environ = Vec::new();
+                    std::fs::File::open(process.join("environ"))
+                        .ok()?
+                        .take(256 * 1024)
+                        .read_to_end(&mut environ)
+                        .ok()?;
+                    // The XDG specification ignores a relative value, and so does gamescope.
+                    let config = environ
+                        .split(|b| *b == 0)
+                        .filter_map(|entry| entry.strip_prefix(b"XDG_CONFIG_HOME="))
+                        .map(|value| PathBuf::from(std::ffi::OsStr::from_bytes(value)))
+                        .rfind(|path| path.is_absolute());
+                    (std::fs::metadata(process).ok()?.uid(), config)
+                }
+                None => (self.display_owner(root, display)?, None),
+            };
+            let account = account(uid)?;
+            Some(ScriptUser {
+                config: config.unwrap_or_else(|| account.dir.join(".config")),
+                uid,
+                gid: account.gid.as_raw(),
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (root, display);
+            None
+        }
+    }
+
+    fn script_io(&self, op: &str, user: &ScriptUser, leaf: &str, data: &[u8]) -> i32 {
         #[cfg(unix)]
         {
             let Ok(exe) = std::env::current_exe() else {
@@ -383,7 +439,7 @@ impl DisplayHw for RealHw {
             };
             let mut cmd = std::process::Command::new(exe);
             cmd.args(["display-io", op])
-                .arg(base)
+                .arg(&user.config)
                 .arg(leaf)
                 .current_dir("/")
                 .env_clear()
@@ -391,9 +447,9 @@ impl DisplayHw for RealHw {
                 .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null());
-            if nix::unistd::geteuid().is_root() && uid != 0 {
+            if nix::unistd::geteuid().is_root() && user.uid != 0 {
                 use std::os::unix::process::CommandExt;
-                cmd.uid(uid).gid(gid);
+                cmd.uid(user.uid).gid(user.gid);
             }
             let Ok(mut child) = cmd.spawn() else {
                 return 1;
@@ -417,7 +473,7 @@ impl DisplayHw for RealHw {
         }
         #[cfg(not(unix))]
         {
-            let _ = (op, base, leaf, data, uid, gid);
+            let _ = (op, user, leaf, data);
             1
         }
     }
@@ -507,6 +563,22 @@ impl Display {
             edid_lock: self.edid_lock.clone(),
         }
     }
+}
+
+/// A small regular file, never through a link; with `owner`, only that user's.
+fn read_script(path: &Path, owner: Option<u32>) -> Option<Vec<u8>> {
+    let mut file = RealHw::open_regular(path, false).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let uid = file.metadata().ok()?.uid();
+        if owner.is_some_and(|owner| owner != uid) {
+            return None;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = owner;
+    RealHw::read_capped(&mut file).ok()
 }
 
 #[derive(Clone)]
@@ -601,22 +673,30 @@ impl Worker {
 
     fn load_edid_backup(&self, env: &Env) -> Option<Vec<u8>> {
         let primary = Self::backup_path(env);
-        let read_valid = |p: &Path| {
+        // The copy of 2.3.0 and earlier lies in the settings folder, which Decky gives to the user: any owner will do.
+        let read_valid = |p: &Path, private: bool| {
             let mut file = RealHw::open_regular(p, false).ok()?;
             #[cfg(unix)]
-            {
+            if private {
                 use std::os::unix::fs::MetadataExt;
-                let meta = file.metadata().ok()?;
-                if meta.uid() != nix::unistd::geteuid().as_raw() {
+                let us = nix::unistd::geteuid().as_raw();
+                let dir = std::fs::symlink_metadata(p.parent()?).ok()?;
+                if !dir.is_dir()
+                    || dir.uid() != us
+                    || dir.mode() & 0o077 != 0
+                    || file.metadata().ok()?.uid() != us
+                {
                     return None;
                 }
             }
+            #[cfg(not(unix))]
+            let _ = private;
             let data = RealHw::read_capped(&mut file).ok()?;
             valid_edid(&data).then_some(data)
         };
-        let mut data = read_valid(&primary);
+        let mut data = read_valid(&primary, true);
         let old_path = Self::old_backup_path(env);
-        if let Some(old) = read_valid(&old_path) {
+        if let Some(old) = read_valid(&old_path, false) {
             if data.is_none() {
                 if self.save_edid_backup(env, &old) {
                     data = Some(old);
@@ -703,6 +783,29 @@ impl Worker {
         let raw = store.get("edid_patched_identity").ok()??;
         let obj = raw.as_object()?;
         Some((obj.get("device")?.as_u64()?, obj.get("inode")?.as_u64()?))
+    }
+
+    /// This start of the console; empty when it cannot be read.
+    fn boot_id(env: &Env) -> String {
+        read_text(&env.root.path("proc/sys/kernel/random/boot_id"), 64).unwrap_or_default()
+    }
+
+    /// The start in which the EDID was patched; `None`: not recorded (by 2.5.0 and earlier).
+    fn patched_boot(&self, env: &Env) -> Option<String> {
+        let store = self.lock().store(env);
+        let raw = store.get("edid_patched_identity").ok()??;
+        Some(raw.get("boot_id")?.as_str()?.to_owned())
+    }
+
+    /// Record which file holds our bytes, and since which start.
+    fn own(&self, env: &Env, id: FileIdentity) -> Result<(), Error> {
+        let identity = json!({
+            "device": id.device,
+            "inode": id.inode,
+            "boot_id": Self::boot_id(env),
+        });
+        let map = Map::from_iter([("edid_patched_identity".to_owned(), identity)]);
+        self.store_settings(env, map, true)
     }
 
     fn clear_pending(&self, op: &Op) -> bool {
@@ -835,94 +938,101 @@ impl Worker {
         if !matches!(status, "supported" | "absent") {
             return false;
         }
-        let Some(account) = op.env.account.as_ref() else {
-            return true;
+        match self.remove_old_scripts(op, status == "absent") {
+            Ok(None) => false, // gamescope's user is not known yet
+            Ok(Some(outcome)) => {
+                if outcome != "nothing to remove" {
+                    op.event("old_script_cleanup")
+                        .with(Key::Outcome, outcome)
+                        .log();
+                }
+                true
+            }
+            Err(exc) => {
+                op.event("old_script_cleanup_failed")
+                    .warning()
+                    .error(&exc)
+                    .repeat()
+                    .log();
+                // Each attempt starts a helper process as gamescope's user.
+                self.bump_cleanup_backoff(now);
+                false
+            }
+        }
+    }
+
+    /// Remove the display script 2.3.0 and earlier installed: what was done, or `None` to ask again.
+    /// `restore` (no native profile, SteamOS 3.8) puts back the user's own script that was kept as .backup; with the
+    /// native profile it would override SteamOS, so it stays where it is.
+    fn remove_old_scripts(&self, op: &Op, restore: bool) -> Result<Option<&'static str>, Error> {
+        let display = self.lock().display.clone();
+        let Some(user) = self.hw.script_user(&op.env.root, &display) else {
+            return Ok(None);
         };
-        let config_dir = account.home.join(".config");
-        let scripts_dir = config_dir.join("gamescope/scripts");
-        let installed = scripts_dir.join(SCRIPT_NAME);
-        let backup = scripts_dir.join(format!("{SCRIPT_NAME}.backup"));
-        let read_opt = |p: &Path| {
-            let mut file = RealHw::open_regular(p, false).ok()?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::MetadataExt;
-                let uid = file.metadata().ok()?.uid();
-                if uid != account.uid && uid != 0 {
-                    return None;
+        let scripts = user.config.join("gamescope/scripts");
+        let backup_name = format!("{SCRIPT_NAME}.backup");
+
+        let legacy = op.env.root.path(LEGACY_SCRIPTS_REL);
+        if legacy != scripts {
+            for leaf in [SCRIPT_NAME, &backup_name] {
+                let path = legacy.join(leaf);
+                if is_our_script(read_script(&path, None).as_deref()) {
+                    let _ = std::fs::remove_file(path);
                 }
             }
-            RealHw::read_capped(&mut file).ok()
+        }
+
+        let installed = scripts.join(SCRIPT_NAME);
+        // What the user does not own got there through a link or from someone else: not theirs, nor ours.
+        let read = |leaf: &str| read_script(&scripts.join(leaf), Some(user.uid));
+        let unlink = |leaf: &str, data: &[u8]| {
+            if read(leaf).as_deref() != Some(data) {
+                let text = "the file changed while it was being removed";
+                return Err(Error::os(Some(11), text));
+            }
+            match self.script_io(op, "unlink", &user, leaf, &[]) {
+                0 | 2 => Ok(()),
+                _ => Err(Error::os(Some(5), "could not remove the file")),
+            }
         };
-        let current = read_opt(&installed);
+
+        let current = read(SCRIPT_NAME);
         if current.is_none() && std::fs::symlink_metadata(&installed).is_ok() {
-            return true;
+            return Ok(Some("kept an unreadable display script"));
         }
-        if current.as_deref().is_some_and(|b| !is_our_script(Some(b))) {
-            return true;
+        if current.is_some() && !is_our_script(current.as_deref()) {
+            return Ok(Some("kept a third-party display script"));
         }
-        let mut saved = read_opt(&backup);
+        let mut saved = read(&backup_name);
         if is_our_script(saved.as_deref()) {
-            let code = self.hw.script_io(
-                "unlink",
-                &config_dir,
-                &format!("{SCRIPT_NAME}.backup"),
-                &[],
-                account.uid,
-                account.gid,
-            );
-            if !matches!(code, 0 | 2) {
-                self.bump_cleanup_backoff(now);
-                return false;
-            }
-            saved = None;
+            unlink(&backup_name, &saved.take().unwrap_or_default())?;
         }
-        if status == "absent"
-            && let Some(ref bytes) = saved
-        {
-            if self.hw.script_io(
-                "write",
-                &config_dir,
-                SCRIPT_NAME,
-                bytes,
-                account.uid,
-                account.gid,
-            ) != 0
-            {
-                self.bump_cleanup_backoff(now);
-                return false;
+        if restore && let Some(saved) = saved {
+            if self.script_io(op, "write", &user, SCRIPT_NAME, &saved) != 0 {
+                let text = "could not restore the previous display script";
+                return Err(Error::os(Some(5), text));
             }
-            let _ = self.hw.script_io(
-                "unlink",
-                &config_dir,
-                &format!("{SCRIPT_NAME}.backup"),
-                &[],
-                account.uid,
-                account.gid,
-            );
-            op.event("old_script_cleanup")
-                .with(Key::Outcome, "restored the previous display script")
-                .log();
-            return true;
+            unlink(&backup_name, &saved)?;
+            return Ok(Some("restored the previous display script"));
         }
-        if current.is_some() {
-            let code = self.hw.script_io(
-                "unlink",
-                &config_dir,
-                SCRIPT_NAME,
-                &[],
-                account.uid,
-                account.gid,
-            );
-            if !matches!(code, 0 | 2) {
-                self.bump_cleanup_backoff(now);
-                return false;
-            }
-            op.event("old_script_cleanup")
-                .with(Key::Outcome, "removed the old display script")
+        if let Some(current) = current {
+            unlink(SCRIPT_NAME, &current)?;
+            return Ok(Some("removed the old display script"));
+        }
+        Ok(Some("nothing to remove"))
+    }
+
+    fn script_io(&self, op: &Op, what: &str, user: &ScriptUser, leaf: &str, data: &[u8]) -> i32 {
+        let code = self.hw.script_io(what, user, leaf, data);
+        if !matches!(code, 0 | 2) {
+            op.event("script_io_failed")
+                .failure()
+                .with(Key::Operation, what)
+                .with(Key::Returncode, code)
+                .repeat()
                 .log();
         }
-        true
+        code
     }
 
     fn bump_cleanup_backoff(&self, now: Duration) {
@@ -1005,13 +1115,15 @@ impl Worker {
                         }
                         return RewriteStatusOrFail::Failed;
                     }
-                    let mut p = pending_val;
-                    p.as_object_mut()
-                        .unwrap()
-                        .insert("partial_sha256".into(), json!(dk::fs::sha256(&cur)));
-                    let mut map = Map::new();
-                    map.insert("edid_write_pending".into(), p);
-                    let _ = self.store_settings(&op.env, map, true);
+                    // The failed rollback wrote too: the proof is of what is in the file now.
+                    if let Ok((left, left_id)) = self.hw.read_edid_file(path)
+                        && left_id == id
+                    {
+                        let mut p = pending_val;
+                        p["partial_sha256"] = json!(dk::fs::sha256(&left));
+                        let map = Map::from_iter([("edid_write_pending".to_owned(), p)]);
+                        let _ = self.store_settings(&op.env, map, true);
+                    }
                 }
                 RewriteStatusOrFail::Failed
             }
@@ -1028,12 +1140,14 @@ impl Worker {
             self.lock().edid_original = Some(loaded);
         }
         let mut pending = self.read_pending(&op.env);
-        let raw_pending = self.has_raw_pending(&op.env);
+        let mut raw_pending = self.has_raw_pending(&op.env);
         if self.lock().edid_path.is_none() {
             self.session_props(&op.env);
             if self.lock().edid_path.is_none()
                 && let Some(ref p) = pending
                 && Path::new(&p.path).is_absolute()
+                && !std::fs::symlink_metadata(&p.path)
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
             {
                 self.lock().edid_path = Some(PathBuf::from(&p.path));
             }
@@ -1055,6 +1169,7 @@ impl Worker {
                         return false;
                     }
                     pending = None;
+                    raw_pending = false;
                     original = None;
                 }
                 _ => {}
@@ -1084,11 +1199,23 @@ impl Worker {
             self.lock().reset_edid_applied("turned off");
             return true;
         };
-        // A backup exists, so missing path means "unknown", not "restored".
         let Some(path) = path else {
-            self.lock()
-                .reset_edid_applied("gamescope publishes no EDID path; restoration will retry");
-            return false;
+            let boot = Self::boot_id(&op.env);
+            let gone = match self.patched_boot(&op.env) {
+                // A copy of an earlier version says nothing about its age: let go as that version did, but keep it.
+                None => true,
+                // The patched file belonged to the session of an earlier start.
+                Some(then) if ![&then, &boot].iter().any(|id| id.is_empty()) && then != boot => {
+                    self.forget_edid_baseline(&op.env)
+                }
+                Some(_) => false,
+            };
+            // Patched in this start: a missing path means "unknown", not "restored".
+            self.lock().reset_edid_applied(match gone {
+                true => "turned off",
+                false => "gamescope publishes no EDID path; restoration will retry",
+            });
+            return gone;
         };
 
         if let Err(e) = std::fs::symlink_metadata(&path)
@@ -1278,6 +1405,9 @@ impl Worker {
                 ours = None;
             }
             let applied = ours.as_deref() == Some(data.as_slice());
+            if applied && owned.is_some() && self.patched_boot(&op.env).is_none() {
+                let _ = self.own(&op.env, id); // patched by an earlier version, in this start
+            }
             let nits = cta_max_luminance(&data).map(round1).unwrap_or(0.0);
             {
                 let mut inner = self.lock();
@@ -1333,12 +1463,7 @@ impl Worker {
                 .log();
             return;
         }
-        let mut id_map = Map::new();
-        id_map.insert(
-            "edid_patched_identity".into(),
-            json!({"device": id.device, "inode": id.inode}),
-        );
-        if let Err(exc) = self.store_settings(&op.env, id_map, true) {
+        if let Err(exc) = self.own(&op.env, id) {
             self.lock()
                 .reset_edid_applied("could not save the original EDID");
             op.transition("edid_recovery_store", "deferred")

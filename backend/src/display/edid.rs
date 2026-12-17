@@ -242,9 +242,9 @@ pub fn detect_native_display_support(root: &Root) -> NativeSupport {
 // `display-io write|unlink <config dir> <file name>`
 // ---------------------------------------------------------------------------
 
-/// Write or remove a gamescope display script as the session user (`display-io`).
+/// Write (the contents from `input`) or remove a gamescope display script as the session user (`display-io`).
 /// Exit 0 on success, 2 when there is nothing to remove, 1 on any other failure.
-pub fn run_display_io(args: &[String]) -> i32 {
+pub fn run_display_io(args: &[String], input: impl std::io::Read) -> i32 {
     if args.len() != 3 || !matches!(args[0].as_str(), "write" | "unlink") {
         return 1;
     }
@@ -265,7 +265,7 @@ pub fn run_display_io(args: &[String]) -> i32 {
         match op {
             "write" => {
                 let mut data = Vec::new();
-                if std::io::stdin()
+                if input
                     .take((MAX_FILE_BYTES + 1) as u64)
                     .read_to_end(&mut data)
                     .is_err()
@@ -288,7 +288,7 @@ pub fn run_display_io(args: &[String]) -> i32 {
     }
     #[cfg(not(unix))]
     {
-        let _ = (op, base, leaf);
+        let _ = (op, base, leaf, input);
         1
     }
 }
