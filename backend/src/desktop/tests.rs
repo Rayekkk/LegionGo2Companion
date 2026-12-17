@@ -1,379 +1,675 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 
-use std::fs;
-use std::path::Path;
+use std::cell::Cell;
+use std::collections::HashSet;
 use std::rc::Rc;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
 
-use serde_json::{Value, json};
+use dk::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::Notify;
+use tokio::net::TcpStream;
+use tokio::sync::Semaphore;
 
-use super::install::{APP_ID, DesktopInstall};
-use super::{accept_loop, ct_eq, new_token, validate_launch_dir};
-use crate::core::Core;
-use crate::core::testing::{Scratch, env, run};
-use crate::rpcs;
+use super::{Bridge, Desktop, MAX_CLIENTS, RPC_LIMIT, new_token, same};
+use crate::core::testing::{Fakes, run};
+use crate::core::{Name, Source};
 
-fn seed_bundle(plugin_dir: &Path) -> (Vec<u8>, String) {
-    let bundle = plugin_dir.join("dist/desktop");
-    fs::create_dir_all(&bundle).unwrap();
-    let mut binary = b"\x7fELF\x02\x01".to_vec();
-    binary.extend_from_slice(b"fake-desktop-app-payload");
-    let digest = dk::fs::sha256(&binary);
-    fs::write(bundle.join(APP_ID), &binary).unwrap();
-    let manifest = json!({
-        "platform": "linux-x86_64",
-        "executable": APP_ID,
-        "files": {
-            APP_ID: { "sha256": digest }
-        }
-    });
-    fs::write(bundle.join("native-manifest.json"), manifest.to_string()).unwrap();
-    (binary, digest)
+/// The started plugin and its bridge.
+struct Served {
+    plugin: Fakes,
+    desktop: Desktop,
+    bridge: Rc<Bridge>,
 }
 
-#[test]
-fn autostart_failure_never_disables_desktop_app_or_session() {
-    let scratch = Scratch::new();
-    let plugin_dir = scratch.root().path("plugin");
-    let home = scratch.root().path("home/deck");
-    fs::create_dir_all(&home).unwrap();
-    let _ = seed_bundle(&plugin_dir);
-
-    // Plant an unrecognized (non-managed) file at .config/autostart/legiongo2companion.desktop.
-    let autostart_dir = home.join(".config/autostart");
-    fs::create_dir_all(&autostart_dir).unwrap();
-    let autostart_file = autostart_dir.join(format!("{APP_ID}.desktop"));
-    fs::write(&autostart_file, "[Desktop Entry]\nName=User Custom\n").unwrap();
-
-    // DESK 1: install() succeeds and publishes session.json + app launcher despite autostart conflict.
-    let inst = DesktopInstall::new(plugin_dir, home.clone(), 1000, 1000).unwrap();
-    inst.install("http://127.0.0.1:42424", "secret-token", None)
-        .unwrap();
-
-    let session_path = home.join(".local/share").join(APP_ID).join("session.json");
-    assert!(session_path.is_file());
-    let session: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(&session_path).unwrap()).unwrap();
-    assert_eq!(session["origin"], json!("http://127.0.0.1:42424"));
-    assert_eq!(session["token"], json!("secret-token"));
-    // Unrecognized autostart file was left untouched.
-    assert_eq!(
-        fs::read_to_string(&autostart_file).unwrap(),
-        "[Desktop Entry]\nName=User Custom\n"
-    );
+async fn served() -> Served {
+    let plugin = Fakes::new();
+    #[cfg(unix)]
+    install::payload(&plugin.root, "one");
+    plugin.core.start().await;
+    let desktop = Desktop::new(&plugin.core.env);
+    desktop.serve(&plugin.core).await;
+    let bridge = desktop.bridge.lock().await.clone();
+    Served {
+        plugin,
+        desktop,
+        bridge: bridge.expect("it serves"),
+    }
 }
 
-#[test]
-fn app_shortcut_conflict_never_disables_session_and_launch_py_is_installed() {
-    let scratch = Scratch::new();
-    let plugin_dir = scratch.root().path("plugin");
-    let home = scratch.root().path("home/deck");
-    fs::create_dir_all(&home).unwrap();
-    let _ = seed_bundle(&plugin_dir);
-    fs::create_dir_all(plugin_dir.join("desktop")).unwrap();
-    fs::write(
-        plugin_dir.join("desktop/launch.py"),
-        "#!/usr/bin/env python3\n# LegionGo2Companion managed Desktop launcher v1\n",
-    )
-    .unwrap();
+impl Served {
+    async fn connect(&self) -> TcpStream {
+        TcpStream::connect(&self.bridge.host).await.unwrap()
+    }
 
-    // Plant an unrecognized file at .local/share/applications/legiongo2companion.desktop.
-    let apps_dir = home.join(".local/share/applications");
-    fs::create_dir_all(&apps_dir).unwrap();
-    let app_file = apps_dir.join(format!("{APP_ID}.desktop"));
-    fs::write(&app_file, "[Desktop Entry]\nName=User App\n").unwrap();
+    /// A request as the app sends it, with the headers in `change` set, or left out when empty.
+    fn request(&self, body: &str, change: &[(&str, &str)]) -> String {
+        let (length, token) = (
+            body.len().to_string(),
+            format!("Bearer {}", self.bridge.token),
+        );
+        let origin = format!("http://{}", self.bridge.host);
+        let mut headers = vec![
+            ("Host", &*self.bridge.host),
+            ("Origin", &origin),
+            ("Authorization", &token),
+            ("Content-Type", "application/json"),
+            ("Content-Length", &length),
+        ];
+        headers.retain(|(key, _)| !change.iter().any(|(changed, _)| changed == key));
+        headers.extend(change.iter().filter(|(_, value)| !value.is_empty()));
+        let headers = headers
+            .iter()
+            .map(|(key, value)| format!("{key}: {value}\r\n"));
+        format!(
+            "POST /rpc HTTP/1.1\r\n{}\r\n{body}",
+            headers.collect::<String>()
+        )
+    }
 
-    let inst = DesktopInstall::new(plugin_dir, home.clone(), 1000, 1000).unwrap();
-    inst.install("http://127.0.0.1:42424", "secret-token", None)
-        .unwrap();
+    /// The status and the result, or the error's text.
+    async fn send(&self, request: &str) -> (u16, Value) {
+        let mut stream = self.connect().await;
+        stream.write_all(request.as_bytes()).await.unwrap();
+        answer(&mut stream).await
+    }
 
-    let private = home.join(".local/share").join(APP_ID);
-    assert!(private.join("session.json").is_file());
-    assert!(private.join("launch.py").is_file());
-    let autostart_text = fs::read_to_string(
-        home.join(".config/autostart")
-            .join(format!("{APP_ID}.desktop")),
-    )
-    .unwrap();
-    assert!(autostart_text.contains("/usr/bin/python3"));
-    assert!(autostart_text.contains("X-LegionGo2Companion-Managed=true"));
-    assert_eq!(
-        fs::read_to_string(&app_file).unwrap(),
-        "[Desktop Entry]\nName=User App\n"
-    );
+    async fn call(&self, method: &str, args: Value) -> (u16, Value) {
+        let body = json!({"method": method, "args": args}).to_string();
+        self.send(&self.request(&body, &[])).await
+    }
+
+    /// The bridge's events and their reasons since the start.
+    fn events(&self) -> Vec<String> {
+        let records = self.plugin.core.env.diag.records().into_iter();
+        let ours = records.filter(|r| r["component"] == "desktop");
+        ours.map(|r| {
+            let reason = r["context"]["reason"].as_str().unwrap_or_default();
+            format!("{} {reason}", r["event"].as_str().unwrap())
+                .trim()
+                .to_owned()
+        })
+        .collect()
+    }
 }
 
-#[test]
-fn uninstall_keeps_private_binary_and_runtime_for_open_desktop_app_across_updates() {
-    let scratch = Scratch::new();
-    let plugin_dir = scratch.root().path("plugin");
-    let home = scratch.root().path("home/deck");
-    fs::create_dir_all(&home).unwrap();
-    let _ = seed_bundle(&plugin_dir);
-
-    let inst = DesktopInstall::new(plugin_dir, home.clone(), 1000, 1000).unwrap();
-    inst.install("http://127.0.0.1:42424", "token-1", None)
-        .unwrap();
-
-    let private = home.join(".local/share").join(APP_ID);
-    assert!(private.join(APP_ID).is_file());
-    assert!(private.join("runtime.json").is_file());
-    assert!(private.join("session.json").is_file());
-
-    // DESK 2: Decky calls uninstall before every update. Private binary & runtime.json stay
-    // intact so an open Desktop app does not exit and lose unsaved drafts.
-    inst.remove(true);
-    assert!(private.join(APP_ID).is_file());
-    assert!(private.join("runtime.json").is_file());
-    assert!(!private.join("session.json").exists());
-    assert!(
-        !home
-            .join(".local/share/applications")
-            .join(format!("{APP_ID}.desktop"))
-            .exists()
-    );
-}
-
-#[test]
-fn token_generation_and_constant_time_compare() {
-    let t1 = new_token();
-    let t2 = new_token();
-    // Must match rpcclient.cpp's `^[A-Za-z0-9_-]{43}$` capability regex.
-    let is_valid_cap = |s: &str| {
-        s.len() == 43
-            && s.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-    };
-    assert!(is_valid_cap(&t1), "bad token: {t1}");
-    assert!(is_valid_cap(&t2), "bad token: {t2}");
-    assert_ne!(t1, t2);
-    assert!(ct_eq(&t1, &t1));
-    assert!(!ct_eq(&t1, &t2));
-    assert!(!ct_eq(&t1, "short"));
-}
-
-#[test]
-fn launch_validates_runtime_json_checksum_and_session_arg() {
-    let scratch = Scratch::new();
-    let plugin_dir = scratch.root().path("plugin");
-    let home = scratch.root().path("home/deck");
-    fs::create_dir_all(&home).unwrap();
-    let _ = seed_bundle(&plugin_dir);
-
-    let inst = DesktopInstall::new(plugin_dir, home.clone(), 1000, 1000).unwrap();
-    inst.install("http://127.0.0.1:42424", "tok", None).unwrap();
-
-    let private = home.join(".local/share").join(APP_ID);
-    let argv = validate_launch_dir(&private, true).unwrap();
-    assert_eq!(argv.len(), 4);
-    assert_eq!(argv[0], private.join(APP_ID).to_string_lossy());
-    assert_eq!(argv[1], "--backend-session");
-    assert_eq!(argv[2], private.join("session.json").to_string_lossy());
-    assert_eq!(argv[3], "--tray");
-
-    // Tampering with the installed binary is rejected.
-    fs::write(private.join(APP_ID), b"\x7fELF\x02\x01tampered").unwrap();
-    let err = validate_launch_dir(&private, false).unwrap_err();
-    assert!(err.contains("changed"));
-}
-
-async fn send_raw(port: u16, req: &str) -> (u16, Value) {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-    stream.write_all(req.as_bytes()).await.unwrap();
-    stream.flush().await.unwrap();
-    let mut raw = Vec::new();
-    stream.read_to_end(&mut raw).await.unwrap();
-    let text = String::from_utf8_lossy(&raw);
+async fn answer(stream: &mut TcpStream) -> (u16, Value) {
+    let mut text = String::new();
+    stream.read_to_string(&mut text).await.unwrap();
     let (head, body) = text.split_once("\r\n\r\n").unwrap();
-    let status: u16 = head
-        .lines()
-        .next()
-        .unwrap()
-        .split_whitespace()
-        .nth(1)
-        .unwrap()
-        .parse()
-        .unwrap();
-    let json: Value = serde_json::from_str(body).unwrap();
-    (status, json)
+    assert!(head.contains("Cache-Control: no-store\r\n"));
+    let status = head.split(' ').nth(1).unwrap().parse().unwrap();
+    let mut body: Value = serde_json::from_str(body).unwrap();
+    let key = if status == 200 { "result" } else { "error" };
+    (status, body[key].take())
 }
 
 #[test]
-fn http_bridge_serves_desktop_context_logs_and_enforces_security_headers() {
+fn only_the_app_with_its_token_gets_in() {
     run(async {
-        let scratch = Scratch::new();
-        scratch.write("proc/1234/comm", "gamescope-wl\n");
-        let e = env(&scratch);
-        let core = Core::new(e, Vec::new());
-        let table = Rc::new(rpcs::table(&core));
-
-        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let token = new_token();
-        let closing = Arc::new(AtomicBool::new(false));
-        let stop = Arc::new(Notify::new());
-        let clients = Arc::new(AtomicUsize::new(0));
-
-        let c_loop = core.clone();
-        let t_loop = table.clone();
-        let tok_loop = token.clone();
-        let cl_loop = closing.clone();
-        let st_loop = stop.clone();
-        let cnt_loop = clients.clone();
-        tokio::task::spawn_local(async move {
-            accept_loop(
-                listener, port, tok_loop, c_loop, t_loop, cl_loop, st_loop, cnt_loop,
-            )
-            .await;
-        });
-
-        let post = |body: &str, tok: &str, origin: &str, host: &str, sfs: &str| {
-            format!(
-                "POST /rpc HTTP/1.1\r\n\
-                 Host: {host}\r\n\
-                 Origin: {origin}\r\n\
-                 Authorization: Bearer {tok}\r\n\
-                 Sec-Fetch-Site: {sfs}\r\n\
-                 Content-Type: application/json\r\n\
-                 Content-Length: {}\r\n\r\n{body}",
-                body.len()
-            )
-        };
-        let host = format!("127.0.0.1:{port}");
-        let origin = format!("http://127.0.0.1:{port}");
-
-        // 1. desktop_context returns exact Backend.qml contract: {app_id: string, gamescope: bool}
+        let app = served().await;
         let body = r#"{"method":"desktop_context","args":[]}"#;
-        let (st, res) = send_raw(port, &post(body, &token, &origin, &host, "same-origin")).await;
-        assert_eq!(st, 200);
-        assert!(res["result"]["app_id"].is_string());
-        assert_eq!(res["result"]["gamescope"], json!(true));
-
-        // 2. desktop_get_logs returns structured log snapshot matching logviewer.cpp
-        let body = r#"{"method":"desktop_get_logs","args":[]}"#;
-        let (st, res) = send_raw(port, &post(body, &token, &origin, &host, "same-origin")).await;
-        assert_eq!(st, 200);
-        assert!(res["result"]["events"].is_array());
-        assert!(res["result"]["warnings"].is_array());
-        assert!(res["result"]["available_sources"].is_array());
-
-        // 2b. QAM-only RPCs (not in rpc-methods.json allowlist) are rejected in Desktop Mode
-        for denied in [
-            r#"{"method":"set_active_app","args":["12345"]}"#,
-            r#"{"method":"is_ready","args":[]}"#,
+        assert_eq!(app.send(&app.request(body, &[])).await.0, 200);
+        let expired = "Session expired. Reopen Legion Go Companion.";
+        let source = "Unexpected request source.";
+        for (change, status, error) in [
+            (("Authorization", "Bearer wrong"), 403, expired),
+            (("Authorization", ""), 403, expired),
+            (("Origin", "http://evil.example"), 403, expired),
+            (("Origin", ""), 403, expired),
+            (("Host", "evil:80"), 403, "Unexpected host."),
+            (("Sec-Fetch-Site", "cross-site"), 403, source),
+            (("Transfer-Encoding", "chunked"), 403, source),
+            (("Content-Length", "65537"), 413, "Request too large."),
+            (("Content-Length", "+5"), 400, "Malformed request."),
+            (("Content-Length", "1000000"), 400, "Malformed request."),
+            (("Content-Type", "text/plain"), 400, "Malformed request."),
+            (("host", "a"), 400, "Malformed request."), // twice
+            (("X y", "a"), 400, "Malformed request."),
+            (("X", "\u{e9}"), 400, "Malformed request."),
         ] {
-            let (st, res) =
-                send_raw(port, &post(denied, &token, &origin, &host, "same-origin")).await;
-            assert_eq!(st, 409);
-            assert!(
-                res["error"]
-                    .as_str()
-                    .unwrap()
-                    .contains("not available in Desktop Mode")
+            let answer = app.send(&app.request(body, &[change])).await;
+            assert_eq!(answer, (status, json!(error)), "{change:?}");
+        }
+        let request = app.request(body, &[]);
+        for (from, to, status) in [
+            ("POST /rpc", "GET /rpc", 404),
+            ("POST /rpc", "OPTIONS /rpc", 404),
+            ("POST /rpc", "POST /", 404),
+            ("POST /rpc", "POST /rpc?x", 403),
+            ("HTTP/1.1", "HTTP/1.0", 400),
+            ("POST /rpc HTTP/1.1", "POST /rpc", 400),
+        ] {
+            assert_eq!(app.send(&request.replace(from, to)).await.0, status, "{to}");
+        }
+        for body in [
+            "{bad",
+            "[]",
+            r#"{"method":"get_caps"}"#,
+            r#"{"method":"get_caps","args":[],"more":1}"#,
+            r#"{"method":"get_caps","args":[NaN]}"#,
+        ] {
+            assert_eq!(app.send(&app.request(body, &[])).await.0, 400, "{body}");
+        }
+        assert!(!app.plugin.did().contains(&"tdp.get_caps".into()));
+        let events: HashSet<String> = app.events().into_iter().collect();
+        // one rejection a minute is written, whatever its reason
+        let expected = ["malformed_request", "request_rejected session_or_origin"];
+        assert_eq!(events, expected.map(str::to_owned).into());
+        app.desktop.close().await;
+    });
+}
+
+#[test]
+fn the_app_makes_only_its_calls_and_gets_the_state_or_the_error() {
+    run(async {
+        let app = served().await;
+        let tdp = app.plugin.module(Name::Tdp);
+        tdp.on("get_caps", |_, _| async { Ok(json!({"min": 5})) });
+        assert_eq!(
+            app.call("get_caps", json!([])).await,
+            (200, json!({"min": 5}))
+        );
+        tdp.fails("get_caps", "TDP is busy.");
+        assert_eq!(
+            app.call("get_caps", json!([])).await,
+            (409, json!("TDP is busy."))
+        );
+        assert!(app.events().is_empty()); // the core logs a module's refusal
+        let hidden = json!("RPC is not available in Desktop Mode.");
+        for method in ["set_active_app", "is_ready", "_unload", "nothing", ""] {
+            assert_eq!(
+                app.call(method, json!([])).await,
+                (409, hidden.clone()),
+                "{method}"
             );
         }
-
-        // 2c. Signed Content-Length (+5) is rejected as malformed
-        let plus_req = format!(
-            "POST /rpc HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\n\
-             Authorization: Bearer {token}\r\nContent-Type: application/json\r\n\
-             Content-Length: +5\r\n\r\nhello"
-        );
-        let (st, _) = send_raw(port, &plus_req).await;
-        assert_eq!(st, 400);
-
-        // 3. Wrong Bearer token -> 403
-        let (st, _) = send_raw(port, &post(body, "wrong", &origin, &host, "same-origin")).await;
-        assert_eq!(st, 403);
-
-        // 4. Wrong Origin -> 403
-        let (st, _) = send_raw(
-            port,
-            &post(body, &token, "http://evil.example", &host, "same-origin"),
-        )
-        .await;
-        assert_eq!(st, 403);
-
-        // 5. Wrong Host -> 403
-        let (st, _) = send_raw(port, &post(body, &token, &origin, "evil:80", "same-origin")).await;
-        assert_eq!(st, 403);
-
-        // 6. Cross-site Sec-Fetch-Site -> 403
-        let (st, _) = send_raw(port, &post(body, &token, &origin, &host, "cross-site")).await;
-        assert_eq!(st, 403);
-
-        // 7. GET /rpc -> 404
-        let get_req = format!("GET /rpc HTTP/1.1\r\nHost: {host}\r\n\r\n");
-        let (st, _) = send_raw(port, &get_req).await;
-        assert_eq!(st, 404);
-
-        // 8. Oversized Content-Length -> 413
-        let big_req = format!(
-            "POST /rpc HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\n\
-             Authorization: Bearer {token}\r\nContent-Type: application/json\r\n\
-             Content-Length: 999999\r\n\r\n"
-        );
-        let (st, _) = send_raw(port, &big_req).await;
-        assert_eq!(st, 413);
-
-        // 9. Malformed JSON -> 400
-        let (st, _) = send_raw(port, &post("{bad", &token, &origin, &host, "same-origin")).await;
-        assert_eq!(st, 400);
-
-        closing.store(true, Ordering::SeqCst);
-        stop.notify_waiters();
+        // the app's own two take no arguments
+        assert_eq!(app.call("desktop_context", json!([1])).await.1, hidden);
+        let invalid = (409, json!("Invalid RPC request."));
+        assert_eq!(app.call("get_caps", json!(vec![1; 13])).await, invalid);
+        assert_eq!(app.call("get_caps", json!({})).await, invalid);
+        let request = app.request(r#"{"method":5,"args":[]}"#, &[]);
+        assert_eq!(app.send(&request).await, invalid);
+        assert_eq!(app.call("get_caps", json!([1, 2, 3])).await.0, 409);
+        assert!(app.events().iter().all(|event| event == "rpc_rejected"));
+        tdp.on("get_caps", |_, _| async { panic!("expected in this test") });
+        let (status, _) = app.call("get_caps", json!([])).await;
+        assert!([409, 500].contains(&status));
+        app.desktop.close().await;
     });
 }
 
 #[test]
-fn uninstall_after_close_still_removes_shortcuts_and_keeps_private_binary() {
+fn the_app_learns_the_game_the_panel_reported() {
     run(async {
-        let scratch = Scratch::new();
-        let mut e = env(&scratch);
-        let home = scratch.root().path("home/deck");
-        fs::create_dir_all(&home).unwrap();
-        let _ = seed_bundle(&e.plugin);
-        e.account = Some(crate::core::Account {
-            name: "deck".into(),
-            home: home.clone(),
-            uid: 1000,
-            gid: 1000,
-        });
-
-        let desktop = super::Desktop::new(&e);
-        desktop
-            .install
-            .as_ref()
-            .unwrap()
-            .install("http://127.0.0.1:42424", &new_token(), None)
-            .unwrap();
-
-        let private = home.join(".local/share").join(APP_ID);
-        let app_shortcut = home
-            .join(".local/share/applications")
-            .join(format!("{APP_ID}.desktop"));
-        let autostart = home
-            .join(".config/autostart")
-            .join(format!("{APP_ID}.desktop"));
-        assert!(private.join("session.json").is_file());
-        assert!(app_shortcut.is_file());
-        assert!(autostart.is_file());
-
-        // close() removes only session.json; shortcuts remain.
-        desktop.close().await;
-        assert!(!private.join("session.json").exists());
-        assert!(app_shortcut.is_file());
-
-        // uninstall() called AFTER close() must still remove both shortcuts while keeping the binary.
-        desktop.uninstall().await;
-        assert!(!app_shortcut.exists());
-        assert!(!autostart.exists());
-        assert!(private.join(APP_ID).is_file());
-        assert!(private.join("runtime.json").is_file());
+        let app = served().await;
+        app.plugin.root.write("proc/1234/comm", "gamescope-wl\n");
+        app.plugin.root.write("proc/55/comm", "reaper\n");
+        app.plugin.root.write(
+            "proc/55/cmdline",
+            "/x/reaper\0SteamLaunch\0AppId=70\0--\0game",
+        );
+        let (status, context) = app.call("desktop_context", json!([])).await;
+        assert_eq!((status, &context["gamescope"]), (200, &json!(true)));
+        let scanned = crate::core::active_app::scan(&app.plugin.root.root());
+        assert_eq!(context["app_id"], json!(scanned));
+        let panel = app
+            .plugin
+            .core
+            .call(Source::Decky, "set_active_app", vec![json!("620")]);
+        assert_eq!(panel.await.unwrap()["ok"], json!(true));
+        let (_, context) = app.call("desktop_context", json!([])).await;
+        assert_eq!(context["app_id"], json!("620"));
+        app.desktop.close().await;
     });
+}
+
+#[test]
+fn the_app_reads_the_log_until_the_plugin_stops() {
+    run(async {
+        let app = served().await;
+        let (status, log) = app.call("desktop_get_logs", json!([])).await;
+        assert_eq!(status, 200);
+        for key in ["events", "warnings", "available_sources"] {
+            assert!(log[key].is_array(), "{key}");
+        }
+        app.plugin.core.closing().request();
+        let stopping = "Companion is stopping. Reconnect after startup.";
+        let answer = app.call("desktop_get_logs", json!([])).await;
+        assert_eq!(answer, (409, json!(stopping)));
+        app.desktop.close().await;
+    });
+}
+
+#[test]
+fn a_slow_client_is_told_and_one_that_leaves_holds_nothing() {
+    run(async {
+        let app = served().await;
+        let request = app.request(r#"{"method":"get_caps","args":[]}"#, &[]);
+        for part in [10, request.len() - 2] {
+            let mut stream = app.connect().await;
+            stream.write_all(&request.as_bytes()[..part]).await.unwrap();
+            let (status, text) = answer(&mut stream).await; // five paused seconds
+            let late = "Request timed out. Refresh before retrying a change.";
+            assert_eq!((status, text), (408, json!(late)));
+        }
+        let endless = "x".repeat(super::MAX_HEADERS);
+        assert_eq!(app.send(&endless).await.0, 400);
+        assert_eq!(app.events(), ["request_deadline", "malformed_request"]);
+        // as many connections as it takes, and the next is closed at once
+        let mut clients = vec![];
+        for _ in 0..MAX_CLIENTS {
+            clients.push(app.connect().await);
+        }
+        while app.bridge.clients.get() < MAX_CLIENTS {
+            tokio::task::yield_now().await;
+        }
+        let mut more = app.connect().await;
+        assert!(!matches!(more.read(&mut [0; 9]).await, Ok(1..)));
+        assert_eq!(app.events().last().unwrap(), "client_capacity_rejected");
+        drop(clients);
+        while app.bridge.clients.get() > 0 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(app.call("desktop_context", json!([])).await.0, 200);
+        app.desktop.close().await;
+    });
+}
+
+#[test]
+fn calls_go_on_without_their_client_and_only_so_many_at_once() {
+    run(async {
+        let app = served().await;
+        let (go, done) = (Rc::new(Semaphore::new(0)), Rc::new(Cell::new(0)));
+        let script = (go.clone(), done.clone());
+        // a call the core does not queue, so that all of them run at once
+        app.plugin
+            .module(Name::Fan)
+            .on("fan_get_state", move |_, _| {
+                let (go, done) = script.clone();
+                async move {
+                    go.acquire().await.unwrap().forget();
+                    done.set(done.get() + 1);
+                    Ok(json!({}))
+                }
+            });
+        let app = Rc::new(app);
+        let calls: Vec<_> = (0..MAX_CLIENTS)
+            .map(|_| {
+                let app = app.clone();
+                tokio::task::spawn_local(async move { app.call("fan_get_state", json!([])).await })
+            })
+            .collect();
+        for call in calls {
+            assert_eq!(call.await.unwrap().0, 408); // after RPC_LIMIT
+        }
+        assert_eq!((app.bridge.operations.get(), done.get()), (MAX_CLIENTS, 0));
+        let refused = app.call("desktop_context", json!([])).await;
+        let many = "Too many pending requests. Wait and refresh.";
+        assert_eq!(refused, (429, json!(many)));
+        assert_eq!(
+            app.events(),
+            ["rpc_deadline", "operation_capacity_rejected"]
+        );
+        // the end of the bridge does not end them either
+        app.desktop.close().await;
+        go.add_permits(MAX_CLIENTS);
+        tokio::time::sleep(RPC_LIMIT).await;
+        assert_eq!((app.bridge.operations.get(), done.get()), (0, MAX_CLIENTS));
+    });
+}
+
+#[test]
+fn the_end_of_the_bridge_ends_its_connections_at_once() {
+    run(async {
+        let app = served().await;
+        let mut idle = app.connect().await;
+        while app.bridge.clients.get() == 0 {
+            tokio::task::yield_now().await;
+        }
+        let before = tokio::time::Instant::now();
+        app.desktop.close().await;
+        assert!(!matches!(idle.read(&mut [0; 9]).await, Ok(1..)));
+        assert!(before.elapsed() < Duration::from_secs(1));
+        assert!(app.desktop.bridge.lock().await.is_none());
+        let late = TcpStream::connect(&app.bridge.host).await;
+        assert!(late.is_err());
+        // nothing starts again while the plugin stops
+        app.plugin.core.closing().request();
+        app.desktop.serve(&app.plugin.core).await;
+        assert!(app.desktop.bridge.lock().await.is_none());
+    });
+}
+
+#[test]
+fn every_token_is_new_and_compared_whole() {
+    let (a, b) = (new_token().unwrap(), new_token().unwrap());
+    for token in [&a, &b] {
+        // what the app accepts
+        let legal = |c: char| c.is_ascii_alphanumeric() || "-_".contains(c);
+        assert!(token.len() == 43 && token.chars().all(legal), "{token}");
+    }
+    assert_ne!(a, b);
+    assert!(same(&a, &a) && same("", ""));
+    for other in [&*b, "", &a[1..], &a[..42], &format!("{a}x")] {
+        assert!(!same(&a, other));
+    }
+}
+
+#[cfg(unix)]
+mod install {
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::core::Account;
+    use crate::core::testing::{Scratch, env};
+    use crate::desktop::install::DesktopInstall;
+
+    const APP: &str = "legiongo2companion";
+    const PLUGIN: &str = "plugins/LegionGo2Companion";
+    const PRIVATE: &str = "home/deck/.local/share/legiongo2companion";
+    const MENU: &str = "home/deck/.local/share/applications/legiongo2companion.desktop";
+    const AUTOSTART: &str = "home/deck/.config/autostart/legiongo2companion.desktop";
+    const ORIGIN: &str = "http://127.0.0.1:42424";
+
+    /// The app's part of a plugin package.
+    pub fn payload(root: &Scratch, build: &str) {
+        let program = format!("\x7fELF\x02\x01{build}");
+        let files = json!({APP: {"sha256": dk::fs::sha256(program.as_bytes())}});
+        let manifest = json!({"platform": "linux-x86_64", "executable": APP, "files": files});
+        root.write(&format!("{PLUGIN}/dist/desktop/{APP}"), &program);
+        root.write(
+            &format!("{PLUGIN}/dist/desktop/native-manifest.json"),
+            &manifest.to_string(),
+        );
+        let launcher = include_str!("../../../desktop/launch.py");
+        root.write(&format!("{PLUGIN}/desktop/launch.py"), launcher);
+        root.write(&format!("{PLUGIN}/desktop/icon.svg"), "<svg/>");
+    }
+
+    struct Home {
+        root: Scratch,
+        env: crate::core::Env,
+    }
+
+    impl Home {
+        fn new() -> Self {
+            let root = Scratch::new();
+            payload(&root, "one");
+            let env = env(&root);
+            Self { root, env }
+        }
+        fn account(&self) -> &Account {
+            self.env.account.as_ref().unwrap()
+        }
+        fn app(&self) -> DesktopInstall {
+            DesktopInstall::new(self.env.plugin.clone(), self.account()).unwrap()
+        }
+        fn install(&self) -> Result<(), dk::Error> {
+            self.app().install(ORIGIN, "secret-token", &self.env.diag)
+        }
+        fn path(&self, path: &str) -> PathBuf {
+            self.root.0.join(path)
+        }
+        /// Every file below home.
+        fn files(&self) -> Vec<String> {
+            let home = self.path("home/deck");
+            let (mut folders, mut files) = (vec![home.clone()], vec![]);
+            while let Some(folder) = folders.pop() {
+                for entry in fs::read_dir(folder).unwrap().flatten() {
+                    match entry.file_type().unwrap().is_dir() {
+                        true => folders.push(entry.path()),
+                        false => files.push(entry.path()),
+                    }
+                }
+            }
+            let short = |file: PathBuf| file.strip_prefix(&home).unwrap().display().to_string();
+            let mut files: Vec<String> = files.into_iter().map(short).collect();
+            files.sort();
+            files
+        }
+        fn mode(&self, path: &str, mode: u32) {
+            fs::set_permissions(self.path(path), Permissions::from_mode(mode)).unwrap();
+        }
+    }
+
+    #[test]
+    fn the_app_gets_a_private_copy_a_launcher_entries_and_the_session() {
+        let home = Home::new();
+        home.install().unwrap();
+        let private = home.path(PRIVATE);
+        let files = [APP, "icon.svg", "launch.py", "runtime.json", "session.json"];
+        let mut all: Vec<String> = files.map(|f| format!(".local/share/{APP}/{f}")).into();
+        all.push(format!(".config/autostart/{APP}.desktop"));
+        all.push(format!(".local/share/applications/{APP}.desktop"));
+        all.sort();
+        assert_eq!(home.files(), all);
+        let account = home.account();
+        let check = |path: &std::path::Path, mode: u32| {
+            let info = fs::metadata(path).unwrap();
+            let is = (info.uid(), info.gid(), info.mode() & 0o7777);
+            assert_eq!(is, (account.uid, account.gid, mode), "{path:?}");
+        };
+        check(&private, 0o700);
+        check(&private.join(APP), 0o700);
+        for file in &files[1..] {
+            check(&private.join(file), 0o600); // only the user reads the token
+        }
+        let json = |name: &str| -> Value {
+            serde_json::from_slice(&fs::read(private.join(name)).unwrap()).unwrap()
+        };
+        let session = json("session.json");
+        assert_eq!(
+            (&session["origin"], &session["token"]),
+            (&json!(ORIGIN), &json!("secret-token"))
+        );
+        let runtime = json("runtime.json");
+        let program = fs::read(private.join(APP)).unwrap();
+        assert_eq!(
+            runtime["executable_sha256"],
+            json!(dk::fs::sha256(&program))
+        );
+        assert_eq!(runtime["bundle"], json!(private.to_str()));
+        assert_eq!(runtime["plugin"], json!(home.env.plugin.to_str()));
+        let exec = format!("Exec=/usr/bin/python3 \"{}/launch.py\"", private.display());
+        let menu = home.root.read(MENU);
+        assert!(menu.contains(&format!("{exec}\n")) && menu.contains("StartupNotify=true"));
+        let autostart = home.root.read(AUTOSTART);
+        assert!(autostart.contains(&format!("{exec} --tray\n")));
+        assert!(autostart.contains("OnlyShowIn=KDE;\nNoDisplay=true\n"));
+        assert!(!format!("{:?}", home.env.diag.records()).contains("secret-token"));
+    }
+
+    #[test]
+    fn a_home_with_special_characters_is_quoted_and_a_useless_one_refused() {
+        let home = Home::new();
+        let mut account = home.account().clone();
+        account.home = home.path("home/a\"b$c`d\\e%f");
+        fs::create_dir(&account.home).unwrap();
+        let app = DesktopInstall::new(home.env.plugin.clone(), &account).unwrap();
+        app.install(ORIGIN, "t", &home.env.diag).unwrap();
+        let menu = account
+            .home
+            .join(".local/share/applications/legiongo2companion.desktop");
+        let menu = fs::read_to_string(menu).unwrap();
+        assert!(
+            menu.contains("/home/a\\\"b\\$c\\`d\\\\e%%f/.local/share/"),
+            "{menu}"
+        );
+        for (path, uid) in [("/home/a\nb", 1000), ("home/deck", 1000), ("/root", 0)] {
+            (account.home, account.uid) = (path.into(), uid);
+            assert!(DesktopInstall::new(home.env.plugin.clone(), &account).is_none());
+        }
+    }
+
+    #[test]
+    fn an_unchanged_copy_stays_and_any_other_is_replaced() {
+        let home = Home::new();
+        let copy = home.path(PRIVATE).join(APP);
+        let install = || {
+            home.install().unwrap();
+            let info = fs::metadata(&copy).unwrap();
+            assert_eq!(info.mode() & 0o7777, 0o700);
+            info.ino()
+        };
+        // held open, so that its number is not used again
+        let held = |_: &()| fs::File::open(&copy).unwrap();
+        let first = install();
+        let _first = held(&());
+        assert_eq!(install(), first); // an open app is left alone
+        home.mode(&format!("{PRIVATE}/{APP}"), 0o755);
+        let second = install();
+        let _second = held(&());
+        assert_ne!(second, first);
+        fs::write(&copy, "changed").unwrap();
+        let third = install();
+        let _third = held(&());
+        assert_ne!(third, second);
+        payload(&home.root, "two");
+        assert_ne!(install(), third);
+        assert!(fs::read(&copy).unwrap().ends_with(b"two"));
+        fs::remove_file(&copy).unwrap();
+        symlink(home.path(PLUGIN).join("dist/desktop").join(APP), &copy).unwrap();
+        assert!(home.install().is_err()); // never through a link
+    }
+
+    #[test]
+    fn a_damaged_or_unsafe_program_is_not_published() {
+        let home = Home::new();
+        let program = format!("{PLUGIN}/dist/desktop/{APP}");
+        let refused = |text: &str| {
+            let refused = home.install().unwrap_err();
+            assert_eq!((refused.message(), home.files()), (text, vec![]));
+        };
+        home.mode(&program, 0o666);
+        refused("Unsafe native Desktop executable.");
+        home.mode(&program, 0o755);
+        home.root.write(&program, "\x7fELF\x02\x01other");
+        refused("Native Desktop payload checksum mismatch.");
+        let manifest = format!("{PLUGIN}/dist/desktop/native-manifest.json");
+        home.root.write(&manifest, "{}");
+        refused("Unsupported native Desktop payload.");
+        payload(&home.root, "one");
+        fs::rename(home.path(&program), home.path("elsewhere")).unwrap();
+        symlink(home.path("elsewhere"), home.path(&program)).unwrap();
+        assert!(home.install().is_err() && home.files().is_empty());
+    }
+
+    #[test]
+    fn root_follows_no_link_and_no_folder_others_can_change() {
+        let home = Home::new();
+        fs::create_dir(home.path("outside")).unwrap();
+        symlink(home.path("outside"), home.path("home/deck/.local")).unwrap();
+        assert!(home.install().is_err() && home.app().remove(true).is_err());
+        assert_eq!(fs::read_dir(home.path("outside")).unwrap().count(), 0);
+        fs::remove_file(home.path("home/deck/.local")).unwrap();
+        fs::create_dir(home.path("home/deck/.local")).unwrap();
+        home.mode("home/deck/.local", 0o777);
+        let refused = home.install().unwrap_err();
+        assert_eq!(refused.message(), "Unsafe Desktop installation directory.");
+        home.mode("home/deck/.local", 0o755);
+        home.install().unwrap();
+    }
+
+    #[test]
+    fn a_file_of_the_users_stays_and_never_takes_the_app_away() {
+        for (entry, event) in [
+            (MENU, "app_shortcut_install_failed"),
+            (AUTOSTART, "autostart_install_failed"),
+        ] {
+            let home = Home::new();
+            let theirs = "[Desktop Entry]\nName=Mine\n";
+            home.root.write(entry, theirs);
+            home.install().unwrap();
+            assert!(home.path(PRIVATE).join("session.json").is_file());
+            assert!(home.env.diag.find(event).is_some());
+            home.app().remove(true).unwrap();
+            assert_eq!(home.root.read(entry), theirs);
+            assert_eq!(home.files().len(), 1);
+        }
+        let home = Home::new();
+        home.root.write(&format!("{PRIVATE}/session.json"), "{}");
+        let refused = home.install().unwrap_err();
+        assert!(refused.message().starts_with("An unrecognized file"));
+    }
+
+    #[test]
+    fn a_stop_removes_the_session_and_an_uninstall_everything() {
+        let home = Home::new();
+        home.app().remove(true).unwrap(); // nothing there, nothing made
+        assert_eq!(fs::read_dir(home.path("home/deck")).unwrap().count(), 0);
+        home.install().unwrap();
+        let mut left = home.files();
+        home.app().remove(false).unwrap();
+        left.retain(|file| !file.ends_with("session.json"));
+        assert_eq!(home.files(), left);
+        home.app().remove(true).unwrap();
+        assert!(home.files().is_empty() && !home.path(PRIVATE).exists());
+        // an entry an editor rewrote is still ours; what the user put beside the app is not
+        home.install().unwrap();
+        let entry: String = home.root.read(MENU);
+        let entry = entry.lines().filter(|line| !line.starts_with('#'));
+        let entry: Vec<&str> = entry.collect();
+        home.root.write(MENU, &entry.join("\n"));
+        home.root.write(&format!("{PRIVATE}/notes.txt"), "mine");
+        home.app().remove(true).unwrap();
+        assert_eq!(home.files(), [format!(".local/share/{APP}/notes.txt")]);
+    }
+
+    #[test]
+    fn one_file_that_cannot_be_removed_keeps_no_other() {
+        run(async {
+            let plugin = Fakes::new();
+            payload(&plugin.root, "one");
+            let desktop = Desktop::new(&plugin.core.env);
+            desktop.serve(&plugin.core).await;
+            let runtime = plugin.root.0.join(PRIVATE).join("runtime.json");
+            fs::remove_file(&runtime).unwrap();
+            fs::create_dir(&runtime).unwrap();
+            desktop.uninstall().await;
+            let left = fs::read_dir(plugin.root.0.join(PRIVATE)).unwrap();
+            assert_eq!(left.count(), 1);
+            assert!(!plugin.root.0.join(MENU).exists() && !plugin.root.0.join(AUTOSTART).exists());
+            let event = plugin.core.env.diag.find("cleanup_failed").unwrap();
+            assert_eq!(event["context"]["stage"], json!("uninstall"));
+        });
+    }
+
+    #[test]
+    fn a_start_and_a_stop_at_once_leave_no_session() {
+        run(async {
+            let plugin = Fakes::new();
+            payload(&plugin.root, "one");
+            let desktop = Desktop::new(&plugin.core.env);
+            let session = plugin.root.0.join(PRIVATE).join("session.json");
+            tokio::join!(desktop.serve(&plugin.core), desktop.close());
+            assert!(!session.exists() && desktop.bridge.lock().await.is_none());
+            tokio::join!(desktop.serve(&plugin.core), desktop.serve(&plugin.core));
+            let token = desktop.bridge.lock().await.as_ref().unwrap().token.clone();
+            assert!(fs::read_to_string(&session).unwrap().contains(&token)); // started once
+            desktop.close().await;
+            desktop.uninstall().await; // as Decky stops it, also before an update
+            assert!(!plugin.root.0.join(PRIVATE).exists());
+        });
+    }
+
+    #[test]
+    fn without_its_files_there_is_no_bridge() {
+        run(async {
+            let plugin = Fakes::new();
+            let desktop = Desktop::new(&plugin.core.env);
+            desktop.serve(&plugin.core).await;
+            assert!(desktop.bridge.lock().await.is_none());
+            assert!(plugin.core.env.diag.find("frontend_unavailable").is_some());
+        });
+    }
+
+    #[test]
+    fn the_shipped_launcher_carries_our_mark_where_it_is_looked_for() {
+        let launcher = include_str!("../../../desktop/launch.py");
+        assert!(launcher.find("LegionGo2Companion managed Desktop") < Some(4000));
+    }
 }

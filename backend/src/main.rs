@@ -47,7 +47,6 @@ fn main() {
         Some("fan-backup") => fan::backup(&args[1..]),
         Some("wifi-guard") => wifi::guard(&args[1..]),
         Some("display-io") => display::io(&args[1..]),
-        Some("desktop-launch") => desktop::launch(&args[1..]),
         Some(_) => {
             eprintln!("Legion Go 2 Companion's backend: unknown argument");
             2
