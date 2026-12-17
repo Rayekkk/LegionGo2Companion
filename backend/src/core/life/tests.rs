@@ -561,6 +561,81 @@ mod band {
             assert_eq!(fakes.saved("wifi"), kept);
         });
     }
+
+    #[test]
+    fn a_policy_that_waits_survives_an_update() {
+        run(async {
+            let fakes = Fakes::new();
+            let resume = json!({"band_policy": "6ghz"});
+            fakes.save_choices(json!({"wifi": {"enabled": false, "resume": resume}}));
+            fakes.core.start().await;
+            refuse(&fakes, "no_wifi");
+            fakes
+                .module(Name::Wifi)
+                .on("resume", |_, _| async { Ok(json!({"band_policy": "off"})) });
+            fakes.switch("wifi", true).await.unwrap();
+            seconds(1).await;
+            assert_eq!(fakes.saved("wifi")["resume"], resume);
+            fakes.core.unload().await;
+            fakes.core.uninstall().await;
+            assert_eq!(fakes.saved("wifi")["resume"], resume);
+        });
+    }
+
+    #[test]
+    fn a_switch_beside_a_late_start_does_not_wait_for_the_limit() {
+        run(async {
+            let fakes = started().await;
+            fakes.switch("rgb", false).await.unwrap();
+            takes(&fakes, Name::Vibration, "start", 1);
+            let began = tokio::time::Instant::now();
+            let core = fakes.core.clone();
+            let late = tokio::task::spawn_local(async move {
+                core.start_modules(&[Name::Vibration, Name::Controller])
+                    .await;
+            });
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            fakes.switch("rgb", true).await.unwrap();
+            late.await.unwrap();
+            assert!(began.elapsed() < Duration::from_secs(5));
+        });
+    }
+
+    #[test]
+    fn hardware_that_came_during_an_updater_starts_after_it() {
+        run(async {
+            let fakes = Fakes::new();
+            fakes.module(Name::Rgb).applies.set(false);
+            fakes.core.start().await;
+            let env = &fakes.core.env;
+            let (work, _) = op(env, Name::Vibration, Kind::Work);
+            fakes.root.write("proc/77/comm", "steamos-firmwar\n");
+            env.clock.advance(Duration::from_secs(3));
+            work.controller().err().unwrap();
+            seconds(1).await;
+            fakes.module(Name::Rgb).applies.set(true);
+            fakes.core.controller_event().await;
+            std::fs::remove_dir_all(fakes.root.0.join("proc/77")).unwrap();
+            env.clock.advance(Duration::from_secs(60));
+            seconds(600).await;
+            assert!(!env.shared.paused());
+            let did = fakes.did();
+            assert!(has(&did, "rgb.start"));
+        });
+    }
+
+    #[test]
+    fn a_full_disk_does_not_turn_off_a_module_that_started_late() {
+        run(async {
+            let fakes = Fakes::new();
+            takes(&fakes, Name::Rgb, "start", 20);
+            fakes.core.start().await;
+            let _ = std::fs::remove_dir_all(fakes.root.0.join("settings"));
+            fakes.root.write("settings", "a file");
+            seconds(30).await;
+            assert_eq!(fakes.status("rgb")["ready"], true);
+        });
+    }
 }
 
 mod stopping {
@@ -1031,6 +1106,37 @@ mod admission {
             std::fs::remove_dir_all(fakes.root.0.join("proc/77")).unwrap();
             seconds(5).await;
             assert_eq!(fakes.status("rgb")["ready"], true);
+        });
+    }
+
+    #[test]
+    fn choices_an_updater_kept_waiting_come_back_after_it() {
+        run(async {
+            let fakes = started().await;
+            let root = fakes.root.0.clone();
+            let rgb = fakes.module(Name::Rgb);
+            rgb.on("resume", |_, _| async {
+                Ok(json!({"control_enabled": true}))
+            });
+            fakes.switch("rgb", false).await.unwrap();
+            let first = Rc::new(std::cell::Cell::new(true));
+            rgb.on("restore", move |op, _| {
+                let comm = root.join("proc/77/comm");
+                let first = first.replace(false);
+                async move {
+                    if first {
+                        std::fs::create_dir_all(comm.parent().unwrap()).unwrap();
+                        std::fs::write(comm, "fwupdmgr\n").unwrap();
+                        op.env.clock.advance(Duration::from_secs(5));
+                    }
+                    op.controller().map(|_| Value::Null)
+                }
+            });
+            let _ = fakes.switch("rgb", true).await;
+            assert_ne!(fakes.saved("rgb"), json!({"enabled": true}));
+            std::fs::remove_dir_all(fakes.root.0.join("proc/77")).unwrap();
+            seconds(60).await;
+            assert_eq!(fakes.saved("rgb"), json!({"enabled": true}));
         });
     }
 

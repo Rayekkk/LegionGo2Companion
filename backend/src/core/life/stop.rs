@@ -179,10 +179,14 @@ impl Core {
             return; // still the one of an earlier update
         }
         let kept = async {
-            let resume = slot
-                .module
-                .resume(self.op(Name::Wifi, Kind::Cleanup))
-                .await?;
+            // a policy that still waits is the user's choice; the live state is only what came before it
+            let resume = match slot.choice().resume {
+                waits if !waits.is_empty() => waits,
+                _ => {
+                    let op = self.op(Name::Wifi, Kind::Cleanup);
+                    slot.module.resume(op).await?
+                }
+            };
             let kept = Choice {
                 update: true,
                 resume,

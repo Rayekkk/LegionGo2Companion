@@ -465,6 +465,9 @@ impl Core {
             // a start the updater met failed
             let failed = |n: &Name| n.is_controller() && !self.slot(*n).ready();
             let failed: Vec<Name> = Name::ALL.into_iter().filter(failed).collect();
+            for name in Name::ALL.into_iter().filter(|n| n.is_controller()) {
+                self.bring_back_later(name);
+            }
             self.start_modules(&failed).await;
             self.publish();
         }
@@ -526,6 +529,9 @@ impl Core {
         }
         for name in &new {
             self.slot(*name).applies.set(Some(true));
+            if self.paused(*name) {
+                self.slot(*name).health.borrow_mut().ready = false; // it starts after the pause
+            }
         }
         if let Some(known) = self.device.borrow_mut().as_mut() {
             known.controller_driver |= device.controller_driver;

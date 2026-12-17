@@ -98,6 +98,11 @@ impl Core {
         held: Option<Held>,
     ) -> Option<(Result<(), Error>, Held)> {
         self.slot(name).starting.set(true);
+        // the queue first, as a switch does: in the other order each waits for what the other has
+        let held = match held {
+            None => tokio::time::timeout(START_LIMIT, self.hold(&[name])).await,
+            Some(held) => Ok(held),
+        };
         let _turn = self.turn.lock().await;
         if self.closing.requested() {
             return None;
@@ -106,8 +111,8 @@ impl Core {
         let me = self.clone();
         let mut start = tokio::task::spawn_local(async move {
             let held = match held {
-                Some(held) => held,
-                None => me.hold(&[name]).await,
+                Ok(held) => held,
+                Err(_) => me.hold(&[name]).await,
             };
             let result = me.start_one(name).await;
             (result, held)
@@ -214,7 +219,7 @@ impl Core {
         if !self.closing.requested() && self.started.get() {
             if slot.choice().pending {
                 self.withdraw(name, "module_recovery_failed").await; // turned off while it started
-            } else if slot.ready() {
+            } else if slot.ready() && slot.choice() != Choice::on() {
                 let _ = self.bring_back(name).await; // noted in the module's status
             }
         }
@@ -254,6 +259,26 @@ impl Core {
             _ => {} // brought back, or kept for the next start
         }
         result
+    }
+
+    /// The same beside the calls, for a module that runs but whose choices still wait: a pause cut that short.
+    pub(super) fn bring_back_later(self: &Rc<Self>, name: Name) {
+        let slot = self.slot(name);
+        let waits = move |me: &Self| {
+            let (slot, choice) = (me.slot(name), me.slot(name).choice());
+            slot.enabled() && slot.ready() && !choice.pending && !choice.resume.is_empty()
+        };
+        if !waits(self) || slot.starting.get() {
+            return;
+        }
+        let me = self.clone();
+        spawn(&self.env.diag, async move {
+            let _held = me.hold(&[name]).await;
+            if waits(&me) && !me.closing.requested() {
+                let _ = me.bring_back(name).await; // noted in the module's status
+                me.publish();
+            }
+        });
     }
 
     /// Turning the module on failed: it is off, and its cleanup has to be confirmed before the next try.
