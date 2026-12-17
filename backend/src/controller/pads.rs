@@ -7,7 +7,6 @@
 //! back the reply to the command before, so only two equal reads count and every write is read back. Each pad is dealt
 //! with on its own: one that sleeps says nothing about the other.
 
-use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 
 use dk::Error;
@@ -16,7 +15,7 @@ use serde_json::{Value, json};
 use super::hw::ControllerHw;
 use super::packets::{SIDES, imu_err};
 use crate::core::device::Console;
-use crate::core::work::{Op, settled_read};
+use crate::core::work::{Op, settled_read_past_errors};
 use crate::diag::shown;
 
 const BYPASS: &str = "imu_bypass_enabled";
@@ -24,24 +23,6 @@ const SLEEP: &str = "auto_sleep_time";
 
 fn attribute(side: &str, name: &str) -> String {
     format!("{side}_handle/{name}")
-}
-
-/// [`settled_read`], where a failed read only counts as one that agrees with no other.
-fn settled<T: PartialEq>(op: &Op, read: impl Fn() -> Result<T, Error>) -> Result<Option<T>, Error> {
-    let failed = RefCell::new(None);
-    let count = Cell::new(0);
-    let value = settled_read(op, || {
-        Ok(read().map_err(|error| {
-            failed.replace(Some(error));
-            count.set(count.get() + 1);
-            count.get()
-        }))
-    })?;
-    match (value, failed.take()) {
-        (Some(Ok(value)), _) => Ok(Some(value)),
-        (_, Some(error)) => Err(error),
-        _ => Ok(None),
-    }
 }
 
 /// The pads behind one checked device, which is kept for the whole operation: a hotplug cannot redirect a rollback.
@@ -102,7 +83,7 @@ impl<'a> Pads<'a> {
     }
 
     fn bypass_settled(&self, side: &str) -> Result<bool, Error> {
-        settled(self.op, || self.bypass_once(side))?.ok_or_else(|| {
+        settled_read_past_errors(self.op, || self.bypass_once(side))?.ok_or_else(|| {
             imu_err(format!(
                 "The {side} controller IMU bypass reading did not settle."
             ))
@@ -198,12 +179,12 @@ pub(crate) fn apply_sleep(
                     ))
                 })
         };
-        match settled(op, read)? {
+        match settled_read_past_errors(op, read)? {
             Some(current) if current == minutes => Ok(true),
             None => Ok(false), // never written on a guess: the next check reads again
             Some(_) => {
                 hw.write_attr(&device, &name, &format!("{minutes}\n"))?;
-                Ok(settled(op, read)? == Some(minutes))
+                Ok(settled_read_past_errors(op, read)? == Some(minutes))
             }
         }
     };

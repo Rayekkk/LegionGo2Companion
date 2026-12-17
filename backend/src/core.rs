@@ -64,7 +64,7 @@ pub use device::{Console, Device};
 pub use life::{Core, Maintenance, Source};
 pub use root::Root;
 pub use store::Store;
-pub use work::{Monitor, Op, Stop, settled_read};
+pub use work::{Monitor, Op, Stop, settled_read, settled_read_past_errors};
 
 use crate::diag::Diag;
 

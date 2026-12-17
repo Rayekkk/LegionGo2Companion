@@ -4,6 +4,7 @@
 //! What every piece of a module's work carries ([`Op`]): the stop signal, the controllers' pause, the two hardware
 //! locks and the count of running threads.
 
+use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -445,6 +446,28 @@ pub fn settled_read<T: PartialEq>(
         last = value;
     }
     Ok(None)
+}
+
+/// [`settled_read`], where a failed read only counts as one that agrees with no other: the pads now and then
+/// leave a single read unanswered, mostly the first after a write.
+pub fn settled_read_past_errors<T: PartialEq>(
+    op: &Op,
+    read: impl Fn() -> Result<T, Error>,
+) -> Result<Option<T>, Error> {
+    let failed = RefCell::new(None);
+    let count = Cell::new(0);
+    let value = settled_read(op, || {
+        Ok(read().map_err(|error| {
+            failed.replace(Some(error));
+            count.set(count.get() + 1);
+            count.get()
+        }))
+    })?;
+    match (value, failed.take()) {
+        (Some(Ok(value)), _) => Ok(Some(value)),
+        (_, Some(error)) => Err(error),
+        _ => Ok(None),
+    }
 }
 
 /// A task of the core that nobody waits for; a panic in it is logged.

@@ -28,6 +28,7 @@ use crate::core::uevent::Uevent;
 use crate::core::work::{PAUSED, STOPPED};
 use crate::core::{
     Console, Device, Env, Fut, Module, Monitor, Op, ResumeWatch, Root, Store, settled_read,
+    settled_read_past_errors,
 };
 use crate::diag::{Key, shown};
 
@@ -948,7 +949,7 @@ impl Worker {
 
         let res: Result<(), Error> = (|| {
             self.hw.write_attr(&path, value)?;
-            if settled_read(op, read)?.as_deref() != Some(value) {
+            if settled_read_past_errors(op, read)?.as_deref() != Some(value) {
                 return Err(Error::os(
                     None,
                     "The controller did not confirm the requested value",

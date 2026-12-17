@@ -21,6 +21,8 @@ struct FakeState {
     attrs: HashMap<String, String>,
     stale_reads: HashMap<String, Vec<String>>,
     fail_reads: bool,
+    silent_after_write: bool,
+    next_read_times_out: bool,
     drop_writes: bool,
     writes: Vec<(String, String)>,
     go_s_frames: Vec<[u8; GO_S_FRAME_SIZE]>,
@@ -102,6 +104,9 @@ impl VibeHw for FakeHw {
         if st.fail_reads {
             return Err(Error::os(None, "pad sleeping"));
         }
+        if std::mem::take(&mut st.next_read_times_out) {
+            return Err(Error::os(Some(110), "Connection timed out"));
+        }
         let dev = st.dev_dir.clone().unwrap_or_default();
         let key = Self::rel_key(&dev, path);
         if let Some(queue) = st.stale_reads.get_mut(&key)
@@ -120,6 +125,7 @@ impl VibeHw for FakeHw {
         let dev = st.dev_dir.clone().unwrap_or_default();
         let key = Self::rel_key(&dev, path);
         st.writes.push((key.clone(), value.to_owned()));
+        st.next_read_times_out = st.silent_after_write;
         if !st.drop_writes {
             st.attrs.insert(key, value.to_owned());
         }
@@ -416,6 +422,22 @@ fn baseline_capture_uses_settled_read_and_blocks_first_write_on_error() {
             rig.hw.lock().unwrap().attrs["touchpad/vibration_enabled"],
             "false"
         );
+        rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+    });
+}
+
+#[test]
+fn a_pad_that_misses_the_first_read_after_a_write_keeps_the_new_value() {
+    run(async {
+        let rig = Rig::go2();
+        rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+        rig.hw.lock().unwrap().silent_after_write = true;
+        let res = rig
+            .call("vibe_set_intensity", vec![json!(3), json!("0"), json!("0")])
+            .await;
+        assert_eq!(res["ok"], json!(true), "{res}");
+        assert_eq!(res["state"]["settings"]["level"], json!(3));
+        assert_eq!(rig.hw.lock().unwrap().attrs["rumble_intensity"], "high");
         rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
     });
 }

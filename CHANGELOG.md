@@ -43,6 +43,7 @@ All notable changes to Legion Go 2 Companion, newest first.
 
 **Vibration**
 - The settings are no longer sent to a sleeping controller every few seconds.
+- A change is no longer undone with "The change wasn't confirmed" when the controller had accepted it.
 
 **Battery**
 - The protection can be turned off and reset also when the firmware reports two charging modes at once.
