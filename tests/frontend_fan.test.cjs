@@ -13,7 +13,7 @@ function harness(initialState=initial){
   let state=json(initialState), read=null, failSave=false,modal=null;const toasts=[];
   const h=mount('fan.tsx',{component:'FanPage',clock:100000,
     ui:{GamepadButton:{OK:1,CANCEL:2,BUMPER_LEFT:5,BUMPER_RIGHT:6,DIR_UP:9,DIR_DOWN:10,DIR_LEFT:11,DIR_RIGHT:12},
-      showModal:(node,parent,props)=>{modal={node,props,Close(){props.fnOnClose?.();}};return modal;}},
+      showModal:(node,parent,props)=>{modal={props,Close(){props.fnOnClose?.();}};modal.node=node.props.draw(()=>modal.Close());return modal;}},
     api:{toaster:{toast:t=>toasts.push(t)},callable:name=>async(...args)=>{
         h.calls.push({name,args:json(args)});
         if(name==='fan_get_state')return read?read():json(state);

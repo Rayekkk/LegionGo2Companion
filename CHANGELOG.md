@@ -9,6 +9,12 @@ All notable changes to Legion Go 2 Companion, newest first.
 - **Plugin:** the license is GPL-3.0-or-later with additional terms instead of BSD 3-Clause; older versions keep theirs.
 - **Plugin:** the backend is a native program instead of Python. The functions, settings and the panel stay as they were.
 
+### 🐛 Fixed
+
+- **Plugin:** it works again after Decky crashes or is killed, without restarting the console.
+- **Plugin:** when its backend has stopped, the panel says at once to restart Decky instead of waiting 10 seconds.
+- **Fan Control:** if the full-screen curve editor cannot be shown, only its window closes; Steam stays on screen.
+
 ## [2.5.0] - 2026-12-08
 
 ### ✨ Added

@@ -10,8 +10,10 @@
 import asyncio
 import itertools
 import json
+import multiprocessing
 import os
 import platform
+import signal
 import sys
 import tempfile
 
@@ -19,6 +21,8 @@ import decky
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RESTART_CODE = 75  # the program asks to be started again
+PARENT = os.getppid()
+STOPPED = "The plugin's backend stopped. Restart Decky; if it stops again, the Decky log says why."
 
 
 def _park_at_socket_eof():
@@ -46,7 +50,7 @@ def _program():
         backends = json.load(f)["decky_reloaded"]["backend"]
     path = backends.get(platform.machine())
     if path is None:
-        raise RuntimeError(f"this plugin has no backend for {platform.machine()}")
+        raise RuntimeError(f"This plugin has no backend for this processor ({platform.machine()}).")
     path = os.path.join(HERE, path)
     if not os.access(path, os.X_OK):  # a loader that did not set the plugin's modes
         os.chmod(path, os.stat(path).st_mode | 0o100)
@@ -67,6 +71,8 @@ def _decky_plugin():
 class Plugin:
     def __init__(self):
         self._writer = None
+        self._failed = None  # what calls answer once the backend ended for good
+        self._stopping = False
         self._ready = asyncio.Event()
         self._pending = {}
         self._ids = itertools.count()
@@ -82,7 +88,14 @@ class Plugin:
         return call
 
     async def _send(self, message):
-        await asyncio.wait_for(self._ready.wait(), 10)
+        if self._failed is None:
+            try:
+                await asyncio.wait_for(self._ready.wait(), 10)
+            except TimeoutError:
+                if self._failed is None:
+                    raise RuntimeError("The plugin's backend is not ready yet. Try again in a moment.") from None
+        if self._failed is not None:
+            raise RuntimeError(self._failed)
         key = str(next(self._ids))
         reply = asyncio.get_running_loop().create_future()
         self._pending[key] = reply
@@ -90,13 +103,31 @@ class Plugin:
         await self._writer.drain()
         return await reply
 
+    async def _end_with_decky(self):
+        # Decky that crashed or was killed stops no plugin: this process would stay, and its backend with the lock every
+        # later backend waits for. A second SIGTERM would cut off a stop that already runs.
+        # The parent is Decky, or the fork server Decky starts plugins from, which outlives it: then Python's own
+        # sentinel tells. (With plain fork the other plugins keep each other's sentinel open.)
+        loader = multiprocessing.parent_process()
+        while os.getppid() == PARENT and (loader is None or loader.is_alive()):
+            await asyncio.sleep(2)
+        if not self._stopping:
+            os.kill(os.getpid(), signal.SIGTERM)
+
+    async def _start(self):
+        env = {**os.environ, "DRL_PLUGIN_SOCKET": self._socket}
+        if getattr(decky, "DECKY_PLUGIN_LOG", None):
+            env["DRL_PLUGIN_LOG"] = decky.DECKY_PLUGIN_LOG  # one log for both
+        try:
+            return await asyncio.create_subprocess_exec(_program(), env=env)
+        except Exception as e:
+            self._failed = str(e) if isinstance(e, RuntimeError) else STOPPED  # an OSError names the path
+            raise
+
     async def _main(self):
-        program = _program()
+        self._watch = asyncio.create_task(self._end_with_decky())
         while True:
-            env = {**os.environ, "DRL_PLUGIN_SOCKET": self._socket}
-            if getattr(decky, "DECKY_PLUGIN_LOG", None):
-                env["DRL_PLUGIN_LOG"] = decky.DECKY_PLUGIN_LOG  # one log for both
-            process = await asyncio.create_subprocess_exec(program, env=env)
+            process = await self._start()
             reader = await self._connect(process)
             if reader is not None:
                 await self._relay(reader)
@@ -106,6 +137,7 @@ class Plugin:
                 reply.set_exception(RuntimeError("the plugin's backend stopped"))
             self._pending.clear()
             if code != RESTART_CODE:
+                self._failed = STOPPED
                 decky.logger.error(f"the backend ended with {code}")
                 return
 
@@ -144,6 +176,7 @@ class Plugin:
                 decky.logger.error(f"the backend's {step} step: {e}")
 
     async def _unload(self):
+        self._stopping = True
         # the program ends when this process does and the connection closes, after _uninstall if that comes. It
         # learns of an uninstall first, so it still runs that step if Decky kills this process during the unload step.
         plugin = _decky_plugin()

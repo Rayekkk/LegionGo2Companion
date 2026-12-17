@@ -2,11 +2,11 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 import { useQuickAccessVisible } from "@decky/api";
 import { ButtonItem, PanelSection, PanelSectionRow, ToggleField, Focusable, GamepadButton,
-  DropdownItem, Dropdown, DialogBody, DialogLabel, DialogFooter, DialogButton, showModal, Spinner } from "@decky/ui";
+  DropdownItem, Dropdown, DialogBody, DialogLabel, DialogFooter, DialogButton, Spinner } from "@decky/ui";
 import { FC, useEffect, useRef, useState } from "react";
 import { CurveAxes, CurveDialog, CurveGraph as Graph, curveLayout, type CurveLayout, type CurveSize, type Point } from "@rayek/deckykit/frontend/curve";
 import { errorText, rpc } from "./shared";
-import { colors, infoRow, notify as toast } from "@rayek/deckykit/frontend/ui";
+import { colors, infoRow, notify as toast, openWindow } from "@rayek/deckykit/frontend/ui";
 import { canTakeOver, curveName as title, editPoint, fanStatus, nudgeSpeed, pointText, saveLabel, speedText,
   TAKE_OVER_NOTE } from "../desktop/native/fan.mjs";
 import { FAN_BETA_TEXT } from "../desktop/native/modules.mjs";
@@ -163,7 +163,7 @@ export const FanPage: FC<{viewVisible?: boolean; isViewVisible?: () => boolean; 
   const [selected, setSelected] = useState(initialEditor?.selected ?? 0);
   const [rpmStep, setRpmStep] = useState(initialEditor?.rpmStep ?? 100);
   const drafts = useRef<Record<string,EditorDraft>>(initialEditor?.drafts ?? {});
-  const modal = useRef<ReturnType<typeof showModal> | null>(null);
+  const modal = useRef<ReturnType<typeof openWindow> | null>(null);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   // The control whose last change failed shows that error until the next change.
@@ -303,11 +303,11 @@ export const FanPage: FC<{viewVisible?: boolean; isViewVisible?: () => boolean; 
     drafts.current[scope]={curve:clone(draft),dirty:dirtyRef.current,revision:baseRevision.current};
     const initial={scope,selected,drafts:JSON.parse(JSON.stringify(drafts.current)),rpmStep};
     setModalOpen(true);
-    modal.current=showModal(<FullEditor initial={initial} onClosed={() => setModalOpen(false)}
+    modal.current=openWindow("Fan Control",close => <FullEditor initial={initial} closeModal={close} onClosed={() => setModalOpen(false)}
       onResult={result=>{if(!mounted.current)return;drafts.current=result.drafts;setScope(result.scope);scopeRef.current=result.scope;
         setSelected(result.selected);setRpmStep(result.rpmStep);const entry=result.drafts[result.scope];
         if(entry){setDraft(clone(entry.curve));setDirty(entry.dirty);dirtyRef.current=entry.dirty;baseRevision.current=entry.revision;}}} />,
-      undefined,{strTitle:"Fan curve editor",bNeverPopOut:true,fnOnClose:()=>{modal.current=null;if(mounted.current)setModalOpen(false);}});
+      {strTitle:"Fan curve editor",bNeverPopOut:true,fnOnClose:()=>{modal.current=null;if(mounted.current)setModalOpen(false);}});
   };
   const curveOptions=["global",...status.presets].map(p=>({data:p,label:`${title(p)}${p!=="global" && !status.settings.presets[p] ? " · inherits global" : ""}${drafts.current[p]?.dirty ? " · unsaved" : ""}`}));
   const stepOptions=(unit === "percent" ? PERCENT_EDIT_STEPS : RPM_EDIT_STEPS).map(step=>({data:step,label:unit === "percent" ? `${step}%` : `${step} RPM`}));

@@ -18,7 +18,7 @@ license = "GPL-3.0-or-later"
 publish = false
 
 [dependencies]
-deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", tag = "v0.3.0", version = "=0.3.0", features = ["update"] }
+deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", tag = "v0.4.0", version = "=0.4.0", features = ["update"] }
 legion-sys = { path = "sys" }
 regex-lite = "0.1"
 # float_roundtrip: a number from the panel or a settings file is the same double Python's float() gives; preserve_order:
@@ -31,7 +31,7 @@ nix = { version = "0.30", default-features = false, features = ["dir", "fs", "po
 
 [dev-dependencies]
 # dk::fs::fault
-deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", tag = "v0.3.0", version = "=0.3.0", features = ["testing"] }
+deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", tag = "v0.4.0", version = "=0.4.0", features = ["testing"] }
 tokio = { version = "1", default-features = false, features = ["test-util"] }
 
 [lints]
