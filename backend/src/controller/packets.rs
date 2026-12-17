@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 
-//! Pure packet decoders, InputPlumber filter math, and IMU state helpers.
+//! Pure packet decoders and InputPlumber filter math.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -9,6 +9,7 @@ use dk::Error;
 use serde_json::{Value, json};
 
 pub(crate) const SOURCES: [&str; 4] = ["system", "combined", "left", "right"];
+pub(crate) const SIDES: [&str; 2] = ["left", "right"];
 pub(crate) const SLEEP_MINUTES: [i64; 7] = [0, 5, 10, 15, 30, 45, 60];
 pub(crate) const IMU_KEYS: [&str; 6] = [
     "Accelerometer:Center",
@@ -70,26 +71,9 @@ impl ImuPair {
     }
 }
 
-pub(crate) fn desired_imu_for_source(
-    source: &str,
-    baseline: ImuPair,
-    actual: ImuPair,
-    last_applied: Option<ImuPair>,
-) -> Result<ImuPair, Error> {
-    if !SOURCES.contains(&source) {
-        return Err(imu_err("Unsupported gyro source."));
-    }
-    let mut result = actual;
-    for side in ["left", "right"] {
-        if source == "combined" || source == side {
-            result.set(side, true);
-        } else if let Some(owned) = last_applied
-            && result.get(side) == owned.get(side)
-        {
-            result.set(side, baseline.get(side));
-        }
-    }
-    Ok(result)
+/// Whether the source uses the motion sensor of this pad.
+pub(crate) fn selects(source: &str, side: &str) -> bool {
+    source == "combined" || source == side
 }
 
 pub(crate) fn desired_filters(source: &str) -> Vec<String> {

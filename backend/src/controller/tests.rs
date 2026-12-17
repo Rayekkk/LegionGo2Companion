@@ -1,591 +1,1084 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 
+mod rig;
+#[cfg(unix)]
+mod sysfs;
+
 use std::collections::{BTreeMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use dk::Error;
+use dk::fs::fault;
 use serde_json::{Value, json};
 
-use super::Controller;
-use super::hw::{ControllerHw, HidRecord, ImuStatus, PacketReader};
+use super::hw::{ControllerHw, HidRecord, PacketReader, RealHw};
 use super::packets::{
-    IMU_KEYS, ImuPair, ctl_err, desired_filters, desired_imu_for_source, parse_physical_report,
-    parse_virtual_report,
+    IMU_KEYS, SIDES, ctl_err, desired_filters, filter_map, imu_err, imu_values,
+    parse_physical_report, parse_virtual_report, selects,
 };
-use crate::core::device::{Console, Device};
+use super::{Controller, ControllerState, read_batteries};
+use crate::core::device::Console;
 use crate::core::root::Root;
-use crate::core::testing::{Scratch, env, op, run};
+use crate::core::testing::{Scratch, env, op, run, vectors};
 use crate::core::work::{Kind, Op};
-use crate::core::{Module, Name};
+use crate::core::{Env, Module, Name};
+use rig::{FOREIGN, FakeHw, NODE, OTHER_IMU, Rig, USB, filtered};
 
-struct FakeState {
-    physical: Option<HidRecord>,
-    virtual_rec: Option<HidRecord>,
-    filters: BTreeMap<String, Vec<String>>,
-    imu: ImuPair,
-    imu_error: Option<String>,
-    sleep_supported: bool,
-    sleep_confirm: bool,
-    sleep_written: Option<(u8, u8)>,
-    service_owner: String,
-    battery_sample: Option<Value>,
-    stream_packets: VecDeque<Vec<u8>>,
-}
+const SILENT_LEFT: &str = "The left controller returned an invalid IMU bypass state.";
+const SILENT_RIGHT: &str = "The right controller returned an invalid IMU bypass state.";
 
-impl Default for FakeState {
-    fn default() -> Self {
-        let mut filters = BTreeMap::new();
-        filters.insert("hidraw://hidraw0".into(), vec![]);
-        Self {
-            physical: Some(HidRecord {
-                path: "/dev/hidraw0".into(),
-                sysfs: "/sys/devices/pci0000:00/usb3/3-2/3-2:1.2/0003:17EF:61EB.0001".into(),
-                pid: "61eb".into(),
-                driver: "hid-lenovo-go".into(),
-                devnum: "240:0".into(),
-                identity: "17ef:61eb:02".into(),
-            }),
-            virtual_rec: None,
-            filters,
-            imu: ImuPair {
-                left: false,
-                right: false,
-            },
-            imu_error: None,
-            sleep_supported: true,
-            sleep_confirm: true,
-            sleep_written: None,
-            service_owner: ":1.42".into(),
-            battery_sample: Some(json!({
-                "battery_left": 85,
-                "battery_right": 90,
-                "connection_left": "attached",
-                "connection_right": "attached",
-            })),
-            stream_packets: VecDeque::new(),
+/// The journal 2.5.0 wrote for "left".
+fn journal_250() -> Value {
+    json!({
+        "gyro_source": "left",
+        "ownership": {
+            "identity": USB,
+            "baseline": [],
+            "applied": desired_filters("left"),
+            "previous": desired_filters("left"),
+            "pending": false,
+            "imu_baseline": {"left": false, "right": false},
+            "imu_applied": {"left": true, "right": false},
+            "imu_previous": {"left": true, "right": false},
         }
-    }
+    })
 }
 
-struct FakeReader {
-    state: Arc<Mutex<FakeState>>,
+#[test]
+fn a_source_is_set_confirmed_and_given_back() {
+    run(async {
+        let rig = Rig::new();
+        let before = rig.hw();
+        rig.start().await;
+        let status = rig.choose("left").await.unwrap();
+        assert_eq!(status["gyro_source"], "left");
+        assert_eq!(status["applied_source"], "left");
+        assert_eq!(status["controlled"], true);
+        assert_eq!(status["recovery_pending"], false);
+        let actual = json!({"left": true, "right": false});
+        assert_eq!(status["imu"]["actual"], actual);
+        assert_eq!(rig.state().ours(), filtered("left"));
+        assert_eq!(rig.saved(), journal_250());
+        assert_eq!(rig.writes(), ["left=true", "filters=5"]);
+
+        rig.choose("combined").await.unwrap();
+        assert_eq!(rig.state().bypass(), [true, true]);
+        rig.choose("right").await.unwrap();
+        assert_eq!(rig.state().bypass(), [false, true]);
+        assert_eq!(rig.state().ours(), filtered("right"));
+
+        let status = rig
+            .call("controller_release_control", vec![])
+            .await
+            .unwrap();
+        assert_eq!(status["gyro_source"], "system");
+        assert_eq!(status["error"], "");
+        assert_eq!(rig.hw(), before);
+        let released = json!({"gyro_source": "system", "ownership": null});
+        assert_eq!(rig.saved(), released);
+        rig.unload().await;
+    });
 }
 
-impl PacketReader for FakeReader {
-    fn read_packet(&mut self, _timeout: Duration) -> Result<Option<Vec<u8>>, Error> {
-        let mut s = self.state.lock().unwrap();
-        if let Some(pkt) = s.stream_packets.pop_front() {
-            Ok(Some(pkt))
-        } else {
-            drop(s);
-            std::thread::sleep(Duration::from_millis(5));
-            Ok(None)
+#[test]
+fn what_undoes_a_change_is_on_the_disk_before_the_hardware_changes() {
+    run(async {
+        let rig = Rig::new();
+        rig.start().await;
+        rig.choose("left").await.unwrap();
+        for (saved, hw) in &rig.state().moments {
+            let saved: Value = serde_json::from_str(saved).expect("saved before the first write");
+            let owner = &saved["state"]["ownership"];
+            assert_eq!(owner["pending"], true);
+            assert_eq!(owner["baseline"], json!([]));
+            let own = json!({"left": false, "right": false});
+            assert_eq!(owner["imu_baseline"], own);
+            assert!(hw.filters[NODE].contains(&FOREIGN.to_owned()));
         }
-    }
+        rig.unload().await;
+    });
 }
 
-struct FakeHw {
-    state: Arc<Mutex<FakeState>>,
-}
-
-impl FakeHw {
-    fn new() -> (Arc<Self>, Arc<Mutex<FakeState>>) {
-        let state = Arc::new(Mutex::new(FakeState::default()));
-        (
-            Arc::new(Self {
-                state: state.clone(),
-            }),
-            state,
-        )
-    }
-}
-
-impl ControllerHw for FakeHw {
-    fn hid_inventory(
-        &self,
-        _root: &Root,
-        _console: Console,
-    ) -> (Option<HidRecord>, Option<HidRecord>) {
-        let s = self.state.lock().unwrap();
-        (s.physical.clone(), s.virtual_rec.clone())
-    }
-
-    fn busctl_text(&self, args: &[&str], _timeout: Duration) -> Result<String, Error> {
-        let mut s = self.state.lock().unwrap();
-        match args.first().copied() {
-            Some("tree") => Ok("/org/shadowblip/InputPlumber/CompositeDevice0\n".into()),
-            Some("set-property") if args.get(4) == Some(&"FilteredEvents") => {
-                // set-property SERVICE PATH INTERFACE FilteredEvents a{sas} N key len vals...
-                let count: usize = args[6].parse().unwrap();
-                let mut idx = 7;
-                let mut map = BTreeMap::new();
-                for _ in 0..count {
-                    let key = args[idx].to_owned();
-                    let n: usize = args[idx + 1].parse().unwrap();
-                    idx += 2;
-                    let vals: Vec<String> =
-                        args[idx..idx + n].iter().map(|v| (*v).to_owned()).collect();
-                    idx += n;
-                    map.insert(key, vals);
+/// Whatever moment the process dies at, the next start reaches the saved choice, and System default then gives back
+/// the values from before Companion.
+#[test]
+fn a_death_at_any_write_is_recovered_from() {
+    run(async {
+        let steps: [(&[&str], bool); 5] = [
+            (&["left"], false),
+            (&["left", "right"], false),
+            (&["combined", "system"], false),
+            (&["right", "combined", "left"], false),
+            (&["combined"], true),
+        ];
+        let mut moments = 0;
+        for (choices, stop) in steps {
+            let rig = Rig::new();
+            let before = rig.hw();
+            rig.start().await;
+            for choice in choices {
+                rig.choose(choice).await.unwrap();
+            }
+            if stop {
+                rig.unload().await;
+            }
+            let all = rig.state().moments.clone();
+            for (saved, hw) in all {
+                moments += 1;
+                let scratch = Scratch::go2();
+                scratch.write("settings/controller_settings.json", &saved);
+                let next = Rig::over(scratch, hw);
+                next.start().await;
+                let status = next.status().await;
+                let source = status["gyro_source"].as_str().unwrap().to_owned();
+                assert_eq!(status["error"], "", "{choices:?} {saved}");
+                assert_eq!(status["controlled"], source != "system", "{saved}");
+                if source != "system" {
+                    assert_eq!(next.state().ours(), filtered(&source));
+                    let wanted = SIDES.map(|side| selects(&source, side));
+                    assert_eq!(next.state().bypass(), wanted);
+                    next.choose("system").await.unwrap();
                 }
-                s.filters = map;
-                Ok(String::new())
-            }
-            _ => Err(ctl_err(format!("unexpected busctl_text: {args:?}"))),
-        }
-    }
-
-    fn busctl_json(&self, args: &[&str]) -> Result<Value, Error> {
-        let s = self.state.lock().unwrap();
-        match args.first().copied() {
-            Some("get-property") if args.get(4) == Some(&"FilteredEvents") => Ok(json!(s.filters)),
-            Some("call") if args.get(4) == Some(&"GetAll") => {
-                let mut filterable = serde_json::Map::new();
-                filterable.insert("hidraw://hidraw0".into(), json!(IMU_KEYS));
-                Ok(json!([{
-                    "Name": {"data": "Lenovo Legion Go 2"},
-                    "FilterableEvents": {"data": filterable},
-                    "FilteredEvents": {"data": s.filters},
-                }]))
-            }
-            Some("call") if args.get(4) == Some(&"GetNameOwner") => Ok(json!([s.service_owner])),
-            Some("call") if args.get(4) == Some(&"GetConnectionUnixProcessID") => Ok(json!([0])),
-            _ => Err(ctl_err(format!("unexpected busctl_json: {args:?}"))),
-        }
-    }
-
-    fn read_imu_status(&self, _op: &Op, _console: Console) -> ImuStatus {
-        let s = self.state.lock().unwrap();
-        if let Some(err) = &s.imu_error {
-            ImuStatus::unavailable(err.clone())
-        } else {
-            ImuStatus {
-                available: true,
-                actual: Some(s.imu),
-                identity: Some("fake-imu".into()),
-                reason: String::new(),
+                assert_eq!(next.hw(), before, "{choices:?} {saved}");
+                next.unload().await;
             }
         }
-    }
-
-    fn apply_imu(
-        &self,
-        _op: &Op,
-        _console: Console,
-        expected: ImuPair,
-        desired: ImuPair,
-    ) -> Result<(), Error> {
-        let mut s = self.state.lock().unwrap();
-        if let Some(err) = &s.imu_error {
-            return Err(ctl_err(err.clone()));
-        }
-        if s.imu != expected {
-            return Err(ctl_err("IMU bypass changed before the operation."));
-        }
-        s.imu = desired;
-        Ok(())
-    }
-
-    fn sleep_supported(&self, _root: &Root, _console: Console) -> bool {
-        self.state.lock().unwrap().sleep_supported
-    }
-
-    fn apply_sleep(&self, _op: &Op, _console: Console, left: u8, right: u8) -> Result<bool, Error> {
-        let mut s = self.state.lock().unwrap();
-        s.sleep_written = Some((left, right));
-        Ok(s.sleep_confirm)
-    }
-
-    fn sample_battery(
-        &self,
-        _root: &Root,
-        _console: Console,
-        _physical: &HidRecord,
-        _timeout: Duration,
-    ) -> Result<Option<Value>, Error> {
-        Ok(self.state.lock().unwrap().battery_sample.clone())
-    }
-
-    fn open_stream(
-        &self,
-        _root: &Root,
-        _console: Console,
-        _record: &HidRecord,
-    ) -> Result<Box<dyn PacketReader>, Error> {
-        Ok(Box::new(FakeReader {
-            state: self.state.clone(),
-        }))
-    }
-}
-
-fn sample_physical_packet() -> Vec<u8> {
-    let mut pkt = vec![0u8; 64];
-    pkt[0] = 0x04;
-    pkt[1] = 0x3c;
-    pkt[2] = 0x74;
-    pkt[5] = 82; // battery_left
-    pkt[7] = 77; // battery_right
-    pkt[9] = 0; // xinput
-    pkt[12] = 2; // attached
-    pkt[13] = 3; // detached
-    pkt[26..28].copy_from_slice(&512u16.to_be_bytes());
-    pkt[28..30].copy_from_slice(&256u16.to_be_bytes());
-    pkt[41..43].copy_from_slice(&(-12i16).to_be_bytes());
-    pkt
-}
-
-#[test]
-fn pure_packet_decoders_and_filter_math() {
-    let pkt = sample_physical_packet();
-    let parsed = parse_physical_report(&pkt).expect("64-byte physical");
-    assert_eq!(parsed["battery_left"], json!(82));
-    assert_eq!(parsed["battery_right"], json!(77));
-    assert_eq!(parsed["connection_left"], json!("attached"));
-    assert_eq!(parsed["connection_right"], json!("detached"));
-    assert_eq!(parsed["mode"], json!("xinput"));
-    assert_eq!(parsed["touchpad"]["is_touching"], json!(true));
-    assert_eq!(parsed["gyro_left"]["x"], json!(-12));
-
-    assert!(parse_physical_report(&pkt[..60]).is_some());
-    assert!(parse_physical_report(&pkt[..59]).is_none());
-
-    let mut vpkt = vec![0u8; 64];
-    vpkt[0..4].copy_from_slice(&[0x01, 0x00, 0x09, 0x40]);
-    vpkt[4..8].copy_from_slice(&99u32.to_le_bytes());
-    vpkt[10] = 0x10;
-    let vparsed = parse_virtual_report(&vpkt).expect("virtual");
-    assert_eq!(vparsed["frame"], json!(99));
-    assert_eq!(vparsed["touchpad"]["is_touching"], json!(true));
-
-    assert_eq!(
-        desired_filters("left"),
-        vec![
-            "Accelerometer:Center",
-            "Accelerometer:Right",
-            "Gyroscope:Center",
-            "Gyroscope:Right"
-        ]
-    );
-    let base = ImuPair {
-        left: false,
-        right: false,
-    };
-    let next = desired_imu_for_source("left", base, base, None).unwrap();
-    assert_eq!(
-        next,
-        ImuPair {
-            left: true,
-            right: false
-        }
-    );
-}
-
-#[test]
-fn usb_bus_change_does_not_lock_gyro_and_system_always_releases() {
-    run(async {
-        let scratch = Scratch::go2();
-        let e = env(&scratch);
-        let (hw, st) = FakeHw::new();
-        let module = Controller::with_hw(hw);
-        let dev = Device::detect(&e.root);
-        assert!(module.applicable(&e, &dev).await.unwrap());
-
-        let (o, _stop) = op(&e, Name::Controller, Kind::Work);
-        module.start(o.clone()).await.unwrap();
-
-        let status = module
-            .call(o.clone(), "controller_set_gyro_source", vec![json!("left")])
-            .await
-            .unwrap();
-        assert_eq!(status["gyro_source"], json!("left"));
-        assert_eq!(status["controlled"], json!(true));
-
-        // Simulate USB bus re-enumeration (different sysfs bus path, same bus-independent identity).
-        {
-            let mut g = st.lock().unwrap();
-            g.physical.as_mut().unwrap().sysfs =
-                "/sys/devices/pci0000:00/usb5/5-1/5-1:1.2/0003:17EF:61EB.0002".into();
-        }
-        let status = module
-            .call(
-                o.clone(),
-                "controller_set_gyro_source",
-                vec![json!("right")],
-            )
-            .await
-            .unwrap();
-        assert_eq!(status["gyro_source"], json!("right"));
-        assert_eq!(status["controlled"], json!(true));
-
-        // Even if the controller disconnects completely, choosing System releases ownership cleanly.
-        st.lock().unwrap().physical = None;
-        let released = module
-            .call(o.clone(), "controller_release_control", vec![])
-            .await
-            .unwrap();
-        assert_eq!(released["gyro_source"], json!("system"));
-        assert_eq!(released["controlled"], json!(false));
-
-        module.unload(o).await.unwrap();
+        assert!(moments >= 40, "{moments}");
     });
 }
 
 #[test]
-fn release_restores_filters_even_when_imu_bypass_read_fails() {
+fn a_stop_gives_everything_back_and_keeps_the_choice() {
     run(async {
-        let scratch = Scratch::go2();
-        let e = env(&scratch);
-        let (hw, st) = FakeHw::new();
-        let module = Controller::with_hw(hw);
-        let dev = Device::detect(&e.root);
-        assert!(module.applicable(&e, &dev).await.unwrap());
-
-        let (o, _stop) = op(&e, Name::Controller, Kind::Work);
-        module.start(o.clone()).await.unwrap();
-
-        module
-            .call(o.clone(), "controller_set_gyro_source", vec![json!("left")])
-            .await
-            .unwrap();
-        assert!(!st.lock().unwrap().filters["hidraw://hidraw0"].is_empty());
-
-        // Now pad IMU bypass read fails during release.
-        st.lock().unwrap().imu_error = Some("pad asleep".into());
-        let released = module
-            .call(o.clone(), "controller_release_control", vec![])
-            .await
-            .unwrap();
-        assert_eq!(released["gyro_source"], json!("system"));
-        // InputPlumber filters were restored to baseline (empty) and NOT rolled back!
-        assert!(st.lock().unwrap().filters["hidraw://hidraw0"].is_empty());
-
-        module.unload(o).await.unwrap();
+        let rig = Rig::new();
+        let before = rig.hw();
+        rig.start().await;
+        rig.choose("combined").await.unwrap();
+        rig.unload().await;
+        assert_eq!(rig.hw(), before);
+        assert_eq!(rig.saved()["gyro_source"], "combined");
+        let rig = rig.restart().await;
+        assert_eq!(rig.status().await["controlled"], true);
+        assert_eq!(rig.state().bypass(), [true, true]);
+        rig.unload().await;
     });
 }
 
 #[test]
-fn controller_event_restores_gyro_promptly_without_false_conflict() {
+fn a_release_of_both_pads_takes_four_settled_reads_at_most() {
     run(async {
-        let scratch = Scratch::go2();
-        let e = env(&scratch);
-        let (hw, st) = FakeHw::new();
-        let module = Controller::with_hw(hw);
-        let dev = Device::detect(&e.root);
-        assert!(module.applicable(&e, &dev).await.unwrap());
-
-        let (o, _stop) = op(&e, Name::Controller, Kind::Work);
-        module.start(o.clone()).await.unwrap();
-
-        module
-            .call(o.clone(), "controller_set_gyro_source", vec![json!("left")])
-            .await
-            .unwrap();
-        assert!(st.lock().unwrap().imu.left);
-
-        // Pad reconnects and resets its IMU bypass back to baseline (false) without restarting InputPlumber.
-        st.lock().unwrap().imu.left = false;
-
-        // controller_event wakes the watchdog immediately (no 60 s wait) and restores without conflict.
-        module.controller_event();
-        for _ in 0..4 {
-            tokio::task::yield_now().await;
-            tokio::time::sleep(Duration::from_millis(20)).await;
-            e.shared.drain(Name::Controller).await;
-        }
-
-        let status = module
-            .call(o.clone(), "controller_get_status", vec![])
-            .await
-            .unwrap();
-        assert_eq!(status["conflict"], json!(false));
-        assert_eq!(status["error"], json!(""));
-        assert!(st.lock().unwrap().imu.left);
-
-        module.unload(o).await.unwrap();
+        let rig = Rig::new();
+        rig.start().await;
+        rig.choose("combined").await.unwrap();
+        let began = rig.env.clock.now();
+        rig.unload().await;
+        let took = rig.env.clock.now() - began;
+        assert!(took <= Duration::from_millis(600), "{took:?}");
     });
 }
 
-#[test]
-fn combined_mode_single_pad_reconnect_restores_without_conflict() {
-    run(async {
-        let scratch = Scratch::go2();
-        let e = env(&scratch);
-        let (hw, st) = FakeHw::new();
-        let module = Controller::with_hw(hw);
-        let dev = Device::detect(&e.root);
-        assert!(module.applicable(&e, &dev).await.unwrap());
+mod a_pad_that_does_not_answer {
+    use super::*;
 
-        let (o, _stop) = op(&e, Name::Controller, Kind::Work);
-        module.start(o.clone()).await.unwrap();
+    #[test]
+    fn holds_up_neither_the_filters_nor_the_choice_of_system_default() {
+        run(async {
+            let rig = Rig::new();
+            let before = rig.hw();
+            rig.start().await;
+            rig.choose("combined").await.unwrap();
+            rig.state().hw.pads[0].asleep = true;
+            let status = rig.choose("system").await.unwrap();
+            assert_eq!(status["gyro_source"], "system");
+            assert_eq!(status["recovery_pending"], true);
+            let text = format!("{SILENT_LEFT} Restoration remains pending.");
+            assert_eq!(status["error"], text);
+            assert_eq!(rig.state().ours(), [FOREIGN]);
+            assert_eq!(rig.state().bypass(), [true, false]);
+            // 2.5.0 can go on from this journal: the pad is at `previous`, on its way to `applied`
+            let owner = rig.saved()["ownership"].clone();
+            assert_eq!(owner["pending"], true);
+            assert_eq!(owner["applied"], owner["baseline"]);
+            let own = json!({"left": false, "right": false});
+            assert_eq!(owner["imu_applied"], own);
+            let left = json!({"left": true, "right": false});
+            assert_eq!(owner["imu_previous"], left);
 
-        module
-            .call(
-                o.clone(),
-                "controller_set_gyro_source",
-                vec![json!("combined")],
-            )
-            .await
-            .unwrap();
-        assert_eq!(
-            st.lock().unwrap().imu,
-            ImuPair {
-                left: true,
-                right: true
-            }
-        );
+            // the pad wakes without an event
+            rig.state().hw.pads[0].asleep = false;
+            rig.seconds(65).await;
+            assert_eq!(rig.hw(), before);
+            let status = rig.status().await;
+            assert_eq!(status["recovery_pending"], false);
+            assert_eq!(status["error"], "");
+            rig.unload().await;
+        });
+    }
 
-        // Only the right pad reconnects (right resets to false while left stays true).
-        st.lock().unwrap().imu.right = false;
-        module.controller_event();
-        for _ in 0..4 {
-            tokio::task::yield_now().await;
-            tokio::time::sleep(Duration::from_millis(20)).await;
-            e.shared.drain(Name::Controller).await;
-        }
+    #[test]
+    fn is_given_back_by_a_later_start_too() {
+        run(async {
+            let rig = Rig::new();
+            let before = rig.hw();
+            rig.start().await;
+            rig.choose("right").await.unwrap();
+            rig.state().hw.pads[1].asleep = true;
+            rig.choose("system").await.unwrap();
+            let rig = rig.restart().await;
+            assert_eq!(rig.status().await["recovery_pending"], true);
+            rig.state().hw.pads[1].asleep = false;
+            let rig = rig.restart().await;
+            assert_eq!(rig.hw(), before);
+            assert!(rig.saved()["ownership"].is_null());
+            rig.unload().await;
+        });
+    }
 
-        let status = module
-            .call(o.clone(), "controller_get_status", vec![])
-            .await
-            .unwrap();
-        assert_eq!(status["conflict"], json!(false));
-        assert_eq!(
-            st.lock().unwrap().imu,
-            ImuPair {
-                left: true,
-                right: true
-            }
-        );
-
-        module.unload(o).await.unwrap();
-    });
-}
-
-#[test]
-fn healthy_watch_check_clears_stale_error_including_system_mode() {
-    run(async {
-        let scratch = Scratch::go2();
-        let e = env(&scratch);
-        let (hw, st) = FakeHw::new();
-        let module = Controller::with_hw(hw);
-        let dev = Device::detect(&e.root);
-        assert!(module.applicable(&e, &dev).await.unwrap());
-
-        let (o, _stop) = op(&e, Name::Controller, Kind::Work);
-        module.start(o.clone()).await.unwrap();
-
-        // Trigger a transient error while trying to switch away from system.
-        st.lock().unwrap().imu_error = Some("transient read error".into());
-        assert!(
-            module
-                .call(o.clone(), "controller_set_gyro_source", vec![json!("left")])
+    #[test]
+    fn keeps_the_module_pending_when_it_is_turned_off() {
+        run(async {
+            let rig = Rig::new();
+            let before = rig.hw();
+            rig.start().await;
+            rig.call("controller_set_sleep_time", vec![json!(10)])
                 .await
-                .is_err()
-        );
-        let bad = module
-            .call(o.clone(), "controller_get_status", vec![])
-            .await
-            .unwrap();
-        assert!(!bad["error"].as_str().unwrap().is_empty());
-
-        // Clear the fault and trigger a watch check while still in system mode.
-        st.lock().unwrap().imu_error = None;
-        module.controller_event();
-        for _ in 0..4 {
-            tokio::task::yield_now().await;
-            tokio::time::sleep(Duration::from_millis(20)).await;
-            e.shared.drain(Name::Controller).await;
-        }
-
-        let ok = module
-            .call(o.clone(), "controller_get_status", vec![])
-            .await
-            .unwrap();
-        assert_eq!(ok["gyro_source"], json!("system"));
-        assert_eq!(ok["error"], json!(""));
-
-        module.unload(o).await.unwrap();
-    });
-}
-
-#[test]
-fn sleep_timer_battery_levels_and_diagnostics_lifecycle() {
-    run(async {
-        let scratch = Scratch::go2();
-        let e = env(&scratch);
-        let (hw, st) = FakeHw::new();
-        st.lock()
-            .unwrap()
-            .stream_packets
-            .push_back(sample_physical_packet());
-        let module = Controller::with_hw(hw);
-        let dev = Device::detect(&e.root);
-        assert!(module.applicable(&e, &dev).await.unwrap());
-
-        let (o, _stop) = op(&e, Name::Controller, Kind::Work);
-        module.start(o.clone()).await.unwrap();
-
-        let bat = module
-            .call(o.clone(), "battery_get_controller_levels", vec![])
-            .await
-            .unwrap();
-        assert_eq!(bat["available"], json!(true));
-        assert_eq!(bat["left"], json!(85));
-        assert_eq!(bat["right"], json!(90));
-
-        let st_sleep = module
-            .call(o.clone(), "controller_set_sleep_time", vec![json!(15)])
-            .await
-            .unwrap();
-        assert_eq!(st_sleep["sleep"]["minutes"], json!(15));
-        assert_eq!(st.lock().unwrap().sleep_written, Some((15, 15)));
-
-        let started = module
-            .call(o.clone(), "controller_start_diagnostics", vec![])
-            .await
-            .unwrap();
-        let token = started["token"].as_str().unwrap().to_owned();
-        assert_eq!(started["active"], json!(true));
-
-        let stopped = module
-            .call(o.clone(), "controller_stop_diagnostics", vec![json!(token)])
-            .await
-            .unwrap();
-        assert_eq!(stopped["active"], json!(false));
-
-        module.unload(o).await.unwrap();
-    });
-}
-
-#[test]
-fn pure_helpers_match_2_5_0_vectors() {
-    let all: Value = serde_json::from_str(include_str!("../testdata/vectors.json")).unwrap();
-    let v = &all["controller_pure"];
-    for src in ["combined", "left", "right"] {
-        let mut got = desired_filters(src);
-        got.sort();
-        let expected: Vec<String> = v["desired_filters"][src]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|x| x.as_str().unwrap().to_owned())
-            .collect();
-        assert_eq!(got, expected, "desired_filters({src})");
+                .unwrap();
+            rig.choose("left").await.unwrap();
+            rig.state().hw.pads[0].asleep = true;
+            rig.unload().await;
+            assert!(rig.env.diag.find("restore_failed").is_some());
+            assert_eq!(rig.saved()["gyro_source"], "left");
+            let error = rig.withdraw().await.unwrap_err();
+            let text = format!("{SILENT_LEFT} Restoration remains pending.");
+            assert_eq!(error.message(), text);
+            assert_eq!(rig.saved()["gyro_source"], "system");
+            let worker = rig.module.worker();
+            assert_eq!(worker.sleep_minutes(&rig.env), None);
+            rig.state().hw.pads[0].asleep = false;
+            rig.withdraw().await.unwrap();
+            assert_eq!(rig.hw(), before);
+        });
     }
-    assert_eq!(
-        parse_physical_report(b"").is_none(),
-        v["physical_empty"].is_null()
-    );
-    assert_eq!(
-        parse_virtual_report(b"").is_none(),
-        v["virtual_empty"].is_null()
-    );
+
+    #[test]
+    fn is_no_obstacle_to_the_other_one() {
+        run(async {
+            let rig = Rig::new();
+            rig.state().hw.pads[0].bypass = true; // its own value
+            let before = rig.hw();
+            rig.state().hw.pads[0].asleep = true;
+            rig.start().await;
+            let status = rig.choose("right").await.unwrap();
+            assert_eq!(status["available"], true);
+            assert_eq!(status["controlled"], true);
+            assert_eq!(status["recovery_pending"], false);
+            let actual = json!({"left": null, "right": true});
+            assert_eq!(status["imu"]["actual"], actual);
+            assert_eq!(rig.saved()["ownership"]["imu_unread"], json!(["left"]));
+            // when it answers, its value is learned
+            rig.state().hw.pads[0].asleep = false;
+            rig.seconds(65).await;
+            let owner = rig.saved()["ownership"].clone();
+            let own = json!({"left": true, "right": false});
+            assert_eq!(owner["imu_baseline"], own);
+            assert!(owner.get("imu_unread").is_none());
+            rig.writes();
+            rig.choose("system").await.unwrap();
+            assert_eq!(rig.writes(), ["filters=1", "right=false"]);
+            assert_eq!(rig.hw(), before);
+            rig.unload().await;
+        });
+    }
+
+    #[test]
+    fn gets_its_value_back_later_when_the_other_one_is_chosen() {
+        run(async {
+            let rig = Rig::new();
+            rig.start().await;
+            rig.choose("left").await.unwrap();
+            rig.state().hw.pads[0].asleep = true;
+            let status = rig.choose("right").await.unwrap();
+            assert_eq!(status["gyro_source"], "right");
+            assert_eq!(status["recovery_pending"], true);
+            assert_eq!(rig.state().bypass(), [true, true]);
+            rig.writes();
+            rig.seconds(130).await;
+            assert!(rig.writes().is_empty());
+            rig.state().hw.pads[0].asleep = false;
+            rig.seconds(65).await;
+            assert_eq!(rig.state().bypass(), [false, true]);
+            assert_eq!(rig.status().await["controlled"], true);
+            rig.unload().await;
+        });
+    }
+
+    #[test]
+    fn cannot_be_chosen_and_nothing_is_written() {
+        run(async {
+            let rig = Rig::new();
+            rig.start().await;
+            rig.state().hw.pads[1].asleep = true;
+            for source in ["right", "combined"] {
+                assert_eq!(rig.choose(source).await.unwrap_err(), SILENT_RIGHT);
+            }
+            assert!(rig.writes().is_empty());
+            assert_eq!(rig.status().await["gyro_source"], "system");
+            rig.unload().await;
+        });
+    }
+
+    #[test]
+    fn one_bad_or_stale_reply_does_not_count() {
+        run(async {
+            let rig = Rig::new();
+            rig.start().await;
+            rig.state().hw.pads[0].stale = ["unknown", "true", "0"].map(str::to_owned).into();
+            assert!(rig.choose("left").await.is_err(), "no two agree");
+            rig.state().hw.pads[0].stale = ["unknown", "true"].map(str::to_owned).into();
+            rig.choose("left").await.unwrap();
+            let own = json!({"left": false, "right": false});
+            assert_eq!(rig.saved()["ownership"]["imu_baseline"], own);
+            rig.unload().await;
+        });
+    }
+}
+
+mod without {
+    use super::*;
+
+    #[test]
+    fn the_controller_system_default_is_kept_and_finished_later() {
+        run(async {
+            let rig = Rig::new();
+            let before = rig.hw();
+            rig.start().await;
+            rig.choose("left").await.unwrap();
+            let physical = rig.state().physical.take();
+            let status = rig.choose("system").await.unwrap();
+            assert_eq!(status["gyro_source"], "system");
+            assert_eq!(status["recovery_pending"], true);
+            let text = "The controller is unavailable; restoration remains pending.";
+            assert_eq!(status["error"], text);
+            rig.state().physical = physical;
+            rig.module.controller_event();
+            rig.seconds(1).await;
+            assert_eq!(rig.hw(), before);
+            assert_eq!(rig.status().await["recovery_pending"], false);
+            rig.unload().await;
+        });
+    }
+
+    #[test]
+    fn inputplumber_the_pads_are_given_back_at_once() {
+        run(async {
+            let rig = Rig::new();
+            let before = rig.hw();
+            rig.start().await;
+            rig.choose("left").await.unwrap();
+            rig.state().down = true;
+            let status = rig.choose("system").await.unwrap();
+            assert_eq!(rig.state().bypass(), [false, false]);
+            assert_eq!(status["gyro_source"], "system");
+            let text = "The name is not activatable Restoration remains pending.";
+            assert_eq!(status["error"], text);
+            rig.state().down = false;
+            rig.seconds(10).await;
+            assert_eq!(rig.hw(), before);
+            rig.unload().await;
+        });
+    }
+}
+
+mod a_failed_change {
+    use super::*;
+
+    #[test]
+    fn of_the_second_pad_puts_the_first_one_back() {
+        run(async {
+            let rig = Rig::new();
+            let before = rig.hw();
+            rig.start().await;
+            rig.state().hw.pads[1].deaf = true;
+            let error = rig.choose("combined").await.unwrap_err();
+            assert_eq!(
+                error,
+                "IMU bypass update failed: The right controller did not confirm its IMU bypass setting. Previous IMU values were restored."
+            );
+            assert_eq!(rig.writes(), ["left=true", "right=true", "left=false"]);
+            assert_eq!(rig.state().hw.filters, before.filters);
+            let status = rig.status().await;
+            assert_eq!(status["gyro_source"], "system");
+            assert_eq!(status["recovery_pending"], false);
+            rig.unload().await;
+        });
+    }
+
+    #[test]
+    fn of_the_filters_puts_the_pads_back() {
+        run(async {
+            let rig = Rig::new();
+            let before = rig.hw();
+            rig.start().await;
+            rig.state().stubborn = true;
+            let error = rig.choose("left").await.unwrap_err();
+            assert_eq!(error, "InputPlumber did not confirm the motion settings.");
+            assert_eq!(rig.hw(), before);
+            // what InputPlumber did although its answer was lost is taken back as well
+            rig.state().stubborn = false;
+            rig.state().mute = true;
+            let error = rig.choose("left").await.unwrap_err();
+            let text = "Connection timed out Recovery is pending: Connection timed out";
+            assert_eq!(error, text);
+            assert_eq!(rig.state().ours(), [FOREIGN]);
+            assert_eq!(rig.state().bypass(), [false, false]);
+            rig.state().mute = false;
+            rig.choose("left").await.unwrap();
+            rig.choose("system").await.unwrap();
+            assert_eq!(rig.hw(), before);
+            rig.unload().await;
+        });
+    }
+
+    #[test]
+    fn leaves_what_another_application_set_meanwhile() {
+        run(async {
+            let rig = Rig::new();
+            rig.start().await;
+            rig.choose("left").await.unwrap();
+            let theirs = vec!["Gyroscope:Center".to_owned()];
+            rig.state().instead = Some(theirs.clone());
+            let status = rig.choose("system").await.unwrap();
+            assert_eq!(status["recovery_pending"], true);
+            rig.state().instead = None;
+            rig.seconds(10).await;
+            assert_eq!(rig.state().ours(), theirs);
+            assert_eq!(rig.status().await["recovery_pending"], false);
+            rig.unload().await;
+        });
+    }
+
+    #[test]
+    fn whose_answer_alone_was_lost_is_no_failure_of_a_release() {
+        run(async {
+            let rig = Rig::new();
+            let before = rig.hw();
+            rig.start().await;
+            rig.choose("left").await.unwrap();
+            rig.writes();
+            rig.state().mute = true;
+            let status = rig.choose("system").await.unwrap();
+            assert_eq!(status["error"], "");
+            assert_eq!(rig.writes(), ["filters=1", "left=false"]);
+            assert_eq!(rig.hw(), before);
+            rig.unload().await;
+        });
+    }
+
+    /// Faults count in the thread that writes, so this one calls the work itself.
+    #[test]
+    fn that_cannot_be_saved_touches_nothing() {
+        run(async {
+            let rig = Rig::new();
+            rig.start().await;
+            let before = rig.hw();
+            let worker = rig.module.worker();
+            fault::fail_after_bytes(0, fault::ENOSPC);
+            assert!(worker.select(&rig.op(), Some("left")).is_err());
+            fault::clear();
+            assert!(rig.writes().is_empty());
+            worker.select(&rig.op(), Some("left")).unwrap();
+            let left = rig.hw();
+            rig.writes();
+            fault::fail_after_bytes(0, fault::ENOSPC);
+            assert!(worker.select(&rig.op(), Some("system")).is_err());
+            fault::clear();
+            assert!(rig.writes().is_empty());
+            assert_eq!(rig.hw(), left);
+            assert_eq!(rig.status().await["gyro_source"], "left");
+            worker.select(&rig.op(), Some("system")).unwrap();
+            assert_eq!(rig.hw(), before);
+            rig.unload().await;
+        });
+    }
+}
+
+mod a_journal {
+    use super::*;
+
+    async fn started_over(journal: &Value, filters: &[String], bypass: [bool; 2]) -> Rig {
+        let rig = Rig::new();
+        rig.save(journal);
+        {
+            let mut state = rig.state();
+            state.hw.filters.insert(NODE.into(), filters.to_vec());
+            state.hw.pads[0].bypass = bypass[0];
+            state.hw.pads[1].bypass = bypass[1];
+        }
+        rig.start().await;
+        rig
+    }
+
+    #[test]
+    fn of_2_5_0_is_taken_over_under_any_path_and_stays_readable_for_it() {
+        run(async {
+            for identity in [
+                USB,
+                "/sys/devices/pci0000:00/0000:00:08.3/usb5/5-1/5-1:1.2",
+                "17ef:61eb:02",
+            ] {
+                let mut journal = journal_250();
+                journal["ownership"]["identity"] = json!(identity);
+                for (filters, bypass) in [
+                    (filtered("left"), [true, false]),
+                    (vec![FOREIGN.to_owned()], [false, false]),
+                    (filtered("left"), [false, false]),
+                ] {
+                    let rig = started_over(&journal, &filters, bypass).await;
+                    assert_eq!(rig.status().await["controlled"], true, "{identity}");
+                    assert_eq!(rig.saved(), journal_250());
+                    rig.choose("system").await.unwrap();
+                    assert_eq!(rig.state().ours(), [FOREIGN]);
+                    assert_eq!(rig.state().bypass(), [false, false]);
+                    rig.unload().await;
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn of_a_release_2_5_0_did_not_finish_goes_back_to_its_owner() {
+        run(async {
+            let mut journal = journal_250();
+            let from = journal["ownership"].clone();
+            let owner = &mut journal["ownership"];
+            owner["previous"] = from["applied"].clone();
+            owner["applied"] = json!([]);
+            owner["imu_applied"] = json!({"left": false, "right": false});
+            owner["pending"] = json!(true);
+            owner["release_pending"] = json!(true);
+            owner["resume_owner"] = from;
+            for (filters, bypass) in [
+                (filtered("left"), [true, false]),
+                (vec![FOREIGN.to_owned()], [true, false]),
+                (vec![FOREIGN.to_owned()], [false, false]),
+            ] {
+                let rig = started_over(&journal, &filters, bypass).await;
+                assert_eq!(rig.status().await["controlled"], true);
+                let saved = ControllerState::parse(&rig.saved());
+                assert_eq!(saved, ControllerState::parse(&journal_250()));
+                rig.unload().await;
+            }
+            // filters that were another application's when the release began are still not ours
+            let theirs = vec!["Gyroscope:Center".to_owned()];
+            journal["ownership"]["applied"] = json!(theirs);
+            journal["ownership"]["previous"] = json!(theirs);
+            let rig = started_over(&journal, &theirs, [true, false]).await;
+            assert_eq!(rig.status().await["conflict"], true);
+            rig.choose("system").await.unwrap();
+            assert_eq!(rig.state().ours(), theirs);
+            assert_eq!(rig.state().bypass(), [false, false]);
+            rig.unload().await;
+        });
+    }
+
+    #[test]
+    fn that_is_lost_stops_the_module_until_it_is_back() {
+        run(async {
+            let rig = Rig::new();
+            let file = "settings/controller_settings.json";
+            rig.scratch.write(file, "{\"state\":");
+            let error = rig.module.start(rig.op()).await.unwrap_err();
+            let text = "Saved controller ownership could not be recovered.";
+            assert!(error.message().starts_with(text), "{error:?}");
+            assert!(rig.choose("system").await.is_err());
+            assert!(rig.writes().is_empty());
+            rig.save(&journal_250());
+            rig.start().await;
+            assert_eq!(rig.status().await["gyro_source"], "left");
+            rig.unload().await;
+        });
+    }
+
+    #[test]
+    fn reads_as_in_2_5_0() {
+        for case in vectors("controller_states") {
+            let raw = &case["raw"];
+            let mut expected = case["state"].clone();
+            if expected["ownership"]["release_pending"] == true {
+                // read as the owner the release came from
+                expected["ownership"] = expected["ownership"]["resume_owner"].clone();
+            }
+            if let Some(owner) = expected["ownership"].as_object_mut() {
+                owner.remove("release_pending");
+            }
+            assert_eq!(ControllerState::parse(raw).to_json(), expected, "{raw}");
+        }
+    }
+}
+
+mod another_application {
+    use super::*;
+
+    #[test]
+    fn keeps_its_filters() {
+        run(async {
+            let rig = Rig::new();
+            rig.start().await;
+            rig.choose("left").await.unwrap();
+            let theirs = vec![FOREIGN.to_owned(), "Gyroscope:Center".into()];
+            rig.state().hw.filters.insert(NODE.into(), theirs.clone());
+            rig.writes();
+            rig.seconds(65).await;
+            let status = rig.status().await;
+            assert_eq!(status["conflict"], true);
+            let text = "Motion settings changed outside Companion. Choose System before taking control again.";
+            assert_eq!(status["error"], text);
+            assert_eq!(rig.choose("right").await.unwrap_err(), text);
+            assert!(rig.writes().is_empty());
+            let status = rig.choose("system").await.unwrap();
+            assert_eq!(status["conflict"], false);
+            assert_eq!(rig.state().ours(), theirs);
+            assert_eq!(rig.state().bypass(), [false, false]);
+            // after that a source can be chosen again
+            rig.choose("right").await.unwrap();
+            rig.choose("system").await.unwrap();
+            assert_eq!(rig.state().ours(), theirs);
+            rig.unload().await;
+        });
+    }
+
+    #[test]
+    fn that_changes_a_pad_is_not_overridden() {
+        run(async {
+            for side in [0, 1] {
+                let rig = Rig::new();
+                rig.start().await;
+                rig.choose("left").await.unwrap();
+                rig.state().hw.pads[side].bypass ^= true;
+                rig.writes();
+                rig.seconds(65).await;
+                let status = rig.status().await;
+                assert_eq!(status["conflict"], true);
+                let text = "Controller motion controls changed outside Companion. Choose System before taking control again.";
+                assert_eq!(status["error"], text);
+                assert!(rig.writes().is_empty());
+                rig.unload().await;
+            }
+        });
+    }
+
+    #[test]
+    fn with_its_own_motion_sensor_blocks_a_source_but_not_its_release() {
+        run(async {
+            let rig = Rig::new();
+            rig.start().await;
+            rig.choose("left").await.unwrap();
+            rig.state().other_imu = true;
+            let text = "Another motion sensor is active in this controller; automatic selection is unavailable.";
+            assert_eq!(rig.choose("right").await.unwrap_err(), text);
+            assert_eq!(rig.choose("system").await.unwrap()["error"], "");
+            assert_eq!(rig.state().ours(), [FOREIGN]);
+            let off = vec!["Gyroscope:Center".to_owned()];
+            rig.state().hw.filters.insert(OTHER_IMU.into(), off.clone());
+            rig.choose("left").await.unwrap();
+            assert_eq!(rig.state().hw.filters[OTHER_IMU], off);
+            rig.unload().await;
+        });
+    }
+}
+
+mod the_watch {
+    use super::*;
+
+    #[test]
+    fn restores_a_pad_that_came_back_with_its_own_value() {
+        run(async {
+            for reset in [&[0][..], &[1], &[0, 1]] {
+                let rig = Rig::new();
+                rig.start().await;
+                rig.choose("combined").await.unwrap();
+                for pad in reset {
+                    rig.state().hw.pads[*pad].bypass = false;
+                }
+                rig.module.controller_event();
+                rig.seconds(1).await;
+                assert_eq!(rig.state().bypass(), [true, true]);
+                let status = rig.status().await;
+                assert_eq!(status["conflict"], false);
+                assert_eq!(status["error"], "");
+                rig.unload().await;
+            }
+        });
+    }
+
+    /// The HID id has the receiver's PID, which a detached pad changes.
+    #[test]
+    fn goes_on_when_the_receiver_changes_its_pid() {
+        run(async {
+            let rig = Rig::new();
+            rig.start().await;
+            rig.choose("left").await.unwrap();
+            if let Some(record) = &mut rig.state().physical {
+                record.sysfs = format!("{USB}/0003:17EF:61ED.0006");
+                record.pid = "61ed".into();
+            }
+            rig.state().hw.pads[0].bypass = false;
+            rig.seconds(65).await;
+            assert_eq!(rig.status().await["controlled"], true);
+            rig.unload().await;
+        });
+    }
+
+    #[test]
+    fn sees_inputplumber_restart_without_any_other_sign() {
+        run(async {
+            let rig = Rig::new();
+            let stat = "42 (inputplumber) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 12345 0 0\n";
+            rig.scratch.write("proc/42/stat", stat);
+            rig.state().pid = 42;
+            rig.start().await;
+            rig.choose("left").await.unwrap();
+            rig.seconds(20).await;
+            std::fs::remove_dir_all(rig.scratch.0.join("proc/42")).unwrap();
+            {
+                let mut state = rig.state();
+                state.owner = ":1.77".into();
+                state.hw.filters.insert(NODE.into(), vec![FOREIGN.into()]);
+            }
+            rig.seconds(6).await;
+            assert_eq!(rig.state().ours(), filtered("left"));
+            rig.unload().await;
+        });
+    }
+
+    /// The seconds from now at which a check read the pads.
+    async fn checks(rig: &Rig, seconds: u64) -> Vec<u64> {
+        let began = tokio::time::Instant::now();
+        rig.state().reads.clear();
+        rig.seconds(seconds).await;
+        let since = |at: &tokio::time::Instant| (*at - began).as_secs_f64().round() as u64;
+        let mut at: Vec<u64> = rig.state().reads.iter().map(since).collect();
+        at.dedup();
+        at
+    }
+
+    #[test]
+    fn tries_again_after_5_10_20_40_and_then_every_60_seconds() {
+        run(async {
+            let rig = Rig::new();
+            rig.start().await;
+            rig.choose("left").await.unwrap();
+            rig.seconds(6).await;
+            rig.state().hw.pads[0].asleep = true;
+            rig.module.controller_event();
+            let at = checks(&rig, 330).await;
+            let gaps: Vec<u64> = at.windows(2).map(|w| w[1] - w[0]).collect();
+            assert_eq!(at[0], 0);
+            assert_eq!(gaps[..4], [5, 10, 20, 40]);
+            assert!(
+                gaps[4..].iter().all(|gap| (59..=61).contains(gap)),
+                "{gaps:?}"
+            );
+            // an event starts over
+            rig.module.controller_event();
+            let at = checks(&rig, 20).await;
+            assert_eq!(at.len(), 3, "{at:?}");
+            rig.unload().await;
+        });
+    }
+
+    #[test]
+    fn writes_the_sleep_time_only_where_it_differs_and_rarely_to_a_sleeping_pad() {
+        run(async {
+            let rig = Rig::new();
+            rig.start().await;
+            let set = |minutes: i64| rig.call("controller_set_sleep_time", vec![json!(minutes)]);
+            let status = set(30).await.unwrap();
+            let sleep = json!({"available": true, "minutes": 30, "error": ""});
+            assert_eq!(status["sleep"], sleep);
+            assert_eq!(rig.writes(), ["left sleep=30", "right sleep=30"]);
+            rig.seconds(400).await;
+            assert!(rig.writes().is_empty());
+            // a pad that comes back with its own time
+            rig.state().hw.pads[1].sleep = 10;
+            rig.module.controller_event();
+            rig.seconds(1).await;
+            assert_eq!(rig.writes(), ["right sleep=30"]);
+            // one that sleeps loses the write; the other one is still looked after
+            rig.state().hw.pads[0].asleep = true;
+            rig.state().hw.pads[1].sleep = 10;
+            rig.module.controller_event();
+            rig.seconds(1200).await;
+            let writes = rig.writes();
+            let tries = writes.iter().filter(|w| *w == "left sleep=30").count();
+            assert!((2..=14).contains(&tries), "{tries}");
+            assert_eq!(rig.hw().pads[1].sleep, 30);
+            let text = "The controllers have not confirmed the sleep time yet. Companion tries again when they respond.";
+            assert_eq!(rig.status().await["sleep"]["error"], text);
+            assert_eq!(set(5).await.unwrap_err(), text);
+            rig.state().hw.pads[0].asleep = false;
+            rig.seconds(10).await;
+            assert_eq!(rig.hw().pads.map(|pad| pad.sleep), [5, 5]);
+            assert_eq!(rig.status().await["sleep"]["error"], "");
+            rig.unload().await;
+        });
+    }
+
+    #[test]
+    fn ends_a_test_and_looks_at_the_pads_after_a_wake() {
+        run(async {
+            let rig = Rig::new();
+            rig.start().await;
+            rig.choose("left").await.unwrap();
+            let test = rig
+                .call("controller_start_diagnostics", vec![])
+                .await
+                .unwrap();
+            rig.env.clock.sleep_until(Some(Duration::from_secs(900)));
+            rig.state().hw.pads[0].bypass = false;
+            rig.seconds(6).await;
+            assert_eq!(rig.state().bypass(), [true, false]);
+            let token = vec![test["token"].clone()];
+            let test = rig.call("controller_get_diagnostics", token).await.unwrap();
+            assert_eq!(test["active"], false);
+            rig.unload().await;
+        });
+    }
+}
+
+mod maintenance {
+    use super::*;
+
+    #[test]
+    fn brings_every_choice_back_when_it_ends() {
+        run(async {
+            let rig = Rig::new();
+            let module = rig.module.clone();
+            let core = crate::inputplumber::tests::core_of(&rig.env, Name::Controller, module);
+            core.start().await;
+            rig.choose("combined").await.unwrap();
+            rig.call("controller_set_sleep_time", vec![json!(30)])
+                .await
+                .unwrap();
+            for pause in [1, 300] {
+                let maintenance = core.maintenance().await.unwrap();
+                rig.state().reads.clear();
+                rig.seconds(pause).await;
+                assert!(
+                    rig.state().reads.is_empty(),
+                    "nothing talks to the pads meanwhile"
+                );
+                for pad in &mut rig.state().hw.pads {
+                    (pad.bypass, pad.sleep) = (false, 10);
+                }
+                drop(maintenance);
+                rig.seconds(6).await;
+                assert_eq!(rig.state().bypass(), [true, true]);
+                assert_eq!(rig.hw().pads.map(|pad| pad.sleep), [30, 30]);
+                assert_eq!(rig.status().await["error"], "");
+            }
+            assert!(rig.env.diag.find("monitor_failed").is_none());
+            core.unload().await;
+            assert_eq!(rig.state().bypass(), [false, false]);
+        });
+    }
+
+    #[test]
+    fn refuses_work_that_began_before_it() {
+        run(async {
+            let rig = Rig::new();
+            rig.start().await;
+            rig.choose("left").await.unwrap();
+            let old = rig.op();
+            let worker = rig.module.worker();
+            rig.writes();
+            rig.env.shared.pause();
+            assert!(worker.select(&old, Some("combined")).is_err());
+            rig.env.shared.resume();
+            assert!(worker.select(&old, Some("combined")).is_err());
+            assert!(rig.writes().is_empty());
+            rig.unload().await;
+        });
+    }
+}
+
+mod diagnostics {
+    use super::*;
+
+    async fn begin(rig: &Rig) -> Vec<Value> {
+        let test = rig
+            .call("controller_start_diagnostics", vec![])
+            .await
+            .unwrap();
+        assert_eq!(test["active"], true);
+        vec![test["token"].clone()]
+    }
+
+    /// The test reads in a thread of its own.
+    fn finished(rig: &Rig) {
+        let worker = rig.module.worker();
+        let thread = worker.capture_thread.lock().unwrap().take();
+        thread.unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn end_without_their_panel_and_after_30_seconds() {
+        run(async {
+            let rig = Rig::new();
+            rig.start().await;
+            let token = begin(&rig).await;
+            rig.env.clock.advance(Duration::from_secs(4));
+            let read = |token: &Vec<Value>| rig.call("controller_get_diagnostics", token.clone());
+            let test = read(&token).await.unwrap();
+            assert_eq!(test["active"], false);
+            assert_eq!(test["reason"], "lease_expired");
+            finished(&rig);
+            let token = begin(&rig).await;
+            for _ in 0..14 {
+                rig.env.clock.advance(Duration::from_secs(2));
+                assert_eq!(read(&token).await.unwrap()["active"], true);
+            }
+            rig.env.clock.advance(Duration::from_secs(2));
+            assert_eq!(read(&token).await.unwrap()["reason"], "completed");
+            finished(&rig);
+            rig.unload().await;
+        });
+    }
+
+    #[test]
+    fn are_read_and_stopped_only_with_their_token() {
+        run(async {
+            let rig = Rig::new();
+            rig.start().await;
+            let text = "This controller test is no longer available.";
+            let first = begin(&rig).await;
+            let second = begin(&rig).await;
+            assert_ne!(first, second);
+            for rpc in ["controller_get_diagnostics", "controller_stop_diagnostics"] {
+                for wrong in [first.clone(), vec![json!("")], vec![json!(1)], vec![]] {
+                    assert_eq!(rig.call(rpc, wrong).await.unwrap_err(), text);
+                }
+            }
+            assert_eq!(rig.status().await["diagnostics_active"], true);
+            let test = rig
+                .call("controller_stop_diagnostics", second)
+                .await
+                .unwrap();
+            assert_eq!(test["active"], false);
+            assert_eq!(test["reason"], "stopped");
+            assert_eq!(rig.status().await["diagnostics_active"], false);
+            rig.unload().await;
+        });
+    }
+
+    #[test]
+    fn log_a_lost_stream_and_end_with_the_module() {
+        run(async {
+            let rig = Rig::new();
+            rig.start().await;
+            let mut good = vec![0; 64];
+            good[..3].copy_from_slice(&[0x04, 0x3c, 0x74]);
+            let gone = ctl_err("The controller disconnected.");
+            rig.state().packets = [Ok(good), Ok(vec![1, 2]), Err(gone)].into();
+            let token = begin(&rig).await;
+            finished(&rig);
+            let test = rig.call("controller_get_diagnostics", token).await.unwrap();
+            assert_eq!(test["reason"], "unavailable");
+            assert_eq!(test["physical"]["reports"], 1);
+            assert_eq!(test["physical"]["invalid_reports"], 1);
+            let text = "The controller disconnected.";
+            assert_eq!(test["physical"]["error"], text);
+            let text = "The controller report endpoint is unavailable.";
+            assert_eq!(test["virtual"]["error"], text);
+            let records = rig.env.diag.records();
+            let streams: Vec<_> = records
+                .iter()
+                .filter(|r| r["event"] == "diagnostics_stream")
+                .map(|r| r["context"].clone())
+                .collect();
+            assert_eq!(streams.len(), 2, "{streams:?}");
+            assert_eq!(streams[0]["source"], "virtual");
+            assert_eq!(streams[0]["reason"], "endpoint_unavailable");
+            assert_eq!(streams[1]["source"], "physical");
+            assert_eq!(streams[1]["stage"], "read");
+            begin(&rig).await;
+            rig.unload().await;
+            let worker = rig.module.worker();
+            assert!(worker.capture_thread.lock().unwrap().is_none());
+            let refused = rig.call("controller_start_diagnostics", vec![]).await;
+            assert_eq!(refused.unwrap_err(), "Controller support is stopped.");
+        });
+    }
 }
 
 #[test]
-fn user_errors_are_refusals_and_unload_does_not_block_withdraw() {
-    assert!(ctl_err("x").is_refusal());
-    assert!(super::packets::imu_err("x").is_refusal());
-    assert!(super::packets::sleep_pending_err("x").is_refusal());
+fn battery_levels_are_kept_15_seconds_and_a_firmware_update_reads_them_anew() {
+    run(async {
+        let rig = Rig::new();
+        rig.start().await;
+        let levels = || rig.call("battery_get_controller_levels", vec![]);
+        let expected = json!({
+            "available": true, "left": 85, "right": 85,
+            "connection_left": "attached", "connection_right": "detached", "reason": "",
+        });
+        assert_eq!(levels().await.unwrap(), expected);
+        rig.state().battery = 20;
+        rig.env.clock.advance(Duration::from_secs(14));
+        assert_eq!(levels().await.unwrap()["left"], 85);
+        let hw = FakeHw(rig.state.clone());
+        let fresh = || read_batteries(&hw, &rig.env, Console::Go2);
+        rig.env.shared.pause();
+        assert_eq!(fresh()["left"], 20);
+        rig.env.shared.resume();
+        rig.env.clock.advance(Duration::from_secs(1));
+        assert_eq!(levels().await.unwrap()["left"], 20);
+        rig.state().physical = None;
+        assert_eq!(fresh()["available"], false);
+        let text = "The supported Legion Go controller is unavailable.";
+        assert_eq!(fresh()["reason"], text);
+        rig.unload().await;
+    });
+}
+
+#[test]
+fn bad_arguments_are_refused() {
+    run(async {
+        let rig = Rig::new();
+        rig.start().await;
+        for bad in [json!("up"), json!(1), Value::Null] {
+            let refused = rig.call("controller_set_gyro_source", vec![bad]).await;
+            assert_eq!(refused.unwrap_err(), "Unknown motion source.");
+        }
+        for bad in [json!(7), json!("5"), json!(true), json!(5.0), Value::Null] {
+            let refused = rig.call("controller_set_sleep_time", vec![bad]).await;
+            assert_eq!(refused.unwrap_err(), "Unsupported controller sleep time.");
+        }
+        assert!(rig.writes().is_empty());
+        rig.unload().await;
+    });
+}
+
+#[test]
+fn packets_and_filters_read_as_in_2_5_0() {
+    let packets = vectors("controller_packets");
+    assert!(packets.iter().any(|p| p["physical"].is_object()));
+    assert!(packets.iter().any(|p| p["virtual"].is_object()));
+    for case in packets {
+        let hex = case["packet"].as_str().unwrap();
+        let byte = |at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap();
+        let packet: Vec<u8> = (0..hex.len()).step_by(2).map(byte).collect();
+        let read = |parsed: Option<Value>| parsed.unwrap_or(Value::Null);
+        assert_eq!(read(parse_physical_report(&packet)), case["physical"]);
+        assert_eq!(read(parse_virtual_report(&packet)), case["virtual"]);
+    }
+    for case in vectors("controller_filters") {
+        let source = case["source"].as_str().unwrap();
+        assert_eq!(json!(desired_filters(source)), case["desired"]);
+        let filters = filter_map(&case["filters"]).unwrap();
+        assert_eq!(json!(imu_values(&filters, NODE)), case["imu"]);
+    }
 }

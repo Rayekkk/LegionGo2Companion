@@ -1582,39 +1582,5791 @@
    }
   ]
  },
- "remap_pure": {
-  "profile_name": "Legion Go 2",
-  "valid_profile": true,
-  "invalid_profile": false,
-  "expected_steam": "- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n",
-  "expected_screenshot": "- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Screenshot\n"
- },
- "controller_pure": {
-  "desired_filters": {
-   "combined": [
+ "remap_profiles": [
+  {
+   "profile": "version: 1\nkind: DeviceProfile\nname: Custom\ndescription: keep this\nmapping:\n- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n- name: 'QAM 2'\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Screenshot\n- name: Other\n  source_event:\n    gamepad:\n      button: LeftPaddle1\n  target_events:\n  - keyboard: KeyF7\n",
+   "valid": true,
+   "name": "Custom",
+   "blocks": {
+    "ok": [
+     "version: 1\nkind: DeviceProfile\nname: Custom\ndescription: keep this\nmapping:\n",
+     [
+      "- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n",
+      "- name: 'QAM 2'\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Screenshot\n",
+      "- name: Other\n  source_event:\n    gamepad:\n      button: LeftPaddle1\n  target_events:\n  - keyboard: KeyF7\n"
+     ]
+    ]
+   },
+   "built": [
+    {
+     "actions": [
+      "default",
+      "default"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n- name: 'QAM 2'\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Screenshot\n- name: Other\n  source_event:\n    gamepad:\n      button: LeftPaddle1\n  target_events:\n  - keyboard: KeyF7\n"
+     },
+     "matches": true
+    },
+    {
+     "actions": [
+      "f12",
+      "disabled"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - keyboard: KeyF12\n- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n- name: Other\n  source_event:\n    gamepad:\n      button: LeftPaddle1\n  target_events:\n  - keyboard: KeyF7\n"
+     },
+     "matches": true
+    },
+    {
+     "actions": [
+      "default",
+      "right_click"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - mouse:\n      button: Right\n- name: Other\n  source_event:\n    gamepad:\n      button: LeftPaddle1\n  target_events:\n  - keyboard: KeyF7\n"
+     },
+     "matches": true
+    }
+   ],
+   "sources": [
+    "Keyboard",
+    "QuickAccess2",
+    null
+   ],
+   "events": [
+    [
+     [
+      "gamepad",
+      "Guide"
+     ],
+     [
+      "gamepad",
+      "North"
+     ]
+    ],
+    [
+     [
+      "gamepad",
+      "Screenshot"
+     ]
+    ],
+    [
+     [
+      "keyboard",
+      "KeyF7"
+     ]
+    ]
+   ]
+  },
+  {
+   "profile": "version: 1\nkind: DeviceProfile\nname: Custom\ndescription: keep this\nmapping:\n- name: Other\n  source_event:\n    gamepad:\n      button: LeftPaddle1\n  target_events:\n  - keyboard: KeyF7\n- name: 'QAM 2'\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Screenshot\n",
+   "valid": true,
+   "name": "Custom",
+   "blocks": {
+    "ok": [
+     "version: 1\nkind: DeviceProfile\nname: Custom\ndescription: keep this\nmapping:\n",
+     [
+      "- name: Other\n  source_event:\n    gamepad:\n      button: LeftPaddle1\n  target_events:\n  - keyboard: KeyF7\n",
+      "- name: 'QAM 2'\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Screenshot\n"
+     ]
+    ]
+   },
+   "built": [
+    {
+     "actions": [
+      "default",
+      "default"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Other\n  source_event:\n    gamepad:\n      button: LeftPaddle1\n  target_events:\n  - keyboard: KeyF7\n- name: 'QAM 2'\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Screenshot\n"
+     },
+     "matches": true
+    },
+    {
+     "actions": [
+      "f12",
+      "disabled"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Other\n  source_event:\n    gamepad:\n      button: LeftPaddle1\n  target_events:\n  - keyboard: KeyF7\n- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - keyboard: KeyF12\n"
+     },
+     "matches": true
+    },
+    {
+     "actions": [
+      "default",
+      "right_click"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Other\n  source_event:\n    gamepad:\n      button: LeftPaddle1\n  target_events:\n  - keyboard: KeyF7\n- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - mouse:\n      button: Right\n"
+     },
+     "matches": true
+    }
+   ],
+   "sources": [
+    null,
+    "QuickAccess2"
+   ],
+   "events": [
+    [
+     [
+      "keyboard",
+      "KeyF7"
+     ]
+    ],
+    [
+     [
+      "gamepad",
+      "Screenshot"
+     ]
+    ]
+   ]
+  },
+  {
+   "profile": "version: 1\nkind: DeviceProfile\nname: Custom\ndescription: keep this\nmapping:\n- name: Other\n  source_event:\n    gamepad:\n      button: LeftPaddle1\n  target_events:\n  - keyboard: KeyF7\n",
+   "valid": true,
+   "name": "Custom",
+   "blocks": {
+    "ok": [
+     "version: 1\nkind: DeviceProfile\nname: Custom\ndescription: keep this\nmapping:\n",
+     [
+      "- name: Other\n  source_event:\n    gamepad:\n      button: LeftPaddle1\n  target_events:\n  - keyboard: KeyF7\n"
+     ]
+    ]
+   },
+   "built": [
+    {
+     "actions": [
+      "default",
+      "default"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Other\n  source_event:\n    gamepad:\n      button: LeftPaddle1\n  target_events:\n  - keyboard: KeyF7\n"
+     },
+     "matches": true
+    },
+    {
+     "actions": [
+      "f12",
+      "disabled"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Other\n  source_event:\n    gamepad:\n      button: LeftPaddle1\n  target_events:\n  - keyboard: KeyF7\n- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - keyboard: KeyF12\n- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n"
+     },
+     "matches": true
+    },
+    {
+     "actions": [
+      "default",
+      "right_click"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Other\n  source_event:\n    gamepad:\n      button: LeftPaddle1\n  target_events:\n  - keyboard: KeyF7\n- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - mouse:\n      button: Right\n"
+     },
+     "matches": true
+    }
+   ],
+   "sources": [
+    null
+   ],
+   "events": [
+    [
+     [
+      "keyboard",
+      "KeyF7"
+     ]
+    ]
+   ]
+  },
+  {
+   "profile": "version: 1\nkind: DeviceProfile\nname: Custom\ndescription: keep this\nmapping:\n- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      axis: LeftStick\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n- name: 'QAM 2'\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Screenshot\n",
+   "valid": true,
+   "name": "Custom",
+   "blocks": {
+    "ok": [
+     "version: 1\nkind: DeviceProfile\nname: Custom\ndescription: keep this\nmapping:\n",
+     [
+      "- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      axis: LeftStick\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n",
+      "- name: 'QAM 2'\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Screenshot\n"
+     ]
+    ]
+   },
+   "built": [
+    {
+     "actions": [
+      "default",
+      "default"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      axis: LeftStick\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n- name: 'QAM 2'\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Screenshot\n"
+     },
+     "matches": true
+    },
+    {
+     "actions": [
+      "f12",
+      "disabled"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - keyboard: KeyF12\n- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n"
+     },
+     "matches": true
+    },
+    {
+     "actions": [
+      "default",
+      "right_click"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      axis: LeftStick\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - mouse:\n      button: Right\n"
+     },
+     "matches": true
+    }
+   ],
+   "sources": [
+    "Keyboard",
+    "QuickAccess2"
+   ],
+   "events": [
+    null,
+    [
+     [
+      "gamepad",
+      "Screenshot"
+     ]
+    ]
+   ]
+  },
+  {
+   "profile": "version: 1\nkind: DeviceProfile\nname: Custom\ndescription: keep this\nmapping:\n- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n- name: 'QAM 2'\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Screenshot\n",
+   "valid": true,
+   "name": "Custom",
+   "blocks": {
+    "ok": [
+     "version: 1\nkind: DeviceProfile\nname: Custom\ndescription: keep this\nmapping:\n",
+     [
+      "- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n",
+      "- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n",
+      "- name: 'QAM 2'\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Screenshot\n"
+     ]
+    ]
+   },
+   "built": [
+    {
+     "actions": [
+      "default",
+      "default"
+     ],
+     "built": {
+      "error": "The active profile contains ambiguous dedicated-button mappings."
+     },
+     "matches": null
+    },
+    {
+     "actions": [
+      "f12",
+      "disabled"
+     ],
+     "built": {
+      "error": "The active profile contains ambiguous dedicated-button mappings."
+     },
+     "matches": null
+    },
+    {
+     "actions": [
+      "default",
+      "right_click"
+     ],
+     "built": {
+      "error": "The active profile contains ambiguous dedicated-button mappings."
+     },
+     "matches": null
+    }
+   ],
+   "sources": [
+    "Keyboard",
+    "Keyboard",
+    "QuickAccess2"
+   ],
+   "events": [
+    [
+     [
+      "gamepad",
+      "Guide"
+     ],
+     [
+      "gamepad",
+      "North"
+     ]
+    ],
+    [
+     [
+      "gamepad",
+      "Guide"
+     ],
+     [
+      "gamepad",
+      "North"
+     ]
+    ],
+    [
+     [
+      "gamepad",
+      "Screenshot"
+     ]
+    ]
+   ]
+  },
+  {
+   "profile": "version: 1\nkind: DeviceProfile\nname: Custom\ndescription: keep this\nmapping: []\n",
+   "valid": true,
+   "name": "Custom",
+   "blocks": {
+    "ok": [
+     "version: 1\nkind: DeviceProfile\nname: Custom\ndescription: keep this\nmapping:\n",
+     []
+    ]
+   },
+   "built": [
+    {
+     "actions": [
+      "default",
+      "default"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping: []\n"
+     },
+     "matches": true
+    },
+    {
+     "actions": [
+      "f12",
+      "disabled"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - keyboard: KeyF12\n- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n"
+     },
+     "matches": true
+    },
+    {
+     "actions": [
+      "default",
+      "right_click"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - mouse:\n      button: Right\n"
+     },
+     "matches": true
+    }
+   ],
+   "sources": [],
+   "events": []
+  },
+  {
+   "profile": "version: 1\nkind: DeviceProfile\nname: Custom\ndescription: keep this\nmapping: [ ]\n- name: Other\n  source_event:\n    gamepad:\n      button: LeftPaddle1\n  target_events:\n  - keyboard: KeyF7\n",
+   "valid": true,
+   "name": "Custom",
+   "blocks": {
+    "error": "Unexpected InputPlumber profile layout."
+   },
+   "built": [
+    {
+     "actions": [
+      "default",
+      "default"
+     ],
+     "built": {
+      "error": "Unexpected InputPlumber profile layout."
+     },
+     "matches": null
+    },
+    {
+     "actions": [
+      "f12",
+      "disabled"
+     ],
+     "built": {
+      "error": "Unexpected InputPlumber profile layout."
+     },
+     "matches": null
+    },
+    {
+     "actions": [
+      "default",
+      "right_click"
+     ],
+     "built": {
+      "error": "Unexpected InputPlumber profile layout."
+     },
+     "matches": null
+    }
+   ]
+  },
+  {
+   "profile": "version: 1\nkind: DeviceProfile\nname: Custom\ndescription: keep this\nmapping:\n",
+   "valid": true,
+   "name": "Custom",
+   "blocks": {
+    "ok": [
+     "version: 1\nkind: DeviceProfile\nname: Custom\ndescription: keep this\nmapping:\n",
+     []
+    ]
+   },
+   "built": [
+    {
+     "actions": [
+      "default",
+      "default"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping: []\n"
+     },
+     "matches": true
+    },
+    {
+     "actions": [
+      "f12",
+      "disabled"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - keyboard: KeyF12\n- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n"
+     },
+     "matches": true
+    },
+    {
+     "actions": [
+      "default",
+      "right_click"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - mouse:\n      button: Right\n"
+     },
+     "matches": true
+    }
+   ],
+   "sources": [],
+   "events": []
+  },
+  {
+   "profile": "version: 1\nkind: DeviceProfile\nname: Custom\ndescription: keep this\nmapping:\n# note\n- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n",
+   "valid": true,
+   "name": "Custom",
+   "blocks": {
+    "ok": [
+     "version: 1\nkind: DeviceProfile\nname: Custom\ndescription: keep this\nmapping:\n",
+     [
+      "- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n"
+     ]
+    ]
+   },
+   "built": [
+    {
+     "actions": [
+      "default",
+      "default"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n"
+     },
+     "matches": true
+    },
+    {
+     "actions": [
+      "f12",
+      "disabled"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - keyboard: KeyF12\n- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n"
+     },
+     "matches": true
+    },
+    {
+     "actions": [
+      "default",
+      "right_click"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - mouse:\n      button: Right\n"
+     },
+     "matches": true
+    }
+   ],
+   "sources": [
+    "Keyboard"
+   ],
+   "events": [
+    [
+     [
+      "gamepad",
+      "Guide"
+     ],
+     [
+      "gamepad",
+      "North"
+     ]
+    ]
+   ]
+  },
+  {
+   "profile": "version: 1\nkind: DeviceProfile\nname: Custom\ndescription: keep this\nmapping:\n  - name: Keyboard\n    source_event:\n      gamepad:\n        button: Keyboard\n    target_events:\n    - gamepad:\n        button: Guide\n    - gamepad:\n        button: North\n",
+   "valid": true,
+   "name": "Custom",
+   "blocks": {
+    "error": "InputPlumber profile mappings could not be identified."
+   },
+   "built": [
+    {
+     "actions": [
+      "default",
+      "default"
+     ],
+     "built": {
+      "error": "InputPlumber profile mappings could not be identified."
+     },
+     "matches": null
+    },
+    {
+     "actions": [
+      "f12",
+      "disabled"
+     ],
+     "built": {
+      "error": "InputPlumber profile mappings could not be identified."
+     },
+     "matches": null
+    },
+    {
+     "actions": [
+      "default",
+      "right_click"
+     ],
+     "built": {
+      "error": "InputPlumber profile mappings could not be identified."
+     },
+     "matches": null
+    }
+   ]
+  },
+  {
+   "profile": "version: 1\nkind: DeviceProfile\nname: Custom\ndescription: keep this\nmapping:\n- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n- name: 'QAM 2'\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Screenshot",
+   "valid": true,
+   "name": "Custom",
+   "blocks": {
+    "ok": [
+     "version: 1\nkind: DeviceProfile\nname: Custom\ndescription: keep this\nmapping:\n",
+     [
+      "- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n",
+      "- name: 'QAM 2'\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Screenshot"
+     ]
+    ]
+   },
+   "built": [
+    {
+     "actions": [
+      "default",
+      "default"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n- name: 'QAM 2'\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Screenshot\n"
+     },
+     "matches": true
+    },
+    {
+     "actions": [
+      "f12",
+      "disabled"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - keyboard: KeyF12\n- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n"
+     },
+     "matches": true
+    },
+    {
+     "actions": [
+      "default",
+      "right_click"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - mouse:\n      button: Right\n"
+     },
+     "matches": true
+    }
+   ],
+   "sources": [
+    "Keyboard",
+    "QuickAccess2"
+   ],
+   "events": [
+    [
+     [
+      "gamepad",
+      "Guide"
+     ],
+     [
+      "gamepad",
+      "North"
+     ]
+    ],
+    [
+     [
+      "gamepad",
+      "Screenshot"
+     ]
+    ]
+   ]
+  },
+  {
+   "profile": "version: 1\nkind: DeviceProfile\ndescription: keep this\nmapping:\n- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n",
+   "valid": true,
+   "name": "",
+   "blocks": {
+    "ok": [
+     "version: 1\nkind: DeviceProfile\ndescription: keep this\nmapping:\n",
+     [
+      "- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n"
+     ]
+    ]
+   },
+   "built": [
+    {
+     "actions": [
+      "default",
+      "default"
+     ],
+     "built": {
+      "error": "The profile must contain one top-level name."
+     },
+     "matches": null
+    },
+    {
+     "actions": [
+      "f12",
+      "disabled"
+     ],
+     "built": {
+      "error": "The profile must contain one top-level name."
+     },
+     "matches": null
+    },
+    {
+     "actions": [
+      "default",
+      "right_click"
+     ],
+     "built": {
+      "error": "The profile must contain one top-level name."
+     },
+     "matches": null
+    }
+   ],
+   "sources": [
+    "Keyboard"
+   ],
+   "events": [
+    [
+     [
+      "gamepad",
+      "Guide"
+     ],
+     [
+      "gamepad",
+      "North"
+     ]
+    ]
+   ]
+  },
+  {
+   "profile": "version: 1\nkind: DeviceProfile\nname: 'Cus tom'\ndescription: keep this\nmapping:\n- name: 'QAM 2'\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Screenshot\n",
+   "valid": true,
+   "name": "Cus tom",
+   "blocks": {
+    "ok": [
+     "version: 1\nkind: DeviceProfile\nname: 'Cus tom'\ndescription: keep this\nmapping:\n",
+     [
+      "- name: 'QAM 2'\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Screenshot\n"
+     ]
+    ]
+   },
+   "built": [
+    {
+     "actions": [
+      "default",
+      "default"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: 'QAM 2'\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Screenshot\n"
+     },
+     "matches": true
+    },
+    {
+     "actions": [
+      "f12",
+      "disabled"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - keyboard: KeyF12\n"
+     },
+     "matches": true
+    },
+    {
+     "actions": [
+      "default",
+      "right_click"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - mouse:\n      button: Right\n"
+     },
+     "matches": true
+    }
+   ],
+   "sources": [
+    "QuickAccess2"
+   ],
+   "events": [
+    [
+     [
+      "gamepad",
+      "Screenshot"
+     ]
+    ]
+   ]
+  },
+  {
+   "profile": "version: 1\nkind: DeviceProfile\nname: Custom\ndescription: keep this\nmapping:\nmapping:\n- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n",
+   "valid": true,
+   "name": "Custom",
+   "blocks": {
+    "error": "Unexpected InputPlumber profile layout."
+   },
+   "built": [
+    {
+     "actions": [
+      "default",
+      "default"
+     ],
+     "built": {
+      "error": "Unexpected InputPlumber profile layout."
+     },
+     "matches": null
+    },
+    {
+     "actions": [
+      "f12",
+      "disabled"
+     ],
+     "built": {
+      "error": "Unexpected InputPlumber profile layout."
+     },
+     "matches": null
+    },
+    {
+     "actions": [
+      "default",
+      "right_click"
+     ],
+     "built": {
+      "error": "Unexpected InputPlumber profile layout."
+     },
+     "matches": null
+    }
+   ]
+  },
+  {
+   "profile": "just: text\n",
+   "valid": false,
+   "name": "",
+   "blocks": {
+    "error": "Cannot safely edit this InputPlumber profile."
+   },
+   "built": [
+    {
+     "actions": [
+      "default",
+      "default"
+     ],
+     "built": {
+      "error": "Cannot safely edit this InputPlumber profile."
+     },
+     "matches": null
+    },
+    {
+     "actions": [
+      "f12",
+      "disabled"
+     ],
+     "built": {
+      "error": "Cannot safely edit this InputPlumber profile."
+     },
+     "matches": null
+    },
+    {
+     "actions": [
+      "default",
+      "right_click"
+     ],
+     "built": {
+      "error": "Cannot safely edit this InputPlumber profile."
+     },
+     "matches": null
+    }
+   ]
+  },
+  {
+   "profile": "",
+   "valid": false,
+   "name": "",
+   "blocks": {
+    "error": "Cannot safely edit this InputPlumber profile."
+   },
+   "built": [
+    {
+     "actions": [
+      "default",
+      "default"
+     ],
+     "built": {
+      "error": "Cannot safely edit this InputPlumber profile."
+     },
+     "matches": null
+    },
+    {
+     "actions": [
+      "f12",
+      "disabled"
+     ],
+     "built": {
+      "error": "Cannot safely edit this InputPlumber profile."
+     },
+     "matches": null
+    },
+    {
+     "actions": [
+      "default",
+      "right_click"
+     ],
+     "built": {
+      "error": "Cannot safely edit this InputPlumber profile."
+     },
+     "matches": null
+    }
+   ]
+  },
+  {
+   "profile": "version: 2\nkind: DeviceProfile\nmapping:\n",
+   "valid": false,
+   "name": "",
+   "blocks": {
+    "error": "Cannot safely edit this InputPlumber profile."
+   },
+   "built": [
+    {
+     "actions": [
+      "default",
+      "default"
+     ],
+     "built": {
+      "error": "Cannot safely edit this InputPlumber profile."
+     },
+     "matches": null
+    },
+    {
+     "actions": [
+      "f12",
+      "disabled"
+     ],
+     "built": {
+      "error": "Cannot safely edit this InputPlumber profile."
+     },
+     "matches": null
+    },
+    {
+     "actions": [
+      "default",
+      "right_click"
+     ],
+     "built": {
+      "error": "Cannot safely edit this InputPlumber profile."
+     },
+     "matches": null
+    }
+   ]
+  },
+  {
+   "profile": "version: 1\nkind: DeviceProfile\nname: |\n  User\n  Profile\ndescription: keep this\nmapping:\n- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n- name: 'QAM 2'\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Screenshot\n",
+   "valid": true,
+   "name": "|",
+   "blocks": {
+    "ok": [
+     "version: 1\nkind: DeviceProfile\nname: |\n  User\n  Profile\ndescription: keep this\nmapping:\n",
+     [
+      "- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n",
+      "- name: 'QAM 2'\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Screenshot\n"
+     ]
+    ]
+   },
+   "built": [
+    {
+     "actions": [
+      "default",
+      "default"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n- name: 'QAM 2'\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Screenshot\n"
+     },
+     "matches": true
+    },
+    {
+     "actions": [
+      "f12",
+      "disabled"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - keyboard: KeyF12\n- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n"
+     },
+     "matches": true
+    },
+    {
+     "actions": [
+      "default",
+      "right_click"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - mouse:\n      button: Right\n"
+     },
+     "matches": true
+    }
+   ],
+   "sources": [
+    "Keyboard",
+    "QuickAccess2"
+   ],
+   "events": [
+    [
+     [
+      "gamepad",
+      "Guide"
+     ],
+     [
+      "gamepad",
+      "North"
+     ]
+    ],
+    [
+     [
+      "gamepad",
+      "Screenshot"
+     ]
+    ]
+   ]
+  },
+  {
+   "profile": "version: 1\nkind: DeviceProfile\nname: >-\n  User\n  Profile\ndescription: keep this\nmapping:\n- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n- name: 'QAM 2'\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Screenshot\n",
+   "valid": true,
+   "name": ">-",
+   "blocks": {
+    "ok": [
+     "version: 1\nkind: DeviceProfile\nname: >-\n  User\n  Profile\ndescription: keep this\nmapping:\n",
+     [
+      "- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n",
+      "- name: 'QAM 2'\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Screenshot\n"
+     ]
+    ]
+   },
+   "built": [
+    {
+     "actions": [
+      "default",
+      "default"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n- name: 'QAM 2'\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Screenshot\n"
+     },
+     "matches": true
+    },
+    {
+     "actions": [
+      "f12",
+      "disabled"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - keyboard: KeyF12\n- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n"
+     },
+     "matches": true
+    },
+    {
+     "actions": [
+      "default",
+      "right_click"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - mouse:\n      button: Right\n"
+     },
+     "matches": true
+    }
+   ],
+   "sources": [
+    "Keyboard",
+    "QuickAccess2"
+   ],
+   "events": [
+    [
+     [
+      "gamepad",
+      "Guide"
+     ],
+     [
+      "gamepad",
+      "North"
+     ]
+    ],
+    [
+     [
+      "gamepad",
+      "Screenshot"
+     ]
+    ]
+   ]
+  },
+  {
+   "profile": "version: 1\nkind: DeviceProfile\nname: \"User:\\nProfile\"\ndescription: keep this\nmapping:\n- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n- name: 'QAM 2'\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Screenshot\n",
+   "valid": true,
+   "name": "User:\\nProfile",
+   "blocks": {
+    "ok": [
+     "version: 1\nkind: DeviceProfile\nname: \"User:\\nProfile\"\ndescription: keep this\nmapping:\n",
+     [
+      "- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n",
+      "- name: 'QAM 2'\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Screenshot\n"
+     ]
+    ]
+   },
+   "built": [
+    {
+     "actions": [
+      "default",
+      "default"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n- name: 'QAM 2'\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Screenshot\n"
+     },
+     "matches": true
+    },
+    {
+     "actions": [
+      "f12",
+      "disabled"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - keyboard: KeyF12\n- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n"
+     },
+     "matches": true
+    },
+    {
+     "actions": [
+      "default",
+      "right_click"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - mouse:\n      button: Right\n"
+     },
+     "matches": true
+    }
+   ],
+   "sources": [
+    "Keyboard",
+    "QuickAccess2"
+   ],
+   "events": [
+    [
+     [
+      "gamepad",
+      "Guide"
+     ],
+     [
+      "gamepad",
+      "North"
+     ]
+    ],
+    [
+     [
+      "gamepad",
+      "Screenshot"
+     ]
+    ]
+   ]
+  },
+  {
+   "profile": "version: 1\nkind: DeviceProfile\nname: \"User\n  Profile\"\ndescription: keep this\nmapping:\n- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n- name: 'QAM 2'\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Screenshot\n",
+   "valid": true,
+   "name": "User",
+   "blocks": {
+    "ok": [
+     "version: 1\nkind: DeviceProfile\nname: \"User\n  Profile\"\ndescription: keep this\nmapping:\n",
+     [
+      "- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n",
+      "- name: 'QAM 2'\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Screenshot\n"
+     ]
+    ]
+   },
+   "built": [
+    {
+     "actions": [
+      "default",
+      "default"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n- name: 'QAM 2'\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Screenshot\n"
+     },
+     "matches": true
+    },
+    {
+     "actions": [
+      "f12",
+      "disabled"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - keyboard: KeyF12\n- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n"
+     },
+     "matches": true
+    },
+    {
+     "actions": [
+      "default",
+      "right_click"
+     ],
+     "built": {
+      "ok": "version: 1\nkind: DeviceProfile\nname: Legion Go 2 Companion Buttons\ndescription: keep this\nmapping:\n- name: Keyboard\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - mouse:\n      button: Right\n"
+     },
+     "matches": true
+    }
+   ],
+   "sources": [
+    "Keyboard",
+    "QuickAccess2"
+   ],
+   "events": [
+    [
+     [
+      "gamepad",
+      "Guide"
+     ],
+     [
+      "gamepad",
+      "North"
+     ]
+    ],
+    [
+     [
+      "gamepad",
+      "Screenshot"
+     ]
+    ]
+   ]
+  }
+ ],
+ "remap_actions": [
+  {
+   "button": "desktop",
+   "action": "default",
+   "label": "Default",
+   "mapping": "- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n",
+   "events": [
+    [
+     "gamepad",
+     "Guide"
+    ],
+    [
+     "gamepad",
+     "North"
+    ]
+   ]
+  },
+  {
+   "button": "desktop",
+   "action": "keyboard",
+   "label": "On-screen keyboard",
+   "mapping": "- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n",
+   "events": [
+    [
+     "gamepad",
+     "Guide"
+    ],
+    [
+     "gamepad",
+     "North"
+    ]
+   ]
+  },
+  {
+   "button": "desktop",
+   "action": "screenshot",
+   "label": "Screenshot",
+   "mapping": "- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Screenshot\n",
+   "events": [
+    [
+     "gamepad",
+     "Screenshot"
+    ]
+   ]
+  },
+  {
+   "button": "desktop",
+   "action": "steam",
+   "label": "Steam menu",
+   "mapping": "- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n",
+   "events": [
+    [
+     "gamepad",
+     "Guide"
+    ]
+   ]
+  },
+  {
+   "button": "desktop",
+   "action": "quick_access",
+   "label": "Quick access menu",
+   "mapping": "- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: QuickAccess\n",
+   "events": [
+    [
+     "gamepad",
+     "QuickAccess"
+    ]
+   ]
+  },
+  {
+   "button": "desktop",
+   "action": "zoom",
+   "label": "Zoom (Steam + LB)",
+   "mapping": "- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: LeftBumper\n",
+   "events": [
+    [
+     "gamepad",
+     "Guide"
+    ],
+    [
+     "gamepad",
+     "LeftBumper"
+    ]
+   ]
+  },
+  {
+   "button": "desktop",
+   "action": "show_desktop",
+   "label": "Show desktop",
+   "mapping": "- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - keyboard: KeyLeftMeta\n  - keyboard: KeyD\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyLeftMeta"
+    ],
+    [
+     "keyboard",
+     "KeyD"
+    ]
+   ]
+  },
+  {
+   "button": "desktop",
+   "action": "alt_tab",
+   "label": "Switch window (Alt+Tab)",
+   "mapping": "- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - keyboard: KeyLeftAlt\n  - keyboard: KeyTab\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyLeftAlt"
+    ],
+    [
+     "keyboard",
+     "KeyTab"
+    ]
+   ]
+  },
+  {
+   "button": "desktop",
+   "action": "escape",
+   "label": "Escape",
+   "mapping": "- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - keyboard: KeyEsc\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyEsc"
+    ]
+   ]
+  },
+  {
+   "button": "desktop",
+   "action": "enter",
+   "label": "Enter",
+   "mapping": "- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - keyboard: KeyEnter\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyEnter"
+    ]
+   ]
+  },
+  {
+   "button": "desktop",
+   "action": "page_up",
+   "label": "Page Up",
+   "mapping": "- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - keyboard: KeyPageUp\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyPageUp"
+    ]
+   ]
+  },
+  {
+   "button": "desktop",
+   "action": "page_down",
+   "label": "Page Down",
+   "mapping": "- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - keyboard: KeyPageDown\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyPageDown"
+    ]
+   ]
+  },
+  {
+   "button": "desktop",
+   "action": "insert",
+   "label": "Insert",
+   "mapping": "- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - keyboard: KeyInsert\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyInsert"
+    ]
+   ]
+  },
+  {
+   "button": "desktop",
+   "action": "home",
+   "label": "Home",
+   "mapping": "- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - keyboard: KeyHome\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyHome"
+    ]
+   ]
+  },
+  {
+   "button": "desktop",
+   "action": "end",
+   "label": "End",
+   "mapping": "- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - keyboard: KeyEnd\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyEnd"
+    ]
+   ]
+  },
+  {
+   "button": "desktop",
+   "action": "left_click",
+   "label": "Left mouse click",
+   "mapping": "- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - mouse:\n      button: Left\n",
+   "events": [
+    [
+     "mouse",
+     "Left"
+    ]
+   ]
+  },
+  {
+   "button": "desktop",
+   "action": "right_click",
+   "label": "Right mouse click",
+   "mapping": "- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - mouse:\n      button: Right\n",
+   "events": [
+    [
+     "mouse",
+     "Right"
+    ]
+   ]
+  },
+  {
+   "button": "desktop",
+   "action": "f1",
+   "label": "F1",
+   "mapping": "- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - keyboard: KeyF1\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyF1"
+    ]
+   ]
+  },
+  {
+   "button": "desktop",
+   "action": "f2",
+   "label": "F2",
+   "mapping": "- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - keyboard: KeyF2\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyF2"
+    ]
+   ]
+  },
+  {
+   "button": "desktop",
+   "action": "f3",
+   "label": "F3",
+   "mapping": "- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - keyboard: KeyF3\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyF3"
+    ]
+   ]
+  },
+  {
+   "button": "desktop",
+   "action": "f4",
+   "label": "F4",
+   "mapping": "- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - keyboard: KeyF4\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyF4"
+    ]
+   ]
+  },
+  {
+   "button": "desktop",
+   "action": "f5",
+   "label": "F5",
+   "mapping": "- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - keyboard: KeyF5\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyF5"
+    ]
+   ]
+  },
+  {
+   "button": "desktop",
+   "action": "f6",
+   "label": "F6",
+   "mapping": "- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - keyboard: KeyF6\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyF6"
+    ]
+   ]
+  },
+  {
+   "button": "desktop",
+   "action": "f7",
+   "label": "F7",
+   "mapping": "- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - keyboard: KeyF7\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyF7"
+    ]
+   ]
+  },
+  {
+   "button": "desktop",
+   "action": "f8",
+   "label": "F8",
+   "mapping": "- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - keyboard: KeyF8\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyF8"
+    ]
+   ]
+  },
+  {
+   "button": "desktop",
+   "action": "f9",
+   "label": "F9",
+   "mapping": "- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - keyboard: KeyF9\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyF9"
+    ]
+   ]
+  },
+  {
+   "button": "desktop",
+   "action": "f10",
+   "label": "F10",
+   "mapping": "- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - keyboard: KeyF10\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyF10"
+    ]
+   ]
+  },
+  {
+   "button": "desktop",
+   "action": "f11",
+   "label": "F11",
+   "mapping": "- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - keyboard: KeyF11\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyF11"
+    ]
+   ]
+  },
+  {
+   "button": "desktop",
+   "action": "f12",
+   "label": "F12",
+   "mapping": "- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n  - keyboard: KeyF12\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyF12"
+    ]
+   ]
+  },
+  {
+   "button": "desktop",
+   "action": "disabled",
+   "label": "Disabled",
+   "mapping": "- name: Companion Desktop\n  source_event:\n    gamepad:\n      button: Keyboard\n  target_events:\n",
+   "events": []
+  },
+  {
+   "button": "page",
+   "action": "default",
+   "label": "Default",
+   "mapping": "- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Screenshot\n",
+   "events": [
+    [
+     "gamepad",
+     "Screenshot"
+    ]
+   ]
+  },
+  {
+   "button": "page",
+   "action": "keyboard",
+   "label": "On-screen keyboard",
+   "mapping": "- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: North\n",
+   "events": [
+    [
+     "gamepad",
+     "Guide"
+    ],
+    [
+     "gamepad",
+     "North"
+    ]
+   ]
+  },
+  {
+   "button": "page",
+   "action": "screenshot",
+   "label": "Screenshot",
+   "mapping": "- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Screenshot\n",
+   "events": [
+    [
+     "gamepad",
+     "Screenshot"
+    ]
+   ]
+  },
+  {
+   "button": "page",
+   "action": "steam",
+   "label": "Steam menu",
+   "mapping": "- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Guide\n",
+   "events": [
+    [
+     "gamepad",
+     "Guide"
+    ]
+   ]
+  },
+  {
+   "button": "page",
+   "action": "quick_access",
+   "label": "Quick access menu",
+   "mapping": "- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: QuickAccess\n",
+   "events": [
+    [
+     "gamepad",
+     "QuickAccess"
+    ]
+   ]
+  },
+  {
+   "button": "page",
+   "action": "zoom",
+   "label": "Zoom (Steam + LB)",
+   "mapping": "- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - gamepad:\n      button: Guide\n  - gamepad:\n      button: LeftBumper\n",
+   "events": [
+    [
+     "gamepad",
+     "Guide"
+    ],
+    [
+     "gamepad",
+     "LeftBumper"
+    ]
+   ]
+  },
+  {
+   "button": "page",
+   "action": "show_desktop",
+   "label": "Show desktop",
+   "mapping": "- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - keyboard: KeyLeftMeta\n  - keyboard: KeyD\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyLeftMeta"
+    ],
+    [
+     "keyboard",
+     "KeyD"
+    ]
+   ]
+  },
+  {
+   "button": "page",
+   "action": "alt_tab",
+   "label": "Switch window (Alt+Tab)",
+   "mapping": "- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - keyboard: KeyLeftAlt\n  - keyboard: KeyTab\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyLeftAlt"
+    ],
+    [
+     "keyboard",
+     "KeyTab"
+    ]
+   ]
+  },
+  {
+   "button": "page",
+   "action": "escape",
+   "label": "Escape",
+   "mapping": "- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - keyboard: KeyEsc\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyEsc"
+    ]
+   ]
+  },
+  {
+   "button": "page",
+   "action": "enter",
+   "label": "Enter",
+   "mapping": "- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - keyboard: KeyEnter\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyEnter"
+    ]
+   ]
+  },
+  {
+   "button": "page",
+   "action": "page_up",
+   "label": "Page Up",
+   "mapping": "- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - keyboard: KeyPageUp\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyPageUp"
+    ]
+   ]
+  },
+  {
+   "button": "page",
+   "action": "page_down",
+   "label": "Page Down",
+   "mapping": "- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - keyboard: KeyPageDown\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyPageDown"
+    ]
+   ]
+  },
+  {
+   "button": "page",
+   "action": "insert",
+   "label": "Insert",
+   "mapping": "- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - keyboard: KeyInsert\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyInsert"
+    ]
+   ]
+  },
+  {
+   "button": "page",
+   "action": "home",
+   "label": "Home",
+   "mapping": "- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - keyboard: KeyHome\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyHome"
+    ]
+   ]
+  },
+  {
+   "button": "page",
+   "action": "end",
+   "label": "End",
+   "mapping": "- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - keyboard: KeyEnd\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyEnd"
+    ]
+   ]
+  },
+  {
+   "button": "page",
+   "action": "left_click",
+   "label": "Left mouse click",
+   "mapping": "- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - mouse:\n      button: Left\n",
+   "events": [
+    [
+     "mouse",
+     "Left"
+    ]
+   ]
+  },
+  {
+   "button": "page",
+   "action": "right_click",
+   "label": "Right mouse click",
+   "mapping": "- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - mouse:\n      button: Right\n",
+   "events": [
+    [
+     "mouse",
+     "Right"
+    ]
+   ]
+  },
+  {
+   "button": "page",
+   "action": "f1",
+   "label": "F1",
+   "mapping": "- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - keyboard: KeyF1\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyF1"
+    ]
+   ]
+  },
+  {
+   "button": "page",
+   "action": "f2",
+   "label": "F2",
+   "mapping": "- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - keyboard: KeyF2\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyF2"
+    ]
+   ]
+  },
+  {
+   "button": "page",
+   "action": "f3",
+   "label": "F3",
+   "mapping": "- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - keyboard: KeyF3\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyF3"
+    ]
+   ]
+  },
+  {
+   "button": "page",
+   "action": "f4",
+   "label": "F4",
+   "mapping": "- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - keyboard: KeyF4\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyF4"
+    ]
+   ]
+  },
+  {
+   "button": "page",
+   "action": "f5",
+   "label": "F5",
+   "mapping": "- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - keyboard: KeyF5\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyF5"
+    ]
+   ]
+  },
+  {
+   "button": "page",
+   "action": "f6",
+   "label": "F6",
+   "mapping": "- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - keyboard: KeyF6\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyF6"
+    ]
+   ]
+  },
+  {
+   "button": "page",
+   "action": "f7",
+   "label": "F7",
+   "mapping": "- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - keyboard: KeyF7\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyF7"
+    ]
+   ]
+  },
+  {
+   "button": "page",
+   "action": "f8",
+   "label": "F8",
+   "mapping": "- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - keyboard: KeyF8\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyF8"
+    ]
+   ]
+  },
+  {
+   "button": "page",
+   "action": "f9",
+   "label": "F9",
+   "mapping": "- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - keyboard: KeyF9\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyF9"
+    ]
+   ]
+  },
+  {
+   "button": "page",
+   "action": "f10",
+   "label": "F10",
+   "mapping": "- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - keyboard: KeyF10\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyF10"
+    ]
+   ]
+  },
+  {
+   "button": "page",
+   "action": "f11",
+   "label": "F11",
+   "mapping": "- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - keyboard: KeyF11\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyF11"
+    ]
+   ]
+  },
+  {
+   "button": "page",
+   "action": "f12",
+   "label": "F12",
+   "mapping": "- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n  - keyboard: KeyF12\n",
+   "events": [
+    [
+     "keyboard",
+     "KeyF12"
+    ]
+   ]
+  },
+  {
+   "button": "page",
+   "action": "disabled",
+   "label": "Disabled",
+   "mapping": "- name: Companion Page\n  source_event:\n    gamepad:\n      button: QuickAccess2\n  target_events:\n",
+   "events": []
+  }
+ ],
+ "controller_packets": [
+  {
+   "packet": "043c7463ac68de434403daee03043828bcd3e88fffb0e3ab3815041102de04b4585e040ae6232b8f3dcaac3d21d41deffd668e2af46643ede651d05fbe2700e9",
+   "physical": {
+    "touchpad": null,
+    "gyro_left": {
+     "x": -13652,
+     "y": 15649,
+     "z": -11235
+    },
+    "gyro_right": {
+     "x": -6575,
+     "y": 17389,
+     "z": -12193
+    },
+    "accel_left": {
+     "x": 2790,
+     "y": 9003,
+     "z": -28867
+    },
+    "accel_right": {
+     "x": -29142,
+     "y": -666,
+     "z": -2970
+    },
+    "imu_timestamp_left": 4,
+    "imu_timestamp_right": 239,
+    "battery_left": null,
+    "battery_right": 67,
+    "connection_left": "detached",
+    "connection_right": null,
+    "mode": null
+   },
+   "virtual": null
+  },
+  {
+   "packet": "043c74a40e6c9d74dc018a930304a0cfbf107fbfdb0eae28df5b03ad02bf8ed1587a942cf483f06c658240ad3cdd90307d86b3ed4483527800b1bc4642d6b336",
+   "physical": {
+    "touchpad": {
+     "x": 0.9189453125,
+     "y": 0.6865234375,
+     "is_touching": true,
+     "raw_x": 941,
+     "raw_y": 703
+    },
+    "gyro_left": {
+     "x": -32192,
+     "y": -21188,
+     "z": -8816
+    },
+    "gyro_right": {
+     "x": 177,
+     "y": 21112,
+     "z": -17338
+    },
+    "accel_left": {
+     "x": 11508,
+     "y": -31760,
+     "z": 27749
+    },
+    "accel_right": {
+     "x": -19475,
+     "y": 32134,
+     "z": 17539
+    },
+    "imu_timestamp_left": 148,
+    "imu_timestamp_right": 48,
+    "battery_left": null,
+    "battery_right": null,
+    "connection_left": "detached",
+    "connection_right": null,
+    "mode": "dinput"
+   },
+   "virtual": null
+  },
+  {
+   "packet": "043c749daf0c2718cc04e931000457ef0e3c39526d2250757e2203db035a93ebc45824549aa8b2bf39edc8f83531ac5bb7f386d12ac530c6c96a5236666a5a3f",
+   "physical": {
+    "touchpad": {
+     "x": 0.9638671875,
+     "y": 0.837890625,
+     "is_touching": true,
+     "raw_x": 987,
+     "raw_y": 858
+    },
+    "gyro_left": {
+     "x": -4664,
+     "y": -1995,
+     "z": 12716
+    },
+    "gyro_right": {
+     "x": -13974,
+     "y": 12486,
+     "z": 21046
+    },
+    "accel_left": {
+     "x": 21658,
+     "y": -22350,
+     "z": -16583
+    },
+    "accel_right": {
+     "x": -31023,
+     "y": -18445,
+     "z": 10949
+    },
+    "imu_timestamp_left": 36,
+    "imu_timestamp_right": 91,
+    "battery_left": 12,
+    "battery_right": 24,
+    "connection_left": null,
+    "connection_right": null,
+    "mode": null
+   },
+   "virtual": null
+  },
+  {
+   "packet": "043c74e7c6319d088802ac3c0001277d64ae4679074e064f776b049200d24a848200f1801366f1c75a619ecaa98ab02f1c164044a07782a7b94a0a851bdfe3cd",
+   "physical": {
+    "touchpad": null,
+    "gyro_left": {
+     "x": 24990,
+     "y": -13655,
+     "z": -30032
+    },
+    "gyro_right": {
+     "x": -18102,
+     "y": -32089,
+     "z": 2693
+    },
+    "accel_left": {
+     "x": -32749,
+     "y": 26353,
+     "z": -14502
+    },
+    "accel_right": {
+     "x": 16452,
+     "y": 7190,
+     "z": -24457
+    },
+    "imu_timestamp_left": 241,
+    "imu_timestamp_right": 47,
+    "battery_left": 49,
+    "battery_right": 8,
+    "connection_left": null,
+    "connection_right": "connecting",
+    "mode": "fps"
+   },
+   "virtual": null
+  },
+  {
+   "packet": "043c74feb71774305e0441b200021526803c0343470ee2e5044c0220045a5ebb3aa03081d155a7fd2a5041967916031ea9a355570a476705307552a34dfdaeb2",
+   "physical": {
+    "touchpad": null,
+    "gyro_left": {
+     "x": 20545,
+     "y": -27015,
+     "z": 5635
+    },
+    "gyro_right": {
+     "x": 12405,
+     "y": 26373,
+     "z": 21155
+    },
+    "accel_left": {
+     "x": -32303,
+     "y": 21927,
+     "z": -726
+    },
+    "accel_right": {
+     "x": 21847,
+     "y": -22109,
+     "z": 2631
+    },
+    "imu_timestamp_left": 48,
+    "imu_timestamp_right": 30,
+    "battery_left": 23,
+    "battery_right": 48,
+    "connection_left": null,
+    "connection_right": "attached",
+    "mode": null
+   },
+   "virtual": null
+  },
+  {
+   "packet": "043c7446d9227d0a3901080b02031e746cf491e6066c912ccd8b002204f48063570d3fcd77335e9c947e85ecd276d12fa63e9262b934b94248cfd1a2768dffce",
+   "physical": {
+    "touchpad": null,
+    "gyro_left": {
+     "x": 32389,
+     "y": -4910,
+     "z": 30417
+    },
+    "gyro_right": {
+     "x": 18639,
+     "y": -18110,
+     "z": -11870
+    },
+    "accel_left": {
+     "x": -12937,
+     "y": 13150,
+     "z": -25452
+    },
+    "accel_right": {
+     "x": -28062,
+     "y": -22978,
+     "z": -18124
+    },
+    "imu_timestamp_left": 63,
+    "imu_timestamp_right": 47,
+    "battery_left": 34,
+    "battery_right": 10,
+    "connection_left": "attached",
+    "connection_right": "detached",
+    "mode": "dinput"
+   },
+   "virtual": null
+  },
+  {
+   "packet": "043c7412d513f4074e02220c0403a549142017e33ff38303b098033a002c5c5e555108cabb6d91d1f74ea544650c9ce0164141bdf66253b1620249d6",
+   "physical": {
+    "touchpad": {
+     "x": 0.806640625,
+     "y": 0.04296875,
+     "is_touching": true,
+     "raw_x": 826,
+     "raw_y": 44
+    },
+    "gyro_left": {
+     "x": 20133,
+     "y": 17509,
+     "z": 3228
+    },
+    "gyro_right": {
+     "x": 25090,
+     "y": 21425,
+     "z": 18902
+    },
+    "accel_left": {
+     "x": -13637,
+     "y": 28049,
+     "z": -11785
+    },
+    "accel_right": {
+     "x": 16829,
+     "y": 5697,
+     "z": -2462
+    },
+    "imu_timestamp_left": 8,
+    "imu_timestamp_right": 224,
+    "battery_left": 19,
+    "battery_right": 7,
+    "connection_left": null,
+    "connection_right": "detached",
+    "mode": "fps"
+   },
+   "virtual": null
+  },
+  {
+   "packet": "043c7446d815a9788901c8f20102388e14fa4c69db40d605204100790323fe6ef24aa658054e2441adb277a5f2911dd3f313d16fb3c78e03d3f19a78",
+   "physical": {
+    "touchpad": {
+     "x": 0.1181640625,
+     "y": 0.7841796875,
+     "is_touching": true,
+     "raw_x": 121,
+     "raw_y": 803
+    },
+    "gyro_left": {
+     "x": -19849,
+     "y": -23054,
+     "z": -28387
+    },
+    "gyro_right": {
+     "x": -11279,
+     "y": -29181,
+     "z": -25992
+    },
+    "accel_left": {
+     "x": 22533,
+     "y": 20004,
+     "z": 16813
+    },
+    "accel_right": {
+     "x": -11921,
+     "y": -3309,
+     "z": -19513
+    },
+    "imu_timestamp_left": 166,
+    "imu_timestamp_right": 211,
+    "battery_left": 21,
+    "battery_right": null,
+    "connection_left": "connecting",
+    "connection_right": "attached",
+    "mode": "dinput"
+   },
+   "virtual": null
+  },
+  {
+   "packet": "043c74addc3dea6f3d02c5ef0002cf4bb75972bd95ebe93246f8037a04d5a56100c11b1d322edbec9e4a1ee361053924c8bcca384a08e5018f1af110",
+   "physical": {
+    "touchpad": null,
+    "gyro_left": {
+     "x": 18974,
+     "y": -7327,
+     "z": 1337
+    },
+    "gyro_right": {
+     "x": -28902,
+     "y": -6911,
+     "z": -3824
+    },
+    "accel_left": {
+     "x": 7474,
+     "y": 11995,
+     "z": -4962
+    },
+    "accel_right": {
+     "x": -13768,
+     "y": -14148,
+     "z": 18952
+    },
+    "imu_timestamp_left": 27,
+    "imu_timestamp_right": 36,
+    "battery_left": 61,
+    "battery_right": null,
+    "connection_left": null,
+    "connection_right": "attached",
+    "mode": "fps"
+   },
+   "virtual": null
+  },
+  {
+   "packet": "043c74bc7883c72c27006b57000416ffa1b2f615b5019a361014020f0104054e1dd93e91a7231ae5910cd4532cd039dcc5aa65e493335b671905194d",
+   "physical": {
+    "touchpad": {
+     "x": 0.5146484375,
+     "y": 0.25390625,
+     "is_touching": true,
+     "raw_x": 527,
+     "raw_y": 260
+    },
+    "gyro_left": {
+     "x": 3284,
+     "y": 21292,
+     "z": -12231
+    },
+    "gyro_right": {
+     "x": 6405,
+     "y": 23399,
+     "z": 6477
+    },
+    "accel_left": {
+     "x": -28249,
+     "y": 8986,
+     "z": -6767
+    },
+    "accel_right": {
+     "x": 26084,
+     "y": -14934,
+     "z": -27853
+    },
+    "imu_timestamp_left": 62,
+    "imu_timestamp_right": 220,
+    "battery_left": null,
+    "battery_right": 44,
+    "connection_left": null,
+    "connection_right": null,
+    "mode": "xinput"
+   },
+   "virtual": null
+  },
+  {
+   "packet": "043c74dcf64c2571bc0168080001e41c89739869c69ccf3128c6034404936d556a66a10b276cedb8728e4d56ad2b67cc99915fd73411a1a6b895bf3a",
+   "physical": {
+    "touchpad": null,
+    "gyro_left": {
+     "x": -29107,
+     "y": 22189,
+     "z": 11111
+    },
+    "gyro_right": {
+     "x": -18283,
+     "y": -24154,
+     "z": -16582
+    },
+    "accel_left": {
+     "x": 2855,
+     "y": 27885,
+     "z": -18318
+    },
+    "accel_right": {
+     "x": 24535,
+     "y": -26223,
+     "z": 13329
+    },
+    "imu_timestamp_left": 161,
+    "imu_timestamp_right": 204,
+    "battery_left": 76,
+    "battery_right": null,
+    "connection_left": null,
+    "connection_right": "connecting",
+    "mode": "dinput"
+   },
+   "virtual": null
+  },
+  {
+   "packet": "043c74ba89614f5734011e04010149891331b918c0555bd3424903ed02acf9006d5e023579e0eb907d50935f4ff1d71d7caa4ee267ce4b4418b287f9",
+   "physical": {
+    "touchpad": {
+     "x": 0.9814453125,
+     "y": 0.66796875,
+     "is_touching": true,
+     "raw_x": 1005,
+     "raw_y": 684
+    },
+    "gyro_left": {
+     "x": 20627,
+     "y": 24399,
+     "z": -3625
+    },
+    "gyro_right": {
+     "x": 6322,
+     "y": 19268,
+     "z": -30727
+    },
+    "accel_left": {
+     "x": 13689,
+     "y": -7957,
+     "z": -28547
+    },
+    "accel_right": {
+     "x": 20194,
+     "y": 31914,
+     "z": 26574
+    },
+    "imu_timestamp_left": 2,
+    "imu_timestamp_right": 29,
+    "battery_left": 97,
+    "battery_right": 87,
+    "connection_left": "connecting",
+    "connection_right": "connecting",
+    "mode": "dinput"
+   },
+   "virtual": null
+  },
+  {
+   "packet": "043c7463ac68de434403daee03043828bcd3e88fffb0e3ab38150000000004b4585e040ae6232b8f3dcaac3d21d41deffd668e2af46643ede651d05fbe2700e9",
+   "physical": {
+    "touchpad": {
+     "x": null,
+     "y": null,
+     "is_touching": false,
+     "raw_x": 0,
+     "raw_y": 0
+    },
+    "gyro_left": {
+     "x": -13652,
+     "y": 15649,
+     "z": -11235
+    },
+    "gyro_right": {
+     "x": -6575,
+     "y": 17389,
+     "z": -12193
+    },
+    "accel_left": {
+     "x": 2790,
+     "y": 9003,
+     "z": -28867
+    },
+    "accel_right": {
+     "x": -29142,
+     "y": -666,
+     "z": -2970
+    },
+    "imu_timestamp_left": 4,
+    "imu_timestamp_right": 239,
+    "battery_left": null,
+    "battery_right": 67,
+    "connection_left": "detached",
+    "connection_right": null,
+    "mode": null
+   },
+   "virtual": null
+  },
+  {
+   "packet": "0100094046d996ff70bb00ed923221f3e4a96d8ac12a7da154a559e6d25f0da3a4c32b911399bcfa213e0af6a821a181a616b5aeda8acb056c3c0e7bdbf6abe5",
+   "physical": null,
+   "virtual": {
+    "gyro": {
+     "x": -23795,
+     "y": -15452,
+     "z": -28373
+    },
+    "accel": {
+     "x": -23212,
+     "y": -6567,
+     "z": 24530
+    },
+    "frame": 4288076102,
+    "touchpad": {
+     "x": null,
+     "y": null,
+     "is_touching": false,
+     "raw_x": 10945,
+     "raw_y": -24195
+    }
+   }
+  },
+  {
+   "packet": "01000940ec328c5a66b810bb8c03393ea5ceeca891f8c8177a749dff06ab50dccdd33214af2e2e5ce745f4de6c7f44e34907edfed7e98a78a159c535d86352cf",
+   "physical": null,
+   "virtual": {
+    "gyro": {
+     "x": -9136,
+     "y": -11315,
+     "z": 5170
+    },
+    "accel": {
+     "x": 29818,
+     "y": -99,
+     "z": -21754
+    },
+    "frame": 1519137516,
+    "touchpad": {
+     "x": 0.47096163823358866,
+     "y": 0.4071016571550645,
+     "is_touching": true,
+     "raw_x": -1903,
+     "raw_y": 6088
+    }
+   }
+  },
+  {
+   "packet": "0100094054382970f33b00b8b3e3ba143b2ff247f210e561f879f38a8483d9fae88e7501a06d19078ff66eddd3e01e7f63c61e4e2edc46091213c19f4d78a53f",
+   "physical": null,
+   "virtual": {
+    "gyro": {
+     "x": -1319,
+     "y": -28952,
+     "z": 373
+    },
+    "accel": {
+     "x": 31224,
+     "y": -29965,
+     "z": -31868
+    },
+    "frame": 1881749588,
+    "touchpad": {
+     "x": null,
+     "y": null,
+     "is_touching": false,
+     "raw_x": 4338,
+     "raw_y": 25061
+    }
+   }
+  },
+  {
+   "packet": "01000940e7aef730deb010deb447590fc9c0835003b623f32fd60ee661e754da0914be2f42c77aa3ac05690c52ebbb1e744bedf63ba7e41d8b2091bb5bb2a006",
+   "physical": null,
+   "virtual": {
+    "gyro": {
+     "x": -9644,
+     "y": 5129,
+     "z": 12222
+    },
+    "accel": {
+     "x": -10705,
+     "y": -6642,
+     "z": -6303
+    },
+    "frame": 821538535,
+    "touchpad": {
+     "x": 0.2109744560075686,
+     "y": 0.5502487258522294,
+     "is_touching": true,
+     "raw_x": -18941,
+     "raw_y": -3293
+    }
+   }
+  },
+  {
+   "packet": "01000940f746f3758b0f003669507fab25597020c326a12adbb71556dc767d7befcaceda5f79d68dcaf4e883781bb6c5c0344fcf0f9e100597213870ac385575",
+   "physical": null,
+   "virtual": {
+    "gyro": {
+     "x": 31613,
+     "y": -13585,
+     "z": -9522
+    },
+    "accel": {
+     "x": -18469,
+     "y": 22037,
+     "z": 30428
+    },
+    "frame": 1978877687,
+    "touchpad": {
+     "x": null,
+     "y": null,
+     "is_touching": false,
+     "raw_x": 9923,
+     "raw_y": 10913
+    }
+   }
+  },
+  {
+   "packet": "010009400a610aeac5ba10a19a79147494c2f49e37f876e620c72b48d4df647a5750a830c625e38502c3681006fdbddef168f81c7134006f29c7ba776daae271",
+   "physical": null,
+   "virtual": {
+    "gyro": {
+     "x": 31332,
+     "y": 20567,
+     "z": 12456
+    },
+    "accel": {
+     "x": -14560,
+     "y": 18475,
+     "z": -8236
+    },
+    "frame": 3926548746,
+    "touchpad": {
+     "x": 0.4695883053071688,
+     "y": 0.5997650074770349,
+     "is_touching": true,
+     "raw_x": -1993,
+     "raw_y": -6538
+    }
+   }
+  },
+  {
+   "packet": "01000940ec328c5a66b810bb8c03393ea5ceeca8008000807a749dff06ab50dccdd33214af2e2e5ce745f4de6c7f44e34907edfed7e98a78a159c535d86352cf",
+   "physical": null,
+   "virtual": {
+    "gyro": {
+     "x": -9136,
+     "y": -11315,
+     "z": 5170
+    },
+    "accel": {
+     "x": 29818,
+     "y": -99,
+     "z": -21754
+    },
+    "frame": 1519137516,
+    "touchpad": {
+     "x": 0.0,
+     "y": 1.0,
+     "is_touching": true,
+     "raw_x": -32768,
+     "raw_y": -32768
+    }
+   }
+  },
+  {
+   "packet": "",
+   "physical": null,
+   "virtual": null
+  },
+  {
+   "packet": "043c7463ac68de434403daee03043828bcd3e88fffb0e3ab3815041102de04b4585e040ae6232b8f3dcaac3d21d41deffd668e2af46643ede651d0",
+   "physical": null,
+   "virtual": null
+  },
+  {
+   "packet": "043c7463ac68de434403daee03043828bcd3e88fffb0e3ab3815041102de04b4585e040ae6232b8f3dcaac3d21d41deffd668e2af46643ede651d05fbe2700e900",
+   "physical": null,
+   "virtual": null
+  },
+  {
+   "packet": "0100094046d996ff70bb00ed923221f3e4a96d8ac12a7da154a559e6d25f0da3a4c32b911399bcfa213e0af6a821a181a616b5aeda8acb056c3c0e7bdbf6ab",
+   "physical": null,
+   "virtual": null
+  },
+  {
+   "packet": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+   "physical": null,
+   "virtual": null
+  }
+ ],
+ "controller_filters": [
+  {
+   "source": "system",
+   "desired": [],
+   "filters": {},
+   "imu": []
+  },
+  {
+   "source": "system",
+   "desired": [],
+   "filters": {
+    "hidraw://hidraw0": []
+   },
+   "imu": []
+  },
+  {
+   "source": "system",
+   "desired": [],
+   "filters": {
+    "hidraw://hidraw0": [
+     "Gamepad:Button:South"
+    ]
+   },
+   "imu": []
+  },
+  {
+   "source": "system",
+   "desired": [],
+   "filters": {
+    "other": []
+   },
+   "imu": []
+  },
+  {
+   "source": "combined",
+   "desired": [
     "Accelerometer:Left",
     "Accelerometer:Right",
     "Gyroscope:Left",
     "Gyroscope:Right"
    ],
-   "left": [
+   "filters": {},
+   "imu": []
+  },
+  {
+   "source": "combined",
+   "desired": [
+    "Accelerometer:Left",
+    "Accelerometer:Right",
+    "Gyroscope:Left",
+    "Gyroscope:Right"
+   ],
+   "filters": {
+    "hidraw://hidraw0": []
+   },
+   "imu": []
+  },
+  {
+   "source": "combined",
+   "desired": [
+    "Accelerometer:Left",
+    "Accelerometer:Right",
+    "Gyroscope:Left",
+    "Gyroscope:Right"
+   ],
+   "filters": {
+    "hidraw://hidraw0": [
+     "Gyroscope:Right",
+     "Gyroscope:Left",
+     "Accelerometer:Right",
+     "Accelerometer:Left",
+     "Gamepad:Button:South",
+     "Accelerometer:Left"
+    ]
+   },
+   "imu": [
+    "Accelerometer:Left",
+    "Accelerometer:Right",
+    "Gyroscope:Left",
+    "Gyroscope:Right"
+   ]
+  },
+  {
+   "source": "combined",
+   "desired": [
+    "Accelerometer:Left",
+    "Accelerometer:Right",
+    "Gyroscope:Left",
+    "Gyroscope:Right"
+   ],
+   "filters": {
+    "other": [
+     "Accelerometer:Left",
+     "Accelerometer:Right",
+     "Gyroscope:Left",
+     "Gyroscope:Right"
+    ]
+   },
+   "imu": []
+  },
+  {
+   "source": "left",
+   "desired": [
     "Accelerometer:Center",
     "Accelerometer:Right",
     "Gyroscope:Center",
     "Gyroscope:Right"
    ],
-   "right": [
+   "filters": {},
+   "imu": []
+  },
+  {
+   "source": "left",
+   "desired": [
+    "Accelerometer:Center",
+    "Accelerometer:Right",
+    "Gyroscope:Center",
+    "Gyroscope:Right"
+   ],
+   "filters": {
+    "hidraw://hidraw0": []
+   },
+   "imu": []
+  },
+  {
+   "source": "left",
+   "desired": [
+    "Accelerometer:Center",
+    "Accelerometer:Right",
+    "Gyroscope:Center",
+    "Gyroscope:Right"
+   ],
+   "filters": {
+    "hidraw://hidraw0": [
+     "Gyroscope:Right",
+     "Gyroscope:Center",
+     "Accelerometer:Right",
+     "Accelerometer:Center",
+     "Gamepad:Button:South",
+     "Accelerometer:Center"
+    ]
+   },
+   "imu": [
+    "Accelerometer:Center",
+    "Accelerometer:Right",
+    "Gyroscope:Center",
+    "Gyroscope:Right"
+   ]
+  },
+  {
+   "source": "left",
+   "desired": [
+    "Accelerometer:Center",
+    "Accelerometer:Right",
+    "Gyroscope:Center",
+    "Gyroscope:Right"
+   ],
+   "filters": {
+    "other": [
+     "Accelerometer:Center",
+     "Accelerometer:Right",
+     "Gyroscope:Center",
+     "Gyroscope:Right"
+    ]
+   },
+   "imu": []
+  },
+  {
+   "source": "right",
+   "desired": [
+    "Accelerometer:Center",
+    "Accelerometer:Left",
+    "Gyroscope:Center",
+    "Gyroscope:Left"
+   ],
+   "filters": {},
+   "imu": []
+  },
+  {
+   "source": "right",
+   "desired": [
+    "Accelerometer:Center",
+    "Accelerometer:Left",
+    "Gyroscope:Center",
+    "Gyroscope:Left"
+   ],
+   "filters": {
+    "hidraw://hidraw0": []
+   },
+   "imu": []
+  },
+  {
+   "source": "right",
+   "desired": [
+    "Accelerometer:Center",
+    "Accelerometer:Left",
+    "Gyroscope:Center",
+    "Gyroscope:Left"
+   ],
+   "filters": {
+    "hidraw://hidraw0": [
+     "Gyroscope:Left",
+     "Gyroscope:Center",
+     "Accelerometer:Left",
+     "Accelerometer:Center",
+     "Gamepad:Button:South",
+     "Accelerometer:Center"
+    ]
+   },
+   "imu": [
     "Accelerometer:Center",
     "Accelerometer:Left",
     "Gyroscope:Center",
     "Gyroscope:Left"
    ]
   },
-  "physical_empty": null,
-  "physical_sample": null,
-  "virtual_empty": null,
-  "virtual_sample": null
- },
+  {
+   "source": "right",
+   "desired": [
+    "Accelerometer:Center",
+    "Accelerometer:Left",
+    "Gyroscope:Center",
+    "Gyroscope:Left"
+   ],
+   "filters": {
+    "other": [
+     "Accelerometer:Center",
+     "Accelerometer:Left",
+     "Gyroscope:Center",
+     "Gyroscope:Left"
+    ]
+   },
+   "imu": []
+  }
+ ],
+ "controller_states": [
+  {
+   "raw": null,
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": [],
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": "x",
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {},
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "left"
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": 1,
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "left",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "left",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "left",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": true,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     },
+     "release_pending": true,
+     "resume_owner": {
+      "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+      "baseline": [],
+      "applied": [
+       "Accelerometer:Center",
+       "Accelerometer:Right",
+       "Gyroscope:Center",
+       "Gyroscope:Right"
+      ],
+      "previous": [
+       "Accelerometer:Center",
+       "Accelerometer:Right",
+       "Gyroscope:Center",
+       "Gyroscope:Right"
+      ],
+      "pending": false,
+      "imu_baseline": {
+       "left": false,
+       "right": false
+      },
+      "imu_applied": {
+       "left": true,
+       "right": false
+      },
+      "imu_previous": {
+       "left": true,
+       "right": false
+      }
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "left",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": true,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     },
+     "release_pending": true,
+     "resume_owner": {
+      "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+      "baseline": [],
+      "applied": [
+       "Accelerometer:Center",
+       "Accelerometer:Right",
+       "Gyroscope:Center",
+       "Gyroscope:Right"
+      ],
+      "previous": [
+       "Accelerometer:Center",
+       "Accelerometer:Right",
+       "Gyroscope:Center",
+       "Gyroscope:Right"
+      ],
+      "pending": false,
+      "imu_baseline": {
+       "left": false,
+       "right": false
+      },
+      "imu_applied": {
+       "left": true,
+       "right": false
+      },
+      "imu_previous": {
+       "left": true,
+       "right": false
+      }
+     }
+    }
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "left",
+    "ownership": null
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "left",
+    "ownership": []
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "left",
+    "ownership": {}
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "left",
+    "ownership": {
+     "identity": "",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "left",
+    "ownership": {
+     "identity": 1,
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "left",
+    "ownership": {
+     "identity": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "left",
+    "ownership": {
+     "identity": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "left",
+    "ownership": {
+     "identity": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "left",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": 1,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "left",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     },
+     "release_pending": false
+    }
+   },
+   "state": {
+    "gyro_source": "left",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     },
+     "release_pending": false
+    }
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "left",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     },
+     "release_pending": "no"
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "left",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [
+      "Gyroscope:Up"
+     ],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "left",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": null,
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "left",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      1
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "left",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "left",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": 0
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "left",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": true,
+      "right": true,
+      "up": true
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "left",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": true,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     },
+     "release_pending": true,
+     "resume_owner": null
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "left",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": true,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     },
+     "release_pending": true,
+     "resume_owner": {
+      "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+      "baseline": [],
+      "applied": [],
+      "previous": [
+       "Accelerometer:Center",
+       "Accelerometer:Right",
+       "Gyroscope:Center",
+       "Gyroscope:Right"
+      ],
+      "pending": true,
+      "imu_baseline": {
+       "left": false,
+       "right": false
+      },
+      "imu_applied": {
+       "left": true,
+       "right": false
+      },
+      "imu_previous": {
+       "left": true,
+       "right": false
+      },
+      "release_pending": true,
+      "resume_owner": {
+       "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+       "baseline": [],
+       "applied": [
+        "Accelerometer:Center",
+        "Accelerometer:Right",
+        "Gyroscope:Center",
+        "Gyroscope:Right"
+       ],
+       "previous": [
+        "Accelerometer:Center",
+        "Accelerometer:Right",
+        "Gyroscope:Center",
+        "Gyroscope:Right"
+       ],
+       "pending": false,
+       "imu_baseline": {
+        "left": false,
+        "right": false
+       },
+       "imu_applied": {
+        "left": true,
+        "right": false
+       },
+       "imu_previous": {
+        "left": true,
+        "right": false
+       }
+      }
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "left",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": true,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     },
+     "release_pending": true,
+     "resume_owner": {
+      "identity": "/sys/other",
+      "baseline": [],
+      "applied": [
+       "Accelerometer:Center",
+       "Accelerometer:Right",
+       "Gyroscope:Center",
+       "Gyroscope:Right"
+      ],
+      "previous": [
+       "Accelerometer:Center",
+       "Accelerometer:Right",
+       "Gyroscope:Center",
+       "Gyroscope:Right"
+      ],
+      "pending": false,
+      "imu_baseline": {
+       "left": false,
+       "right": false
+      },
+      "imu_applied": {
+       "left": true,
+       "right": false
+      },
+      "imu_previous": {
+       "left": true,
+       "right": false
+      }
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "system",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "system",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": true,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     },
+     "release_pending": true,
+     "resume_owner": {
+      "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+      "baseline": [],
+      "applied": [
+       "Accelerometer:Center",
+       "Accelerometer:Right",
+       "Gyroscope:Center",
+       "Gyroscope:Right"
+      ],
+      "previous": [
+       "Accelerometer:Center",
+       "Accelerometer:Right",
+       "Gyroscope:Center",
+       "Gyroscope:Right"
+      ],
+      "pending": false,
+      "imu_baseline": {
+       "left": false,
+       "right": false
+      },
+      "imu_applied": {
+       "left": true,
+       "right": false
+      },
+      "imu_previous": {
+       "left": true,
+       "right": false
+      }
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": true,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     },
+     "release_pending": true,
+     "resume_owner": {
+      "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+      "baseline": [],
+      "applied": [
+       "Accelerometer:Center",
+       "Accelerometer:Right",
+       "Gyroscope:Center",
+       "Gyroscope:Right"
+      ],
+      "previous": [
+       "Accelerometer:Center",
+       "Accelerometer:Right",
+       "Gyroscope:Center",
+       "Gyroscope:Right"
+      ],
+      "pending": false,
+      "imu_baseline": {
+       "left": false,
+       "right": false
+      },
+      "imu_applied": {
+       "left": true,
+       "right": false
+      },
+      "imu_previous": {
+       "left": true,
+       "right": false
+      }
+     }
+    }
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "system",
+    "ownership": null
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "system",
+    "ownership": []
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "system",
+    "ownership": {}
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "system",
+    "ownership": {
+     "identity": "",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "system",
+    "ownership": {
+     "identity": 1,
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "system",
+    "ownership": {
+     "identity": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": {
+     "identity": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "system",
+    "ownership": {
+     "identity": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "system",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": 1,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "system",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     },
+     "release_pending": false
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     },
+     "release_pending": false
+    }
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "system",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     },
+     "release_pending": "no"
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "system",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [
+      "Gyroscope:Up"
+     ],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "system",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": null,
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "system",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      1
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "system",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "system",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": 0
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "system",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": true,
+      "right": true,
+      "up": true
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "system",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": true,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     },
+     "release_pending": true,
+     "resume_owner": null
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "system",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": true,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     },
+     "release_pending": true,
+     "resume_owner": {
+      "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+      "baseline": [],
+      "applied": [],
+      "previous": [
+       "Accelerometer:Center",
+       "Accelerometer:Right",
+       "Gyroscope:Center",
+       "Gyroscope:Right"
+      ],
+      "pending": true,
+      "imu_baseline": {
+       "left": false,
+       "right": false
+      },
+      "imu_applied": {
+       "left": true,
+       "right": false
+      },
+      "imu_previous": {
+       "left": true,
+       "right": false
+      },
+      "release_pending": true,
+      "resume_owner": {
+       "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+       "baseline": [],
+       "applied": [
+        "Accelerometer:Center",
+        "Accelerometer:Right",
+        "Gyroscope:Center",
+        "Gyroscope:Right"
+       ],
+       "previous": [
+        "Accelerometer:Center",
+        "Accelerometer:Right",
+        "Gyroscope:Center",
+        "Gyroscope:Right"
+       ],
+       "pending": false,
+       "imu_baseline": {
+        "left": false,
+        "right": false
+       },
+       "imu_applied": {
+        "left": true,
+        "right": false
+       },
+       "imu_previous": {
+        "left": true,
+        "right": false
+       }
+      }
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "system",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": true,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     },
+     "release_pending": true,
+     "resume_owner": {
+      "identity": "/sys/other",
+      "baseline": [],
+      "applied": [
+       "Accelerometer:Center",
+       "Accelerometer:Right",
+       "Gyroscope:Center",
+       "Gyroscope:Right"
+      ],
+      "previous": [
+       "Accelerometer:Center",
+       "Accelerometer:Right",
+       "Gyroscope:Center",
+       "Gyroscope:Right"
+      ],
+      "pending": false,
+      "imu_baseline": {
+       "left": false,
+       "right": false
+      },
+      "imu_applied": {
+       "left": true,
+       "right": false
+      },
+      "imu_previous": {
+       "left": true,
+       "right": false
+      }
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "up",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "up",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": true,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     },
+     "release_pending": true,
+     "resume_owner": {
+      "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+      "baseline": [],
+      "applied": [
+       "Accelerometer:Center",
+       "Accelerometer:Right",
+       "Gyroscope:Center",
+       "Gyroscope:Right"
+      ],
+      "previous": [
+       "Accelerometer:Center",
+       "Accelerometer:Right",
+       "Gyroscope:Center",
+       "Gyroscope:Right"
+      ],
+      "pending": false,
+      "imu_baseline": {
+       "left": false,
+       "right": false
+      },
+      "imu_applied": {
+       "left": true,
+       "right": false
+      },
+      "imu_previous": {
+       "left": true,
+       "right": false
+      }
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": true,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     },
+     "release_pending": true,
+     "resume_owner": {
+      "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+      "baseline": [],
+      "applied": [
+       "Accelerometer:Center",
+       "Accelerometer:Right",
+       "Gyroscope:Center",
+       "Gyroscope:Right"
+      ],
+      "previous": [
+       "Accelerometer:Center",
+       "Accelerometer:Right",
+       "Gyroscope:Center",
+       "Gyroscope:Right"
+      ],
+      "pending": false,
+      "imu_baseline": {
+       "left": false,
+       "right": false
+      },
+      "imu_applied": {
+       "left": true,
+       "right": false
+      },
+      "imu_previous": {
+       "left": true,
+       "right": false
+      }
+     }
+    }
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "up",
+    "ownership": null
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "up",
+    "ownership": []
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "up",
+    "ownership": {}
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "up",
+    "ownership": {
+     "identity": "",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "up",
+    "ownership": {
+     "identity": 1,
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "up",
+    "ownership": {
+     "identity": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": {
+     "identity": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "up",
+    "ownership": {
+     "identity": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "up",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": 1,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "up",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     },
+     "release_pending": false
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     },
+     "release_pending": false
+    }
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "up",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     },
+     "release_pending": "no"
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "up",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [
+      "Gyroscope:Up"
+     ],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "up",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": null,
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "up",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      1
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "up",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "up",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": 0
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "up",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": false,
+     "imu_baseline": {
+      "left": true,
+      "right": true,
+      "up": true
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "up",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": true,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     },
+     "release_pending": true,
+     "resume_owner": null
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "up",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": true,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     },
+     "release_pending": true,
+     "resume_owner": {
+      "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+      "baseline": [],
+      "applied": [],
+      "previous": [
+       "Accelerometer:Center",
+       "Accelerometer:Right",
+       "Gyroscope:Center",
+       "Gyroscope:Right"
+      ],
+      "pending": true,
+      "imu_baseline": {
+       "left": false,
+       "right": false
+      },
+      "imu_applied": {
+       "left": true,
+       "right": false
+      },
+      "imu_previous": {
+       "left": true,
+       "right": false
+      },
+      "release_pending": true,
+      "resume_owner": {
+       "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+       "baseline": [],
+       "applied": [
+        "Accelerometer:Center",
+        "Accelerometer:Right",
+        "Gyroscope:Center",
+        "Gyroscope:Right"
+       ],
+       "previous": [
+        "Accelerometer:Center",
+        "Accelerometer:Right",
+        "Gyroscope:Center",
+        "Gyroscope:Right"
+       ],
+       "pending": false,
+       "imu_baseline": {
+        "left": false,
+        "right": false
+       },
+       "imu_applied": {
+        "left": true,
+        "right": false
+       },
+       "imu_previous": {
+        "left": true,
+        "right": false
+       }
+      }
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  },
+  {
+   "raw": {
+    "gyro_source": "up",
+    "ownership": {
+     "identity": "/sys/devices/usb3/3-1/3-1:1.2",
+     "baseline": [],
+     "applied": [],
+     "previous": [
+      "Accelerometer:Center",
+      "Accelerometer:Right",
+      "Gyroscope:Center",
+      "Gyroscope:Right"
+     ],
+     "pending": true,
+     "imu_baseline": {
+      "left": false,
+      "right": false
+     },
+     "imu_applied": {
+      "left": true,
+      "right": false
+     },
+     "imu_previous": {
+      "left": true,
+      "right": false
+     },
+     "release_pending": true,
+     "resume_owner": {
+      "identity": "/sys/other",
+      "baseline": [],
+      "applied": [
+       "Accelerometer:Center",
+       "Accelerometer:Right",
+       "Gyroscope:Center",
+       "Gyroscope:Right"
+      ],
+      "previous": [
+       "Accelerometer:Center",
+       "Accelerometer:Right",
+       "Gyroscope:Center",
+       "Gyroscope:Right"
+      ],
+      "pending": false,
+      "imu_baseline": {
+       "left": false,
+       "right": false
+      },
+      "imu_applied": {
+       "left": true,
+       "right": false
+      },
+      "imu_previous": {
+       "left": true,
+       "right": false
+      }
+     }
+    }
+   },
+   "state": {
+    "gyro_source": "system",
+    "ownership": null
+   }
+  }
+ ],
  "tdp_pure": {
   "clamp": [
    {

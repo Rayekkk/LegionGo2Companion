@@ -57,11 +57,6 @@ fn is_absent(msg: &str) -> bool {
     ABSENT_PATTERNS.iter().any(|p| msg.contains(p))
 }
 
-fn is_device_path(line: &str) -> bool {
-    line.strip_prefix("/org/shadowblip/InputPlumber/CompositeDevice")
-        .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
-}
-
 trait RemapHw: Send + Sync {
     fn busctl_text(&self, args: &[&str], timeout: Duration) -> Result<String, Error>;
     fn busctl_json(&self, args: &[&str]) -> Result<Value, Error>;
@@ -216,7 +211,7 @@ impl Worker {
         let mut candidates: Vec<String> = tree
             .lines()
             .map(str::trim)
-            .filter(|l| is_device_path(l))
+            .filter(|l| inputplumber::is_composite_device_path(l))
             .map(str::to_owned)
             .collect();
         candidates.sort();
@@ -614,14 +609,11 @@ async fn watch(
 
     loop {
         let woken = tokio::select! {
-            sleep = op.sleep(RESUME_CHECK) => {
-                sleep?;
+            waited = op.wait_stop(RESUME_CHECK) => {
+                waited?;
                 false
             }
-            _ = wake.notified() => {
-                op.check()?;
-                true
-            }
+            _ = wake.notified() => true,
         };
         if op.env.shared.paused() {
             continue;
@@ -651,12 +643,10 @@ async fn watch(
         };
         if due {
             let w = worker.clone();
-            let repaired = op
-                .blocking(move |op| Ok(w.repair(&op.env)))
-                .await
-                .unwrap_or(false);
+            let repaired = op.blocking(move |op| Ok(w.repair(&op.env))).await;
             last_check = Instant::now();
-            if !repaired {
+            // an error is a stop or a pause that came in between; its end checks again
+            if matches!(repaired, Ok(false)) {
                 retry_at = Some(last_check + retry_delay);
                 retry_delay = (retry_delay * 2).min(CHECK_INTERVAL);
             } else {
@@ -737,7 +727,12 @@ impl Module for Remap {
         Box::pin(async move {
             worker.lock().service_watch.clear();
             let w = worker.clone();
-            let _ = op.blocking(move |op| Ok(w.repair(&op.env))).await;
+            op.blocking(move |op| {
+                w.load_state(&op.env)?;
+                w.repair(&op.env);
+                Ok(())
+            })
+            .await?;
             if self.monitor.borrow().is_none() {
                 let handle = op.monitor(move |op| watch(op, worker, wake, woke_flag));
                 *self.monitor.borrow_mut() = Some(handle);

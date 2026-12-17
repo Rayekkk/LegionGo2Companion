@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -8,14 +9,14 @@ use dk::Error;
 use serde_json::{Value, json};
 
 use super::profile::{
-    ACTION_LABELS, PROFILE_NAME, RemapState, build_profile, mapping_blocks, profile_matches,
-    profile_name, render_mapping, restore_confirmed, valid_profile,
+    ACTION_LABELS, PROFILE_NAME, RemapState, build_profile, events_for_block, mapping_blocks,
+    profile_matches, profile_name, render_mapping, source_for_block, valid_profile,
 };
 use super::{Remap, RemapHw, remap_err};
 use crate::core::device::Device;
-use crate::core::testing::{Scratch, env, op, run};
-use crate::core::work::Kind;
-use crate::core::{Module, Name};
+use crate::core::testing::{Scratch, env, op, run, vectors};
+use crate::core::work::{Kind, Op};
+use crate::core::{Env, Module, Name};
 
 const BASELINE_YAML: &str = "\
 version: 1
@@ -56,6 +57,10 @@ struct FakeState {
     stopping: bool,
     load_calls: usize,
     fail_bus: Option<String>,
+    /// InputPlumber takes a profile and keeps its own.
+    stubborn: bool,
+    /// It writes a name in its own way.
+    requotes: bool,
 }
 
 impl Default for FakeState {
@@ -72,6 +77,8 @@ impl Default for FakeState {
             stopping: false,
             load_calls: 0,
             fail_bus: None,
+            stubborn: false,
+            requotes: false,
         }
     }
 }
@@ -101,7 +108,14 @@ impl RemapHw for FakeHw {
         match args.first().copied() {
             Some("tree") => Ok(s.tree.clone()),
             Some("call") if args.get(4) == Some(&"LoadProfileFromYaml") => {
-                s.profile = args[6].to_owned();
+                if !s.stubborn {
+                    s.profile = args[6].to_owned();
+                }
+                if s.requotes {
+                    s.profile = s
+                        .profile
+                        .replace("- name: Desktop\n", "- name: 'Desktop'\n");
+                }
                 s.load_calls += 1;
                 Ok(String::new())
             }
@@ -135,217 +149,436 @@ impl RemapHw for FakeHw {
     }
 }
 
-#[test]
-fn pure_profile_building_and_empty_mapping_roundtrip() {
-    assert_eq!(ACTION_LABELS.len(), 30);
-    for (id, _) in ACTION_LABELS {
-        let rendered = render_mapping("desktop", id).expect("render desktop");
-        assert!(rendered.contains("button: Keyboard"));
-        let rendered_p = render_mapping("page", id).expect("render page");
-        assert!(rendered_p.contains("button: QuickAccess2"));
+const ABSENT: &str = "Failed to introspect object / of service org.shadowblip.InputPlumber: The name is not activatable";
+const STALLED: &str = "InputPlumber did not respond: command timed out";
+
+struct Rig {
+    scratch: Scratch,
+    env: Env,
+    module: Rc<Remap>,
+    state: Arc<Mutex<FakeState>>,
+}
+
+impl Rig {
+    fn new() -> Self {
+        Self::over(Scratch::go2(), FakeHw::new())
     }
 
-    let empty = "version: 1\nkind: DeviceProfile\nname: Empty\nmapping: []\n";
-    assert!(valid_profile(empty));
-    let (hdr, blocks) = mapping_blocks(empty).unwrap();
-    assert!(hdr.ends_with("mapping:\n"));
-    assert!(blocks.is_empty());
-
-    let state = RemapState {
-        enabled: true,
-        desktop_action: "escape".into(),
-        page_action: "default".into(),
-        baseline_profile: Some(empty.into()),
-        previous_actions: None,
-    };
-    let built = build_profile(empty, &state).unwrap();
-    assert_eq!(profile_name(&built), PROFILE_NAME);
-    assert!(profile_matches(&built, &state));
-    assert!(built.contains("keyboard: KeyEsc"));
-    assert!(!built.contains("QuickAccess2"));
-}
-
-#[test]
-fn enable_change_disable_and_restore_original_profile() {
-    run(async {
-        let scratch = Scratch::go2();
-        let e = env(&scratch);
-        let (hw, st) = FakeHw::new();
-        let module = Remap::with_hw(hw);
-        let dev = Device::detect(&e.root);
-        assert!(module.applicable(&e, &dev).await.unwrap());
-
-        let (o, _stop) = op(&e, Name::Remap, Kind::Work);
-        module.start(o.clone()).await.unwrap();
-
-        let reply = module
-            .call(o.clone(), "remap_set_enabled", vec![json!(true)])
-            .await
-            .unwrap();
-        assert_eq!(reply["ok"], json!(true));
-        assert_eq!(reply["state"]["active"], json!(true));
-        assert_eq!(profile_name(&st.lock().unwrap().profile), PROFILE_NAME);
-
-        let reply = module
-            .call(
-                o.clone(),
-                "remap_set_action",
-                vec![json!("desktop"), json!("show_desktop")],
-            )
-            .await
-            .unwrap();
-        assert_eq!(reply["ok"], json!(true));
-        assert!(st.lock().unwrap().profile.contains("KeyLeftMeta"));
-        assert!(st.lock().unwrap().profile.contains("KeyD"));
-
-        // Preserves unrelated mappings verbatim.
-        assert!(st.lock().unwrap().profile.contains("button: East"));
-
-        // Invalid button/action returns fail with state.
-        let bad = module
-            .call(
-                o.clone(),
-                "remap_set_action",
-                vec![json!("invalid"), json!("escape")],
-            )
-            .await
-            .unwrap();
-        assert_eq!(bad["ok"], json!(false));
-        assert!(bad["state"]["supported"].as_bool().unwrap());
-
-        // Disable restores original profile name and mappings.
-        let off = module
-            .call(o.clone(), "remap_set_enabled", vec![json!(false)])
-            .await
-            .unwrap();
-        assert_eq!(off["ok"], json!(true));
-        assert_eq!(off["state"]["enabled"], json!(false));
-        let final_yaml = st.lock().unwrap().profile.clone();
-        assert_eq!(profile_name(&final_yaml), "Legion Go 2 Default");
-        assert!(restore_confirmed(&final_yaml, BASELINE_YAML));
-
-        module.unload(o).await.unwrap();
-    });
-}
-
-#[test]
-fn unload_defers_restore_when_system_is_stopping() {
-    run(async {
-        let scratch = Scratch::go2();
-        let e = env(&scratch);
-        let (hw, st) = FakeHw::new();
-        let module = Remap::with_hw(hw);
-        let dev = Device::detect(&e.root);
-        assert!(module.applicable(&e, &dev).await.unwrap());
-
-        let (o, _stop) = op(&e, Name::Remap, Kind::Work);
-        module.start(o.clone()).await.unwrap();
-        let reply = module
-            .call(o.clone(), "remap_set_enabled", vec![json!(true)])
-            .await
-            .unwrap();
-        assert_eq!(reply["ok"], json!(true));
-
-        // InputPlumber stopped during system shutdown.
-        {
-            let mut g = st.lock().unwrap();
-            g.fail_bus = Some("Failed to connect to bus".into());
-            g.stopping = true;
+    fn over(scratch: Scratch, (hw, state): (Arc<FakeHw>, Arc<Mutex<FakeState>>)) -> Self {
+        let env = env(&scratch);
+        let module = Rc::new(Remap::with_hw(hw));
+        module.worker().lock().is_go2 = true;
+        Self {
+            scratch,
+            env,
+            module,
+            state,
         }
-        module.unload(o).await.unwrap();
-    });
-}
+    }
 
-#[test]
-fn controller_event_opens_fast_check_window_and_repairs_within_30s() {
-    run(async {
-        let scratch = Scratch::go2();
-        let e = env(&scratch);
-        let (hw, st) = FakeHw::new();
-        let module = Remap::with_hw(hw);
-        let dev = Device::detect(&e.root);
-        assert!(module.applicable(&e, &dev).await.unwrap());
+    fn state(&self) -> std::sync::MutexGuard<'_, FakeState> {
+        self.state.lock().unwrap()
+    }
 
-        let (o, _stop) = op(&e, Name::Remap, Kind::Work);
-        module.start(o.clone()).await.unwrap();
-        let reply = module
-            .call(o.clone(), "remap_set_enabled", vec![json!(true)])
+    fn op(&self) -> Op {
+        op(&self.env, Name::Remap, Kind::Work).0
+    }
+
+    async fn start(&self) {
+        self.module.start(self.op()).await.unwrap();
+    }
+
+    async fn unload(&self) {
+        let (op, _) = op(&self.env, Name::Remap, Kind::Cleanup);
+        self.module.unload(op).await.unwrap();
+    }
+
+    async fn call(&self, rpc: &'static str, args: Vec<Value>) -> Value {
+        self.module.call(self.op(), rpc, args).await.unwrap()
+    }
+
+    async fn enable(&self, on: bool) -> Value {
+        self.call("remap_set_enabled", vec![json!(on)]).await
+    }
+
+    async fn set(&self, button: &str, action: &str) -> Value {
+        self.call("remap_set_action", vec![json!(button), json!(action)])
             .await
-            .unwrap();
-        assert_eq!(reply["ok"], json!(true));
-        let reply = module
-            .call(
-                o.clone(),
-                "remap_set_action",
-                vec![json!("page"), json!("f12")],
-            )
-            .await
-            .unwrap();
-        assert_eq!(reply["ok"], json!(true));
+    }
 
-        // Advance past the initial 30 s settle window so the watchdog is on the 60 s slow interval.
-        for _ in 0..7 {
-            tokio::time::sleep(Duration::from_secs(5)).await;
+    fn profile(&self) -> String {
+        self.state().profile.clone()
+    }
+
+    fn down(&self, error: Option<&str>) {
+        self.state().fail_bus = error.map(str::to_owned);
+    }
+
+    fn saved(&self) -> Value {
+        let text = self.scratch.read("settings/remap_settings.json");
+        serde_json::from_str::<Value>(&text).unwrap()["state"].clone()
+    }
+
+    /// Let this much time pass for the watch.
+    async fn seconds(&self, seconds: u64) {
+        for _ in 0..seconds {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            self.env.shared.drain(Name::Remap).await;
             tokio::task::yield_now().await;
-            e.shared.drain(Name::Remap).await;
         }
+    }
+}
 
-        // Controller reattach resets InputPlumber to the default profile.
-        st.lock().unwrap().profile = BASELINE_YAML.to_owned();
-        assert_eq!(
-            profile_name(&st.lock().unwrap().profile),
-            "Legion Go 2 Default"
+#[test]
+fn the_buttons_change_and_the_original_profile_comes_back() {
+    run(async {
+        let rig = Rig::new();
+        rig.start().await;
+        let reply = rig.enable(true).await;
+        assert_eq!(reply["ok"], true);
+        assert_eq!(reply["state"]["active"], true);
+        assert_eq!(profile_name(&rig.profile()), PROFILE_NAME);
+        let reply = rig.set("desktop", "show_desktop").await;
+        assert_eq!(reply["ok"], true);
+        assert!(rig.profile().contains("KeyLeftMeta"));
+        assert!(
+            rig.profile().contains("button: East"),
+            "another mapping stays"
         );
-
-        // Controller event notifies Remap and opens a 30 s fast-check window.
-        module.controller_event();
-        tokio::task::yield_now().await;
-        e.shared.drain(Name::Remap).await;
-        assert_eq!(profile_name(&st.lock().unwrap().profile), PROFILE_NAME);
-        assert!(st.lock().unwrap().profile.contains("KeyF12"));
-
-        // A second drift 5 s later (still inside the 30 s window) is repaired on the 5 s tick,
-        // without waiting 60 s.
-        st.lock().unwrap().profile = BASELINE_YAML.to_owned();
-        tokio::time::sleep(Duration::from_secs(5)).await;
-        tokio::task::yield_now().await;
-        e.shared.drain(Name::Remap).await;
-        assert_eq!(profile_name(&st.lock().unwrap().profile), PROFILE_NAME);
-        assert!(st.lock().unwrap().profile.contains("KeyF12"));
-
-        module.unload(o).await.unwrap();
+        for (button, action) in [("up", "escape"), ("page", "jump")] {
+            let bad = rig.set(button, action).await;
+            assert_eq!(bad["ok"], false);
+            assert_eq!(bad["error"], "Unsupported button or action.");
+            assert_eq!(bad["state"]["supported"], true);
+        }
+        let reply = rig.call("remap_restore_defaults", vec![]).await;
+        assert_eq!(reply["state"]["desktop_action"], "default");
+        assert!(!rig.profile().contains("KeyLeftMeta"));
+        let off = rig.enable(false).await;
+        assert_eq!(off["ok"], true);
+        assert_eq!(off["state"]["enabled"], false);
+        assert_eq!(rig.profile(), BASELINE_YAML);
+        rig.unload().await;
     });
 }
 
 #[test]
-fn pure_helpers_match_2_5_0_vectors() {
-    let all: Value = serde_json::from_str(include_str!("../testdata/vectors.json")).unwrap();
-    let v = &all["remap_pure"];
-    let sample_yaml = "version: 1\nkind: DeviceProfile\nname: Legion Go 2\nmapping:\n  - name: Desktop\n    source_event:\n      gamepad:\n        button: Keyboard\n    target_events:\n      - gamepad:\n          button: Guide\n";
-    assert_eq!(
-        profile_name(sample_yaml),
-        v["profile_name"].as_str().unwrap()
-    );
-    assert_eq!(
-        valid_profile(sample_yaml),
-        v["valid_profile"].as_bool().unwrap()
-    );
-    assert_eq!(
-        valid_profile("just: text\n"),
-        v["invalid_profile"].as_bool().unwrap()
-    );
-    let state = RemapState::default();
-    assert_eq!(
-        super::profile::expected_mapping(&state, "desktop", Some("steam"))
-            .unwrap()
-            .as_deref(),
-        v["expected_steam"].as_str()
-    );
-    assert_eq!(
-        super::profile::expected_mapping(&state, "page", Some("screenshot"))
-            .unwrap()
-            .as_deref(),
-        v["expected_screenshot"].as_str()
-    );
-    assert!(super::profile::remap_err("x").is_refusal());
+fn a_stop_gives_the_original_profile_back_and_the_next_start_takes_it_again() {
+    run(async {
+        let rig = Rig::new();
+        rig.start().await;
+        rig.enable(true).await;
+        rig.set("page", "f12").await;
+        rig.unload().await;
+        assert_eq!(rig.profile(), BASELINE_YAML);
+        assert_eq!(rig.saved()["enabled"], true);
+        let Rig { scratch, state, .. } = rig;
+        let hw = Arc::new(FakeHw {
+            state: state.clone(),
+        });
+        let rig = Rig::over(scratch, (hw, state));
+        rig.start().await;
+        assert!(rig.profile().contains("KeyF12"));
+        rig.enable(false).await;
+        assert_eq!(rig.profile(), BASELINE_YAML);
+        rig.unload().await;
+    });
+}
+
+#[test]
+fn a_profile_with_any_name_or_without_mappings_comes_back_as_it_was() {
+    run(async {
+        let empty = "version: 1\nkind: DeviceProfile\nname: Empty\nmapping: []\n".to_owned();
+        let names = [
+            "name: |\n  User\n  Profile\n",
+            "name: >-\n  User\n  Profile\n",
+            "name: \"User\n  Profile\"\n",
+        ];
+        let named = |name| BASELINE_YAML.replace("name: Legion Go 2 Default\n", name);
+        for original in names.map(named).into_iter().chain([empty]) {
+            let rig = Rig::new();
+            rig.state().profile = original.clone();
+            rig.start().await;
+            assert_eq!(rig.enable(true).await["ok"], true);
+            rig.set("desktop", "escape").await;
+            assert!(!rig.profile().contains("  User\n"));
+            assert!(rig.profile().contains("KeyEsc"));
+            rig.enable(false).await;
+            assert_eq!(rig.profile(), original);
+            rig.unload().await;
+        }
+    });
+}
+
+#[test]
+fn a_mapping_changed_by_hand_stays() {
+    run(async {
+        let rig = Rig::new();
+        rig.start().await;
+        rig.enable(true).await;
+        rig.set("desktop", "f1").await;
+        let ours = rig.profile();
+        rig.state().profile = ours.replace("KeyF1", "KeyF5");
+        assert_eq!(rig.enable(false).await["ok"], true);
+        assert!(rig.profile().contains("KeyF5"));
+        assert!(rig.profile().contains("- name: Page\n"));
+        rig.unload().await;
+    });
+}
+
+#[test]
+fn turning_off_without_inputplumber_works_unless_it_only_stalls() {
+    run(async {
+        let rig = Rig::new();
+        rig.start().await;
+        rig.enable(true).await;
+        rig.down(Some(STALLED));
+        let reply = rig.enable(false).await;
+        assert_eq!(reply["ok"], false);
+        assert_eq!(reply["error"], STALLED);
+        assert_eq!(rig.saved()["enabled"], true);
+        assert!(rig.saved()["baseline_profile"].is_string());
+        rig.down(Some(ABSENT));
+        assert_eq!(rig.enable(false).await["ok"], true);
+        assert_eq!(rig.saved()["enabled"], false);
+        assert!(rig.saved()["baseline_profile"].is_null());
+        // it returns with its own profile, which the watch leaves alone
+        rig.down(None);
+        rig.state().profile = BASELINE_YAML.to_owned();
+        rig.seconds(120).await;
+        assert_eq!(rig.profile(), BASELINE_YAML);
+        rig.unload().await;
+    });
+}
+
+#[test]
+fn turning_off_needs_the_profile_confirmed_not_the_same_bytes() {
+    run(async {
+        let rig = Rig::new();
+        rig.start().await;
+        rig.enable(true).await;
+        rig.state().stubborn = true;
+        let reply = rig.enable(false).await;
+        let text = "InputPlumber did not restore the original profile.";
+        assert_eq!(reply["error"], text);
+        assert_eq!(rig.saved()["enabled"], true);
+        {
+            let mut state = rig.state();
+            (state.stubborn, state.requotes) = (false, true);
+        }
+        assert_eq!(rig.enable(false).await["ok"], true);
+        assert!(rig.profile().contains("- name: 'Desktop'\n"));
+        rig.unload().await;
+    });
+}
+
+/// Until the new mapping is confirmed, the one before it is still known as ours.
+#[test]
+fn a_change_that_failed_can_still_be_undone() {
+    run(async {
+        let rig = Rig::new();
+        rig.start().await;
+        rig.enable(true).await;
+        rig.set("desktop", "f1").await;
+        rig.state().stubborn = true;
+        let reply = rig.set("desktop", "f2").await;
+        let text = "InputPlumber did not confirm both requested mappings.";
+        assert_eq!(reply["error"], text);
+        assert_eq!(rig.saved()["previous_actions"]["desktop"], "f1");
+        assert!(rig.profile().contains("KeyF1"));
+        rig.state().stubborn = false;
+        assert_eq!(rig.enable(false).await["ok"], true);
+        assert_eq!(rig.profile(), BASELINE_YAML);
+        rig.unload().await;
+    });
+}
+
+#[test]
+fn two_mappings_of_one_button_are_refused() {
+    run(async {
+        let rig = Rig::new();
+        let (header, blocks) = mapping_blocks(BASELINE_YAML).unwrap();
+        let twice = format!("{header}{}{}", blocks[0], blocks[0]);
+        rig.state().profile = twice.clone();
+        rig.start().await;
+        assert_eq!(rig.enable(true).await["ok"], false);
+        assert_eq!(rig.profile(), twice);
+        rig.unload().await;
+    });
+}
+
+#[test]
+fn lost_settings_fail_the_start_and_turning_off() {
+    run(async {
+        let rig = Rig::new();
+        rig.start().await;
+        rig.enable(true).await;
+        rig.unload().await;
+        let saved = rig.scratch.read("settings/remap_settings.json");
+        let file = "settings/remap_settings.json";
+        for copy in std::fs::read_dir(&rig.env.settings).unwrap() {
+            std::fs::write(copy.unwrap().path(), "{\"state\":").unwrap();
+        }
+        let Rig { scratch, state, .. } = rig;
+        let hw = Arc::new(FakeHw {
+            state: state.clone(),
+        });
+        let rig = Rig::over(scratch, (hw, state));
+        let error = rig.module.start(rig.op()).await.unwrap_err();
+        let text = "Saved button ownership could not be recovered.";
+        assert!(error.message().starts_with(text), "{error:?}");
+        assert!(rig.module.monitor.borrow().is_none());
+        assert_eq!(rig.enable(false).await["ok"], false);
+        assert_eq!(rig.profile(), BASELINE_YAML);
+        rig.scratch.write(file, &saved);
+        rig.start().await;
+        assert_eq!(profile_name(&rig.profile()), PROFILE_NAME);
+        rig.unload().await;
+    });
+}
+
+#[test]
+fn another_number_of_the_device_is_found_but_no_other_device() {
+    run(async {
+        let rig = Rig::new();
+        rig.start().await;
+        rig.enable(true).await;
+        rig.state().tree = "/org/shadowblip/InputPlumber/CompositeDevice3\n".into();
+        rig.module.worker().lock().device_path.clear();
+        assert_eq!(rig.set("page", "f3").await["ok"], true);
+        let path = rig.module.worker().lock().device_path.clone();
+        assert!(path.ends_with("CompositeDevice3"));
+        rig.state().name = "Lenovo Legion Go".into();
+        let reply = rig.set("page", "f4").await;
+        let text = "InputPlumber is not managing a compatible Go 2 controller.";
+        assert_eq!(reply["error"], text);
+        rig.state().name = "Lenovo Legion Go 2".into();
+        rig.state().caps.pop();
+        assert_eq!(rig.set("page", "f4").await["error"], text);
+        assert!(!rig.profile().contains("KeyF4"));
+        rig.unload().await;
+    });
+}
+
+#[test]
+fn a_stop_during_the_shutdown_of_the_system_is_no_failure() {
+    run(async {
+        for (stopping, event) in [(true, "restore"), (false, "restore_failed")] {
+            let rig = Rig::new();
+            rig.start().await;
+            rig.enable(true).await;
+            rig.down(Some("Failed to connect to bus"));
+            rig.state().stopping = stopping;
+            rig.unload().await;
+            assert!(rig.env.diag.find(event).is_some(), "{event}");
+        }
+    });
+}
+
+#[test]
+fn the_watch_repairs_fast_after_an_event_and_slowly_otherwise() {
+    run(async {
+        let rig = Rig::new();
+        rig.start().await;
+        rig.enable(true).await;
+        rig.set("page", "f12").await;
+        rig.seconds(40).await;
+        let lose = || rig.state().profile = BASELINE_YAML.to_owned();
+        let ours = || profile_name(&rig.profile()) == PROFILE_NAME;
+        lose();
+        rig.seconds(10).await;
+        assert!(!ours());
+        rig.seconds(60).await;
+        assert!(ours());
+        // a pad that came back resets InputPlumber
+        lose();
+        rig.module.controller_event();
+        rig.seconds(1).await;
+        assert!(ours());
+        assert!(rig.profile().contains("KeyF12"));
+        lose();
+        rig.seconds(6).await;
+        assert!(ours(), "within the first 30 s");
+        rig.seconds(40).await;
+        lose();
+        rig.env.clock.sleep_until(Some(Duration::from_secs(900)));
+        rig.seconds(6).await;
+        assert!(ours(), "after a wake");
+        rig.unload().await;
+    });
+}
+
+#[test]
+fn the_buttons_come_back_after_controller_maintenance() {
+    run(async {
+        let rig = Rig::new();
+        let module = rig.module.clone();
+        let core = crate::inputplumber::tests::core_of(&rig.env, Name::Remap, module);
+        core.start().await;
+        rig.enable(true).await;
+        rig.set("page", "f12").await;
+        for pause in [1, 300] {
+            let maintenance = core.maintenance().await.unwrap();
+            rig.state().profile = BASELINE_YAML.to_owned();
+            rig.seconds(pause).await;
+            assert_eq!(rig.profile(), BASELINE_YAML, "nothing is written meanwhile");
+            drop(maintenance);
+            rig.seconds(6).await;
+            assert!(rig.profile().contains("KeyF12"));
+        }
+        assert!(rig.env.diag.find("monitor_failed").is_none());
+        core.unload().await;
+        assert_eq!(rig.profile(), BASELINE_YAML);
+    });
+}
+
+#[test]
+fn profiles_are_read_and_built_as_in_2_5_0() {
+    let answer = |result: Result<Value, Error>| match result {
+        Ok(value) => json!({ "ok": value }),
+        Err(error) => json!({ "error": error.message() }),
+    };
+    for case in vectors("remap_profiles") {
+        let profile = case["profile"].as_str().unwrap();
+        assert_eq!(json!(valid_profile(profile)), case["valid"], "{profile}");
+        assert_eq!(json!(profile_name(profile)), case["name"], "{profile}");
+        let blocks = mapping_blocks(profile);
+        if let Ok((_, blocks)) = &blocks {
+            let sources: Vec<_> = blocks.iter().map(|b| source_for_block(b)).collect();
+            assert_eq!(json!(sources), case["sources"], "{profile}");
+            let events: Vec<_> = blocks.iter().map(|b| events_for_block(b)).collect();
+            assert_eq!(json!(events), case["events"], "{profile}");
+        }
+        let blocks = blocks.map(|blocks| json!(blocks));
+        assert_eq!(answer(blocks), case["blocks"], "{profile}");
+        for built in case["built"].as_array().unwrap() {
+            let state = RemapState {
+                enabled: true,
+                desktop_action: built["actions"][0].as_str().unwrap().into(),
+                page_action: built["actions"][1].as_str().unwrap().into(),
+                baseline_profile: Some(profile.into()),
+                previous_actions: None,
+            };
+            let result = build_profile(profile, &state);
+            if let Ok(text) = &result {
+                assert_eq!(json!(profile_matches(text, &state)), built["matches"]);
+            }
+            let result = result.map(|text| json!(text));
+            assert_eq!(answer(result), built["built"], "{profile}");
+        }
+    }
+}
+
+#[test]
+fn every_action_is_the_one_of_2_5_0() {
+    let actions = vectors("remap_actions");
+    assert_eq!(actions.len(), 2 * ACTION_LABELS.len());
+    for case in actions {
+        let (button, action) = (&case["button"], case["action"].as_str().unwrap());
+        let mapping = render_mapping(button.as_str().unwrap(), action).unwrap();
+        assert_eq!(json!(mapping), case["mapping"]);
+        assert_eq!(json!(events_for_block(&mapping)), case["events"]);
+        let label = ACTION_LABELS.iter().find(|(id, _)| *id == action);
+        assert_eq!(json!(label.unwrap().1), case["label"]);
+    }
 }

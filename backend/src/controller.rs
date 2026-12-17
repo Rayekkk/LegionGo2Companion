@@ -5,12 +5,14 @@
 
 mod hw;
 mod packets;
+mod pads;
 #[cfg(test)]
 mod tests;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::hash::{BuildHasher, RandomState};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -22,15 +24,16 @@ use tokio::time::Instant;
 use crate::core::clock::ResumeWatch;
 use crate::core::device::{Console, Device};
 use crate::core::store::Store;
-use crate::core::work::{Monitor, Op};
+use crate::core::work::{Monitor, Op, PAUSED};
 use crate::core::{Env, Fut, Module};
 use crate::diag::{Key, shown};
-use crate::inputplumber::{INTERFACE, ProcessWatch, SERVICE};
-use hw::{ControllerHw, HidRecord, ImuStatus, PacketReader, RealHw};
+use crate::inputplumber::{INTERFACE, ProcessWatch, SERVICE, is_composite_device_path};
+use hw::{ControllerHw, HidRecord, PacketReader, RealHw};
 use packets::{
-    IMU_KEYS, ImuPair, SLEEP_MINUTES, SOURCES, ctl_err, desired_filters, desired_imu_for_source,
-    filter_map, imu_values, parse_physical_report, parse_virtual_report, sleep_pending_err,
+    IMU_KEYS, ImuPair, SIDES, SLEEP_MINUTES, SOURCES, ctl_err, desired_filters, filter_map,
+    imu_values, parse_physical_report, parse_virtual_report, selects, sleep_pending_err,
 };
+use pads::Pads;
 
 const LEASE: Duration = Duration::from_secs(3);
 const CAPTURE_DURATION: Duration = Duration::from_secs(30);
@@ -42,8 +45,8 @@ const BATTERY_CACHE: Duration = Duration::from_secs(15);
 const STATUS_CACHE: Duration = Duration::from_secs(5);
 const SLEEP_CHECK: Duration = Duration::from_secs(120);
 const BUSCTL_TIMEOUT: Duration = Duration::from_secs(5);
-
-static TOKEN_SEQ: AtomicU64 = AtomicU64::new(1);
+/// The class of a release that is saved but not finished; the module keeps trying.
+const RESTORE_PENDING: &str = "RestorePending";
 
 fn inputplumber_name(console: Console) -> Option<&'static str> {
     match console {
@@ -53,24 +56,22 @@ fn inputplumber_name(console: Console) -> Option<&'static str> {
     }
 }
 
-fn is_device_path(line: &str) -> bool {
-    line.strip_prefix("/org/shadowblip/InputPlumber/CompositeDevice")
-        .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
-}
-
 fn capture_time(env: &Env) -> Duration {
     env.clock.now() + env.clock.suspended().unwrap_or(Duration::ZERO)
 }
 
+/// Random: the keys of a [`RandomState`] come from the system.
 fn new_token() -> String {
-    let seq = TOKEN_SEQ.fetch_add(1, Ordering::Relaxed);
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    dk::fs::sha256(format!("ctl-{seq}-{now}").as_bytes())[..32].to_owned()
+    (0..2)
+        .map(|n| format!("{:016x}", RandomState::new().hash_one(n)))
+        .collect()
 }
 
+/// What Companion changed, kept on the disk before the hardware changes: the values it found (`baseline`), the ones
+/// it sets (`applied`) and the ones it changes from (`previous`, which count while `pending`).
+///
+/// The identity is the receiver's USB interface. 2.5.0 compares it, so it is kept; here it decides nothing: there is
+/// one receiver, built into the console, and its path may change with a kernel.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Ownership {
     identity: String,
@@ -78,114 +79,136 @@ struct Ownership {
     applied: Vec<String>,
     previous: Vec<String>,
     pending: bool,
-    release_pending: bool,
     imu_baseline: ImuPair,
     imu_applied: ImuPair,
     imu_previous: ImuPair,
-    resume_owner: Option<Box<Ownership>>,
+    /// Pads that never answered: their own value is not known, and nothing was written to them.
+    unread: Vec<&'static str>,
 }
 
 impl Ownership {
     fn parse(v: &Value) -> Option<Self> {
         let obj = v.as_object()?;
+        let owner = Self::parse_one(obj)?;
+        match obj.get("release_pending") {
+            None | Some(Value::Bool(false)) => Some(owner),
+            // 2.5.0 was interrupted giving the hardware back. What it got to is at the baseline, the rest as the owner
+            // it came from says, and a start accepts either.
+            Some(Value::Bool(true)) => {
+                let from = obj.get("resume_owner")?.as_object()?;
+                let nested =
+                    !matches!(from.get("release_pending"), None | Some(Value::Bool(false)));
+                Self::parse_one(from).filter(|from| !nested && from.identity == owner.identity)
+            }
+            Some(_) => None,
+        }
+    }
+
+    fn parse_one(obj: &Map<String, Value>) -> Option<Self> {
         let identity = obj.get("identity")?.as_str()?;
-        if identity.is_empty() || identity.len() > 4096 {
+        if identity.is_empty() || identity.chars().count() > 4096 {
             return None;
         }
-        let pending = obj.get("pending")?.as_bool()?;
-        let release_pending = match obj.get("release_pending") {
-            None => false,
-            Some(Value::Bool(b)) => *b,
-            Some(_) => return None,
-        };
-        let parse_keys = |key: &str| -> Option<Vec<String>> {
-            let arr = obj.get(key)?.as_array()?;
-            let mut out = Vec::with_capacity(arr.len());
-            for item in arr {
-                let s = item.as_str()?;
-                if !IMU_KEYS.contains(&s) {
-                    return None;
-                }
-                out.push(s.to_owned());
-            }
-            out.sort();
-            out.dedup();
-            Some(out)
-        };
-        let baseline = parse_keys("baseline")?;
-        let applied = parse_keys("applied")?;
-        let previous = parse_keys("previous")?;
-        let imu_baseline = ImuPair::from_value(obj.get("imu_baseline")?)?;
-        let imu_applied = ImuPair::from_value(obj.get("imu_applied")?)?;
-        let imu_previous = ImuPair::from_value(obj.get("imu_previous")?)?;
-        let resume_owner = if release_pending {
-            let ro = Self::parse(obj.get("resume_owner")?)?;
-            if ro.release_pending || ro.identity != identity {
+        let keys = |key: &str| -> Option<Vec<String>> {
+            let saved = obj.get(key)?.as_array()?;
+            if !saved
+                .iter()
+                .all(|v| v.as_str().is_some_and(|v| IMU_KEYS.contains(&v)))
+            {
                 return None;
             }
-            Some(Box::new(ro))
-        } else {
-            None
+            let has = |key: &&str| saved.iter().any(|v| v == *key);
+            Some(
+                IMU_KEYS
+                    .into_iter()
+                    .filter(has)
+                    .map(str::to_owned)
+                    .collect(),
+            )
         };
+        let unread = obj.get("imu_unread").and_then(Value::as_array);
         Some(Self {
             identity: identity.to_owned(),
-            baseline,
-            applied,
-            previous,
-            pending,
-            release_pending,
-            imu_baseline,
-            imu_applied,
-            imu_previous,
-            resume_owner,
+            baseline: keys("baseline")?,
+            applied: keys("applied")?,
+            previous: keys("previous")?,
+            pending: obj.get("pending")?.as_bool()?,
+            imu_baseline: ImuPair::from_value(obj.get("imu_baseline")?)?,
+            imu_applied: ImuPair::from_value(obj.get("imu_applied")?)?,
+            imu_previous: ImuPair::from_value(obj.get("imu_previous")?)?,
+            unread: SIDES
+                .into_iter()
+                .filter(|side| unread.is_some_and(|u| u.iter().any(|v| v == side)))
+                .collect(),
         })
     }
 
     fn to_json(&self) -> Value {
-        let mut map = Map::new();
-        map.insert("identity".into(), json!(self.identity));
-        map.insert("baseline".into(), json!(self.baseline));
-        map.insert("applied".into(), json!(self.applied));
-        map.insert("previous".into(), json!(self.previous));
-        map.insert("pending".into(), json!(self.pending));
-        if self.release_pending {
-            map.insert("release_pending".into(), json!(true));
+        let mut map = json!({
+            "identity": self.identity,
+            "baseline": self.baseline,
+            "applied": self.applied,
+            "previous": self.previous,
+            "pending": self.pending,
+            "imu_baseline": self.imu_baseline.to_json(),
+            "imu_applied": self.imu_applied.to_json(),
+            "imu_previous": self.imu_previous.to_json(),
+        });
+        if !self.unread.is_empty() {
+            map["imu_unread"] = json!(self.unread);
         }
-        map.insert("imu_baseline".into(), self.imu_baseline.to_json());
-        map.insert("imu_applied".into(), self.imu_applied.to_json());
-        map.insert("imu_previous".into(), self.imu_previous.to_json());
-        if let Some(ro) = &self.resume_owner {
-            map.insert("resume_owner".into(), ro.to_json());
-        }
-        Value::Object(map)
+        map
+    }
+
+    /// Whether these filters are the ones Companion set.
+    fn ours(&self, filters: &[String]) -> bool {
+        filters == self.applied || (self.pending && filters == self.previous)
+    }
+
+    fn pad_ours(&self, side: &str, value: bool) -> bool {
+        value == self.imu_applied.get(side)
+            || (self.pending && value == self.imu_previous.get(side))
+    }
+
+    /// Whether the filters may still be Companion's.
+    fn filters_changed(&self) -> bool {
+        self.applied != self.baseline || (self.pending && self.previous != self.baseline)
+    }
+
+    /// Whether the pad may still have Companion's value.
+    fn pad_changed(&self, side: &str) -> bool {
+        !self.unread.contains(&side) && self.pad_ours(side, !self.imu_baseline.get(side))
+    }
+
+    /// The pad is back at its own value, or (`false`) still has to get there.
+    fn pad_returns(&mut self, side: &str, done: bool) {
+        let own = self.imu_baseline.get(side);
+        self.imu_applied.set(side, own);
+        self.imu_previous.set(side, own == done);
+        self.pending |= !done;
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct ControllerState {
     gyro_source: String,
     ownership: Option<Ownership>,
 }
 
-impl Default for ControllerState {
-    fn default() -> Self {
+impl ControllerState {
+    fn system(ownership: Option<Ownership>) -> Self {
         Self {
             gyro_source: "system".into(),
-            ownership: None,
+            ownership,
         }
     }
-}
 
-impl ControllerState {
     fn parse(raw: &Value) -> Self {
-        let Some(obj) = raw.as_object() else {
-            return Self::default();
-        };
-        let ownership = obj.get("ownership").and_then(Ownership::parse);
-        let source = obj
+        let ownership = raw.get("ownership").and_then(Ownership::parse);
+        let source = raw
             .get("gyro_source")
             .and_then(Value::as_str)
-            .filter(|s| SOURCES.contains(s) && (*s == "system" || ownership.is_some()))
+            .filter(|s| SOURCES.contains(s) && ownership.is_some())
             .unwrap_or("system")
             .to_owned();
         Self {
@@ -210,6 +233,13 @@ struct DiscoveredDevice {
     identity: String,
     generation: String,
     service_owner: String,
+}
+
+fn put_back(pads: &Pads<'_>, side: &str, value: bool) -> Result<(), Error> {
+    match pads.read(side)? == value {
+        true => Ok(()),
+        false => pads.change(side, !value, value),
+    }
 }
 
 #[derive(Clone, Default)]
@@ -247,8 +277,12 @@ struct Inner {
     sleep_error: String,
     sleep_retry: Duration,
     sleep_due: Instant,
+    gyro_retry: Duration,
     gyro_due: Instant,
-    reconnected: bool,
+    /// How often the pads may have come back with their own values, and how many of those the gyro source was
+    /// confirmed after.
+    reconnects: u64,
+    reconnects_seen: u64,
 }
 
 impl Inner {
@@ -267,10 +301,62 @@ impl Inner {
             sleep_error: String::new(),
             sleep_retry: RECOVERY_RETRY,
             sleep_due: now,
+            gyro_retry: RECOVERY_RETRY,
             gyro_due: now + CHECK_INTERVAL,
-            reconnected: false,
+            reconnects: 0,
+            reconnects_seen: 0,
         }
     }
+}
+
+fn battery_result(sample: Option<&Value>, reason: &str) -> Value {
+    let Some(sample) = sample else {
+        return json!({
+            "available": false,
+            "left": Value::Null,
+            "right": Value::Null,
+            "connection_left": Value::Null,
+            "connection_right": Value::Null,
+            "reason": if reason.is_empty() { "Controller battery levels are unavailable." } else { reason },
+        });
+    };
+    let left = sample.get("battery_left").cloned().unwrap_or(Value::Null);
+    let right = sample.get("battery_right").cloned().unwrap_or(Value::Null);
+    let available = !left.is_null() || !right.is_null();
+    json!({
+        "available": available,
+        "left": left,
+        "right": right,
+        "connection_left": sample.get("connection_left").cloned().unwrap_or(Value::Null),
+        "connection_right": sample.get("connection_right").cloned().unwrap_or(Value::Null),
+        "reason": if available { "" } else { "The controller report did not include battery levels." },
+    })
+}
+
+fn read_batteries(hw: &dyn ControllerHw, env: &Env, console: Console) -> Value {
+    let Some(physical) = hw.hid_inventory(&env.root, console).0 else {
+        return battery_result(None, "The supported Legion Go controller is unavailable.");
+    };
+    match hw.sample_battery(&env.root, console, &physical, BATTERY_SAMPLE_TIMEOUT) {
+        Ok(Some(sample)) => battery_result(Some(&sample), ""),
+        Ok(None) => battery_result(None, "No controller battery report was received."),
+        Err(error) => {
+            env.diag
+                .event("controller", "battery_read_failed")
+                .warning()
+                .error(&error)
+                .repeat()
+                .log();
+            battery_result(None, &shown(&error))
+        }
+    }
+}
+
+/// The batteries and connections of both pads as they report them now, never from a cache: what a firmware update
+/// decides by. The answer of `battery_get_controller_levels`. Blocking; it only listens, so it also works during
+/// controller maintenance.
+pub fn fresh_batteries(env: &Env, console: Console) -> Value {
+    read_batteries(&RealHw, env, console)
 }
 
 #[derive(Clone)]
@@ -359,7 +445,7 @@ impl Worker {
         let mut found = Vec::new();
         for line in tree.lines() {
             let path = line.trim();
-            if !is_device_path(path) {
+            if !is_composite_device_path(path) {
                 continue;
             }
             let raw = self.hw.busctl_json(&[
@@ -445,25 +531,20 @@ impl Worker {
         Ok(dev)
     }
 
-    fn write_owned(
+    fn write_filters(
         &self,
         op: &Op,
         device: &DiscoveredDevice,
         expected: &[String],
         desired: &[String],
     ) -> Result<(), Error> {
-        let mut exp_sorted = expected.to_vec();
-        exp_sorted.sort();
-        let mut des_sorted = desired.to_vec();
-        des_sorted.sort();
-
         let current = self.filters(&device.path)?;
-        if imu_values(&current, &device.source) != exp_sorted {
+        if imu_values(&current, &device.source) != expected {
             return Err(ctl_err(
                 "Motion settings were changed by another application.",
             ));
         }
-        if exp_sorted == des_sorted {
+        if expected == desired {
             return Ok(());
         }
         let mut merged = current.clone();
@@ -474,7 +555,7 @@ impl Worker {
             .filter(|k| !IMU_KEYS.contains(&k.as_str()))
             .cloned()
             .collect();
-        new_src.extend(des_sorted.iter().cloned());
+        new_src.extend(desired.iter().cloned());
         new_src.sort();
         new_src.dedup();
         merged.insert(device.source.clone(), new_src);
@@ -498,7 +579,7 @@ impl Worker {
         self.hw.busctl_text(&refs, BUSCTL_TIMEOUT)?;
 
         for attempt in 0..6 {
-            if imu_values(&self.filters(&device.path)?, &device.source) == des_sorted {
+            if imu_values(&self.filters(&device.path)?, &device.source) == desired {
                 return Ok(());
             }
             if attempt < 5 {
@@ -506,20 +587,6 @@ impl Worker {
             }
         }
         Err(ctl_err("InputPlumber did not confirm the motion settings."))
-    }
-
-    fn require_imu_actual(&self, op: &Op, console: Console) -> Result<ImuPair, Error> {
-        let status = self.hw.read_imu_status(op, console);
-        if status.available
-            && let Some(actual) = status.actual
-        {
-            return Ok(actual);
-        }
-        Err(ctl_err(if status.reason.is_empty() {
-            "Controller motion controls are unavailable.".to_owned()
-        } else {
-            status.reason
-        }))
     }
 
     fn capture_service(&self, env: &Env, owner: &str) {
@@ -532,247 +599,200 @@ impl Worker {
         );
     }
 
-    fn recover_release(
-        &self,
-        op: &Op,
-        console: Console,
-        state: &ControllerState,
-        device: &DiscoveredDevice,
-    ) -> Result<ControllerState, Error> {
-        let owner = state.ownership.as_ref().ok_or_else(|| {
-            ctl_err("The controller required for motion recovery is unavailable.")
-        })?;
-        if owner.identity != device.identity {
-            return Err(ctl_err(
-                "The controller required for motion recovery is unavailable.",
-            ));
-        }
-        let current = imu_values(&self.filters(&device.path)?, &device.source);
-        if current == owner.applied {
-            self.write_owned(op, device, &current, &owner.previous)?;
-        }
-        if let Ok(imu_now) = self.require_imu_actual(op, console) {
-            let prev = desired_imu_for_source(
-                "system",
-                owner.imu_previous,
-                imu_now,
-                Some(owner.imu_applied),
-            )?;
-            self.hw.apply_imu(op, console, imu_now, prev)?;
-        }
-        let recovered = ControllerState {
-            gyro_source: state.gyro_source.clone(),
-            ownership: owner.resume_owner.as_deref().cloned(),
-        };
-        self.save_key(&op.env, "state", recovered.to_json())?;
-        Ok(recovered)
+    fn receiver(&self, op: &Op, console: Console) -> Option<HidRecord> {
+        self.hw.hid_inventory(&op.env.root, console).0
     }
 
-    fn select(&self, op: &Op, requested_source: &str, reconcile: bool) -> Result<(), Error> {
+    /// Give the gyro to this source, or with `None` check the saved choice and repair it.
+    fn select(&self, op: &Op, requested: Option<&str>) -> Result<(), Error> {
         let _guard = self.op_lock.lock().unwrap_or_else(|e| e.into_inner());
         if self.lock().closed {
             return Err(ctl_err("Controller support is stopped."));
         }
-        let console = self.console()?;
-        let mut old = self.load_state(&op.env)?;
-        let source = if reconcile {
-            old.gyro_source.clone()
-        } else {
-            requested_source.to_owned()
-        };
+        let old = self.load_state(&op.env)?;
+        let source = requested.unwrap_or(&old.gyro_source).to_owned();
         if source == "system" {
-            self.release_locked(op, true)?;
-            return Ok(());
+            return self.release_locked(op, true);
         }
-        let (physical, _) = self.hw.hid_inventory(&op.env.root, console);
-        let Some(physical) = physical else {
-            return Err(ctl_err(
-                "The supported Legion Go controller is unavailable.",
-            ));
-        };
-        let release_pending = old.ownership.as_ref().is_some_and(|o| o.release_pending);
-        let mut device = self.discover(console, &physical, !release_pending)?;
-        if release_pending {
-            old = self.recover_release(op, console, &old, &device)?;
-            device = self.discover(console, &physical, true)?;
-        }
-        let imu_actual = self.require_imu_actual(op, console)?;
+        let console = self.console()?;
+        let reconnects = self.lock().reconnects;
+        let physical = self
+            .receiver(op, console)
+            .ok_or_else(|| ctl_err("The supported Legion Go controller is unavailable."))?;
+        let device = self.discover(console, &physical, true)?;
+        let pads = Pads::open(&*self.hw, op, console)?;
+        let reads = SIDES.map(|side| pads.read(side));
+        op.check()?;
         let current = imu_values(&device.filters, &device.source);
-        let mut owner = old.ownership.clone();
         let desired = desired_filters(&source);
 
-        let (prev_gen, reconnected) = {
+        // After a new connection, or when the user chooses, values back at the baseline are no one else's change.
+        let returned = requested.is_some() || {
             let g = self.lock();
-            (g.generation.clone(), g.reconnected)
+            g.generation.as_ref() != Some(&device.generation) || reconnects != g.reconnects_seen
         };
-        let restarted = prev_gen.as_deref() != Some(device.generation.as_str());
-
-        // CTL 1: bus-independent identity + graceful adoption of legacy / changed connection.
-        if let Some(ref o) = owner
-            && o.identity != device.identity
-        {
-            let at_baseline = current == o.baseline && imu_actual == o.imu_baseline;
-            if reconcile && !at_baseline && !reconnected {
-                return Err(ctl_err(
-                    "The saved motion settings belong to another controller connection.",
-                ));
-            }
-            owner = None;
+        let mut owner = old.ownership.clone().unwrap_or_else(|| Ownership {
+            identity: String::new(),
+            baseline: current.clone(),
+            applied: current.clone(),
+            previous: current.clone(),
+            pending: false,
+            imu_baseline: ImuPair::default(),
+            imu_applied: ImuPair::default(),
+            imu_previous: ImuPair::default(),
+            unread: SIDES.to_vec(),
+        });
+        if !owner.ours(&current) && !(returned && current == owner.baseline) {
+            self.lock().conflict = true;
+            return Err(ctl_err(
+                "Motion settings changed outside Companion. Choose System before taking control again.",
+            ));
         }
-
-        if let Some(ref o) = owner {
-            let filter_ok = current == o.applied || (o.pending && current == o.previous);
-            if !filter_ok
-                && !((reconcile || !reconcile)
-                    && (restarted || reconnected)
-                    && current == o.baseline)
-            {
-                self.lock().conflict = true;
-                return Err(ctl_err(
-                    "Motion settings changed outside Companion. Choose System before taking control again.",
-                ));
-            }
-            // CTL 3 & CTL 4: compare left and right sides independently so a single reconnected pad
-            // (reset to baseline) never raises a false conflict.
-            let side_ok = |side: &str| {
-                let actual = imu_actual.get(side);
-                if actual == o.imu_applied.get(side) {
-                    return true;
+        let mut unfinished = false;
+        let mut writes = Vec::new();
+        for (side, read) in SIDES.into_iter().zip(reads) {
+            let selected = selects(&source, side);
+            let actual = match read {
+                Ok(actual) => actual,
+                Err(error) if selected => return Err(error),
+                // It sleeps, and is not the one chosen: it gets its own value back when it answers.
+                Err(_) => {
+                    let left = owner.pad_changed(side);
+                    owner.pad_returns(side, !left);
+                    unfinished |= left;
+                    continue;
                 }
-                if o.pending && actual == o.imu_previous.get(side) {
-                    return true;
-                }
-                if (restarted || reconnected || !reconcile) && actual == o.imu_baseline.get(side) {
-                    return true;
-                }
-                false
             };
-            if !side_ok("left") || !side_ok("right") {
+            if owner.unread.contains(&side) {
+                owner.unread.retain(|unread| *unread != side);
+                owner.imu_baseline.set(side, actual);
+            } else if !owner.pad_ours(side, actual)
+                && !(returned && actual == owner.imu_baseline.get(side))
+            {
                 self.lock().conflict = true;
                 return Err(ctl_err(
                     "Controller motion controls changed outside Companion. Choose System before taking control again.",
                 ));
             }
-        }
-
-        let baseline = owner
-            .as_ref()
-            .map_or_else(|| current.clone(), |o| o.baseline.clone());
-        let imu_baseline = owner.as_ref().map_or(imu_actual, |o| o.imu_baseline);
-        let imu_desired = desired_imu_for_source(
-            &source,
-            imu_baseline,
-            imu_actual,
-            owner.as_ref().map(|o| o.imu_applied),
-        )?;
-
-        if let Some(ref o) = owner
-            && current == desired
-            && imu_actual == imu_desired
-            && old.gyro_source == source
-            && !o.pending
-        {
-            {
-                let mut g = self.lock();
-                g.generation = Some(device.generation.clone());
-                g.conflict = false;
-                g.error.clear();
-                g.reconnected = false;
+            let wanted = selected || owner.imu_baseline.get(side);
+            owner.imu_applied.set(side, wanted);
+            owner.imu_previous.set(side, actual);
+            if actual != wanted {
+                writes.push((side, actual));
             }
-            self.capture_service(&op.env, &device.service_owner);
-            return Ok(());
         }
+        owner.identity = device.identity.clone();
+        owner.applied = desired.clone();
+        owner.previous = current.clone();
+        owner.pending = true;
 
-        let journal_owner = Ownership {
-            identity: device.identity.clone(),
-            baseline,
-            applied: desired.clone(),
-            previous: current.clone(),
-            pending: true,
-            release_pending: false,
-            imu_baseline,
-            imu_applied: imu_desired,
-            imu_previous: imu_actual,
-            resume_owner: None,
-        };
-        let journal = ControllerState {
+        let mut done = owner.clone();
+        done.previous = desired.clone();
+        done.pending = unfinished;
+        for &(side, actual) in &writes {
+            done.imu_previous.set(side, !actual);
+        }
+        let mut done = ControllerState {
             gyro_source: source.clone(),
-            ownership: Some(journal_owner.clone()),
+            ownership: Some(done),
         };
-        self.save_key(&op.env, "state", journal.to_json())?;
-
-        let apply_res: Result<(), Error> = (|| {
-            self.hw.apply_imu(op, console, imu_actual, imu_desired)?;
-            self.write_owned(op, &device, &current, &desired)?;
-            let mut completed_owner = journal_owner;
-            completed_owner.previous = desired.clone();
-            completed_owner.imu_previous = imu_desired;
-            completed_owner.pending = false;
-            let completed = ControllerState {
-                gyro_source: source,
-                ownership: Some(completed_owner),
+        if current == desired && writes.is_empty() {
+            if done != old {
+                self.save_key(&op.env, "state", done.to_json())?;
+            }
+        } else {
+            // What undoes the change is on the disk before the hardware changes.
+            let journal = ControllerState {
+                gyro_source: source.clone(),
+                ownership: Some(owner),
             };
-            self.save_key(&op.env, "state", completed.to_json())?;
-            Ok(())
-        })();
-
-        if let Err(exc) = apply_res {
-            let mut failures = Vec::new();
-            let rb_op = op.rollback();
-            let rb_filters: Result<(), Error> = (|| {
-                let actual = imu_values(&self.filters(&device.path)?, &device.source);
-                if actual == desired {
-                    self.write_owned(&rb_op, &device, &desired, &current)?;
-                } else if actual != current {
-                    return Err(ctl_err("An external change prevents rollback."));
+            self.save_key(&op.env, "state", journal.to_json())?;
+            let mut tried = Vec::new();
+            let mut pad_failed = false;
+            let applied = (|| {
+                for (side, actual) in writes {
+                    tried.push((side, actual));
+                    match pads.change(side, actual, !actual) {
+                        Err(_) if !selects(&source, side) && op.check().is_ok() => {
+                            if let Some(owner) = &mut done.ownership {
+                                owner.pad_returns(side, false);
+                            }
+                        }
+                        changed => changed.inspect_err(|_| pad_failed = true)?,
+                    }
                 }
-                Ok(())
+                self.write_filters(op, &device, &current, &desired)?;
+                self.save_key(&op.env, "state", done.to_json())
             })();
-            if let Err(rb) = rb_filters {
-                failures.push(shown(&rb));
+            if let Err(error) = applied {
+                return Err(self.undo(op, &old, &device, &desired, &pads, tried, pad_failed, error));
             }
-            let rb_imu: Result<(), Error> = (|| {
-                let imu_now = self.require_imu_actual(&rb_op, console)?;
-                if imu_now == imu_desired {
-                    self.hw
-                        .apply_imu(&rb_op, console, imu_desired, imu_actual)?;
-                } else if imu_now != imu_actual {
-                    return Err(ctl_err(
-                        "An external motion-control change prevents rollback.",
-                    ));
-                }
-                Ok(())
-            })();
-            if let Err(rb) = rb_imu {
-                failures.push(shown(&rb));
-            }
-            if failures.is_empty()
-                && let Err(rb) = self.save_key(&op.env, "state", old.to_json())
-            {
-                failures.push(shown(&rb));
-            }
-            if !failures.is_empty() {
-                let msg = format!(
-                    "{} Recovery is pending: {}",
-                    shown(&exc),
-                    failures.join("; ")
-                );
-                self.lock().error = msg.clone();
-                return Err(ctl_err(msg));
-            }
-            return Err(exc);
         }
-
         {
             let mut g = self.lock();
             g.generation = Some(device.generation.clone());
+            g.reconnects_seen = reconnects;
             g.conflict = false;
             g.error.clear();
-            g.reconnected = false;
             g.status_cache = None;
         }
         self.capture_service(&op.env, &device.service_owner);
         Ok(())
+    }
+
+    /// Put back what a failed change did. Where that fails too, the journal stays and the next check goes on from it.
+    #[allow(clippy::too_many_arguments)]
+    fn undo(
+        &self,
+        op: &Op,
+        old: &ControllerState,
+        device: &DiscoveredDevice,
+        desired: &[String],
+        pads: &Pads<'_>,
+        tried: Vec<(&'static str, bool)>,
+        pad_failed: bool,
+        error: Error,
+    ) -> Error {
+        let undo = op.rollback();
+        let mut failures = Vec::new();
+        let previous = imu_values(&device.filters, &device.source);
+        let filters = self.filters(&device.path).and_then(|filters| {
+            match imu_values(&filters, &device.source) {
+                now if now == previous => Ok(()),
+                now if now == desired => self.write_filters(&undo, device, desired, &previous),
+                _ => Err(ctl_err("An external change prevents rollback.")),
+            }
+        });
+        if let Err(failed) = filters {
+            failures.push(shown(&failed));
+        }
+        let pads = pads.with_op(&undo);
+        for (side, before) in tried.into_iter().rev() {
+            if let Err(failed) = put_back(&pads, side, before) {
+                failures.push(format!("{side}: {}", shown(&failed)));
+            }
+        }
+        if failures.is_empty()
+            && let Err(failed) = self.save_key(&op.env, "state", old.to_json())
+        {
+            failures.push(shown(&failed));
+        }
+        if error.name() == PAUSED {
+            return error;
+        }
+        let mut text = shown(&error);
+        if pad_failed {
+            text = format!("IMU bypass update failed: {text}");
+            if failures.is_empty() {
+                text.push_str(" Previous IMU values were restored.");
+            }
+        }
+        if !failures.is_empty() {
+            text = format!("{text} Recovery is pending: {}", failures.join("; "));
+        } else if !pad_failed {
+            return error;
+        }
+        ctl_err(text)
     }
 
     fn release(&self, op: &Op, persist: bool) -> Result<(), Error> {
@@ -780,150 +800,155 @@ impl Worker {
         self.release_locked(op, persist)
     }
 
+    /// Give the filters and the pads back, each on its own: one that does not answer holds nothing else up.
+    ///
+    /// `persist`: System default is the choice from now on. It is saved first, so what cannot be given back now is
+    /// finished by the next check ([`RESTORE_PENDING`]) and never taken again. Otherwise the choice stays for the next
+    /// start, which accepts the values given back.
     fn release_locked(&self, op: &Op, persist: bool) -> Result<(), Error> {
-        let mut old = self.load_state(&op.env)?;
-        let Some(mut owner) = old.ownership.clone() else {
-            let mut g = self.lock();
-            g.service_watch.clear();
-            g.conflict = false;
-            g.error.clear();
-            g.status_cache = None;
-            return Ok(());
-        };
-        let console = self.console()?;
-        let (physical, _) = self.hw.hid_inventory(&op.env.root, console);
-        let Some(physical) = physical else {
-            // CTL 1: explicit System / withdraw never traps the user when the controller is gone.
-            if persist {
-                self.save_key(&op.env, "state", ControllerState::default().to_json())?;
-                let mut g = self.lock();
-                g.service_watch.clear();
-                g.conflict = false;
-                g.error.clear();
-                g.status_cache = None;
-                return Ok(());
+        let old = self.load_state(&op.env)?;
+        let mut failures = Vec::new();
+        if let Some(mut owner) = old.ownership.clone() {
+            let chosen = ControllerState::system(Some(owner.clone()));
+            if persist && chosen != old {
+                self.save_key(&op.env, "state", chosen.to_json())?;
             }
-            return Err(ctl_err(
-                "The controller is unavailable; restoration remains pending.",
-            ));
-        };
-
-        let mut device = self.discover(console, &physical, false)?;
-        if owner.release_pending {
-            old = self.recover_release(op, console, &old, &device)?;
-            let Some(o) = old.ownership.clone() else {
-                return Ok(());
-            };
-            owner = o;
-            device.filters = self.filters(&device.path)?;
-        }
-
-        // CTL 1: if identity changed (e.g. legacy path), still allow explicit System/withdraw to clear journal.
-        if owner.identity != device.identity && !persist {
-            return Err(ctl_err(
-                "The saved controller connection is unavailable; restoration remains pending.",
-            ));
-        }
-
-        let current = imu_values(&device.filters, &device.source);
-        let owned = current == owner.applied || (owner.pending && current == owner.previous);
-        let changed = owned && current != owner.baseline;
-
-        // CTL 2: restore InputPlumber filters independently of pad IMU bypass reads/writes.
-        // A failing pad read never rolls back already-restored InputPlumber filters.
-        let imu_res = self.require_imu_actual(op, console);
-        let imu_plan = imu_res.as_ref().ok().and_then(|&imu_current| {
-            let imu_expected = if owner.pending && imu_current == owner.imu_previous {
-                owner.imu_previous
-            } else {
-                owner.imu_applied
-            };
-            desired_imu_for_source(
-                "system",
-                owner.imu_baseline,
-                imu_current,
-                Some(imu_expected),
-            )
-            .ok()
-            .map(|restored| (imu_current, restored))
-        });
-
-        let mut release_owner = owner.clone();
-        release_owner.applied = if changed {
-            owner.baseline.clone()
-        } else {
-            current.clone()
-        };
-        release_owner.previous = current.clone();
-        if let Some((imu_cur, imu_rest)) = imu_plan {
-            release_owner.imu_applied = imu_rest;
-            release_owner.imu_previous = imu_cur;
-        }
-        release_owner.pending = true;
-        release_owner.release_pending = true;
-        release_owner.resume_owner = Some(Box::new(owner.clone()));
-        self.save_key(
-            &op.env,
-            "state",
-            ControllerState {
-                gyro_source: old.gyro_source.clone(),
-                ownership: Some(release_owner),
+            let console = self.console()?;
+            let held: Vec<_> = SIDES
+                .into_iter()
+                .filter(|side| owner.pad_changed(side))
+                .collect();
+            if owner.filters_changed() || !held.is_empty() {
+                match self.receiver(op, console) {
+                    Some(physical) => {
+                        failures = self.give_back(op, console, &physical, &mut owner, &held)
+                    }
+                    None => failures.push(
+                        "The controller is unavailable; restoration remains pending.".to_owned(),
+                    ),
+                }
             }
-            .to_json(),
-        )?;
-
-        if changed && let Err(exc) = self.write_owned(op, &device, &current, &owner.baseline) {
-            if let Ok(after) = self
-                .filters(&device.path)
-                .map(|f| imu_values(&f, &device.source))
-                && self.write_owned(op, &device, &after, &current).is_ok()
+            if persist && !failures.is_empty() {
+                owner.pending = true;
+                let left = ControllerState::system(Some(owner));
+                if left != chosen {
+                    // what is saved already says at least as much
+                    let _ = self.save_key(&op.env, "state", left.to_json());
+                }
+            } else if persist
+                && let Err(error) =
+                    self.save_key(&op.env, "state", ControllerState::system(None).to_json())
             {
-                let _ = self.save_key(&op.env, "state", old.to_json());
+                failures.push(shown(&error));
             }
-            return Err(exc);
         }
-
-        let imu_err_out = match (imu_res, imu_plan) {
-            (Ok(_), Some((imu_cur, imu_rest))) => {
-                self.hw.apply_imu(op, console, imu_cur, imu_rest).err()
-            }
-            (Err(e), _) => Some(e),
-            _ => None,
-        };
-
-        if let Some(exc) = imu_err_out {
-            // Filters are already safely restored; do NOT roll them back.
-            if persist {
-                self.save_key(&op.env, "state", ControllerState::default().to_json())?;
-                let mut g = self.lock();
-                g.service_watch.clear();
-                g.conflict = false;
-                g.error = shown(&exc);
-                g.status_cache = None;
-                return Ok(());
-            }
-            let _ = self.save_key(&op.env, "state", old.to_json());
-            return Err(exc);
-        }
-
-        if persist {
-            self.save_key(&op.env, "state", ControllerState::default().to_json())?;
-        } else {
-            self.save_key(&op.env, "state", old.to_json())?;
-        }
-
+        let text = failures.join(" ");
         let mut g = self.lock();
         g.service_watch.clear();
         g.conflict = false;
-        g.error.clear();
+        g.error = text.clone();
         g.status_cache = None;
-        Ok(())
+        match failures.is_empty() {
+            true => Ok(()),
+            false => Err(Error::new(RESTORE_PENDING, text).into_refusal()),
+        }
     }
 
-    fn sleep_status(&self, env: &Env) -> Value {
+    /// What could not be given back; `owner` then says what is left.
+    fn give_back(
+        &self,
+        op: &Op,
+        console: Console,
+        physical: &HidRecord,
+        owner: &mut Ownership,
+        held: &[&'static str],
+    ) -> Vec<String> {
+        let mut failures = Vec::new();
+        if owner.filters_changed() {
+            match self.give_back_filters(op, console, physical, owner) {
+                Ok(()) => {
+                    owner.applied = owner.baseline.clone();
+                    owner.previous = owner.baseline.clone();
+                }
+                Err(error) => failures.push(shown(&error)),
+            }
+        }
+        if !held.is_empty() {
+            match Pads::open(&*self.hw, op, console) {
+                Err(error) => failures.push(shown(&error)),
+                Ok(pads) => {
+                    for side in held {
+                        let given = put_back(&pads, side, owner.imu_baseline.get(side));
+                        owner.pad_returns(side, given.is_ok());
+                        if let Err(error) = given {
+                            failures.push(shown(&error));
+                        }
+                    }
+                }
+            }
+        }
+        if !failures.is_empty() {
+            failures.push("Restoration remains pending.".into());
+        }
+        failures
+    }
+
+    fn give_back_filters(
+        &self,
+        op: &Op,
+        console: Console,
+        physical: &HidRecord,
+        owner: &Ownership,
+    ) -> Result<(), Error> {
+        // Another application's new sensor must not prevent giving up our own filters.
+        let device = self.discover(console, physical, false)?;
+        let current = imu_values(&device.filters, &device.source);
+        if current == owner.baseline || !owner.ours(&current) {
+            return Ok(());
+        }
+        let Err(error) = self.write_filters(op, &device, &current, &owner.baseline) else {
+            return Ok(());
+        };
+        match self.filters(&device.path) {
+            Ok(after) if imu_values(&after, &device.source) == owner.baseline => Ok(()),
+            _ => Err(error),
+        }
+    }
+
+    /// Keep and log how a check of the saved choice went.
+    fn note(&self, env: &Env, checked: Result<(), Error>) {
+        let conflict = {
+            let mut g = self.lock();
+            g.error = checked.as_ref().err().map(shown).unwrap_or_default();
+            g.status_cache = None;
+            g.conflict
+        };
+        let profile = |state: &'static str| {
+            env.diag
+                .transition("controller", "managed_profile", state)
+                .with(
+                    Key::Outcome,
+                    if state == "confirmed" {
+                        "confirmed"
+                    } else {
+                        "deferred"
+                    },
+                )
+        };
+        match checked {
+            Ok(()) => profile("confirmed").log(),
+            Err(error) => profile(if conflict { "conflict" } else { "deferred" })
+                .warning()
+                .error(&error)
+                .with(Key::Pending, !conflict)
+                .log(),
+        }
+    }
+
+    fn sleep_status(&self, op: &Op) -> Value {
         let console = self.lock().console;
-        let available = console.is_some_and(|c| self.hw.sleep_supported(&env.root, c));
-        let minutes = self.sleep_minutes(env);
+        let available = console.is_some_and(|c| pads::sleep_supported(&*self.hw, op, c));
+        let minutes = self.sleep_minutes(&op.env);
         let error = self.lock().sleep_error.clone();
         json!({
             "available": available,
@@ -949,8 +974,7 @@ impl Worker {
         let Ok(console) = self.console() else {
             return false;
         };
-        let m = minutes as u8;
-        let (ok, error) = match self.hw.apply_sleep(op, console, m, m) {
+        let (ok, error) = match pads::apply_sleep(&*self.hw, op, console, minutes as u8) {
             Ok(true) => (true, String::new()),
             Ok(false) => (
                 false,
@@ -985,7 +1009,7 @@ impl Worker {
             return Err(ctl_err("Controller support is stopped."));
         }
         let console = self.console()?;
-        if !self.hw.sleep_supported(&op.env.root, console) {
+        if !pads::sleep_supported(&*self.hw, op, console) {
             return Err(ctl_err("These controllers do not offer a sleep timer."));
         }
         self.save_key(&op.env, "sleep_minutes", json!(minutes))?;
@@ -1002,14 +1026,17 @@ impl Worker {
         Ok(())
     }
 
-    fn release_sleep(&self, env: &Env) {
+    /// Turning the module off only stops managing: the pads keep their time. A value read back to restore could be the
+    /// driver's stale one.
+    fn release_sleep(&self, env: &Env) -> Result<(), Error> {
         let _guard = self.op_lock.lock().unwrap_or_else(|e| e.into_inner());
         if self.sleep_minutes(env).is_some() {
-            let _ = self.save_key(env, "sleep_minutes", Value::Null);
+            self.save_key(env, "sleep_minutes", Value::Null)?;
         }
         let mut g = self.lock();
         g.sleep_error.clear();
         g.status_cache = None;
+        Ok(())
     }
 
     fn status(&self, op: &Op, fresh: bool) -> Result<Value, Error> {
@@ -1035,8 +1062,11 @@ impl Worker {
             let mut available = false;
             let mut controlled = false;
             let imu = match (console, physical.as_ref()) {
-                (Some(c), Some(_)) => self.hw.read_imu_status(op, c),
-                _ => ImuStatus::unavailable(""),
+                (Some(c), Some(_)) => match Pads::open(&*self.hw, op, c) {
+                    Ok(pads) => pads.status(),
+                    Err(error) => pads::unavailable(&shown(&error)),
+                },
+                _ => pads::unavailable(""),
             };
             if let (Some(c), Some(phys)) = (console, physical.as_ref()) {
                 match self.discover(c, phys, true) {
@@ -1046,19 +1076,22 @@ impl Worker {
                             .into_iter()
                             .find(|s| active == desired_filters(s));
                         if let Some(ref owner) = state.ownership {
-                            controlled = owner.identity == device.identity
-                                && active == owner.applied
-                                && imu.actual == Some(owner.imu_applied)
+                            let confirmed = |side: &&str| match imu["actual"][side].as_bool() {
+                                Some(actual) => actual == owner.imu_applied.get(side),
+                                None => !selects(&state.gyro_source, side),
+                            };
+                            controlled = active == owner.applied
+                                && SIDES.iter().all(confirmed)
                                 && !owner.pending
                                 && state.gyro_source != "system";
                         }
-                        available = imu.available;
+                        available = imu["available"] == true;
                         if !available {
-                            reason = if imu.reason.is_empty() {
-                                "Controller motion controls are unavailable.".to_owned()
-                            } else {
-                                imu.reason.clone()
-                            };
+                            reason = imu["reason"]
+                                .as_str()
+                                .filter(|reason| !reason.is_empty())
+                                .unwrap_or("Controller motion controls are unavailable.")
+                                .to_owned();
                         }
                     }
                     Err(exc) => {
@@ -1080,9 +1113,9 @@ impl Worker {
                 "error": error,
                 "physical": physical.as_ref().map(HidRecord::to_json),
                 "virtual": virtual_rec.as_ref().map(HidRecord::to_json),
-                "imu": imu.to_json(),
+                "imu": imu,
                 "recovery_pending": state.ownership.as_ref().is_some_and(|o| o.pending),
-                "sleep": self.sleep_status(&op.env),
+                "sleep": self.sleep_status(op),
             });
             self.lock().status_cache = Some((now, built.clone()));
             built
@@ -1100,30 +1133,6 @@ impl Worker {
         Ok(result)
     }
 
-    fn battery_result(sample: Option<&Value>, reason: &str) -> Value {
-        let Some(sample) = sample else {
-            return json!({
-                "available": false,
-                "left": Value::Null,
-                "right": Value::Null,
-                "connection_left": Value::Null,
-                "connection_right": Value::Null,
-                "reason": if reason.is_empty() { "Controller battery levels are unavailable." } else { reason },
-            });
-        };
-        let left = sample.get("battery_left").cloned().unwrap_or(Value::Null);
-        let right = sample.get("battery_right").cloned().unwrap_or(Value::Null);
-        let available = !left.is_null() || !right.is_null();
-        json!({
-            "available": available,
-            "left": left,
-            "right": right,
-            "connection_left": sample.get("connection_left").cloned().unwrap_or(Value::Null),
-            "connection_right": sample.get("connection_right").cloned().unwrap_or(Value::Null),
-            "reason": if available { "" } else { "The controller report did not include battery levels." },
-        })
-    }
-
     fn controller_batteries(&self, env: &Env, max_age: Duration) -> Value {
         let _guard = self.battery_lock.lock().unwrap_or_else(|e| e.into_inner());
         let now = capture_time(env);
@@ -1138,42 +1147,15 @@ impl Worker {
                 && let (Some(sample), Some(last)) = (&c.physical.sample, c.physical.last)
                 && now.saturating_sub(last) < max_age
             {
-                let res = Self::battery_result(Some(sample), "");
+                let res = battery_result(Some(sample), "");
                 self.lock().battery_cache = Some((now, res.clone()));
                 return res;
             }
         }
         let Some(console) = self.lock().console else {
-            let res = Self::battery_result(None, "This console has no supported controllers.");
-            self.lock().battery_cache = Some((now, res.clone()));
-            return res;
+            return battery_result(None, "This console has no supported controllers.");
         };
-        let (physical, _) = self.hw.hid_inventory(&env.root, console);
-        let Some(physical) = physical else {
-            let res =
-                Self::battery_result(None, "The supported Legion Go controller is unavailable.");
-            self.lock().battery_cache = Some((now, res.clone()));
-            return res;
-        };
-        let result =
-            match self
-                .hw
-                .sample_battery(&env.root, console, &physical, BATTERY_SAMPLE_TIMEOUT)
-            {
-                Ok(Some(sample)) => Self::battery_result(Some(&sample), ""),
-                Ok(None) => {
-                    Self::battery_result(None, "No controller battery report was received.")
-                }
-                Err(exc) => {
-                    env.diag
-                        .event("controller", "battery_read_failed")
-                        .warning()
-                        .error(&exc)
-                        .repeat()
-                        .log();
-                    Self::battery_result(None, &shown(&exc))
-                }
-            };
+        let result = read_batteries(&*self.hw, env, console);
         self.lock().battery_cache = Some((now, result.clone()));
         result
     }
@@ -1254,7 +1236,7 @@ impl Worker {
         }))
     }
 
-    fn stop_capture(&self) -> Result<(), Error> {
+    fn stop_capture(&self) {
         self.capture_stop.store(true, Ordering::SeqCst);
         let handle = self
             .capture_thread
@@ -1264,7 +1246,6 @@ impl Worker {
         if let Some(h) = handle {
             let _ = h.join();
         }
-        Ok(())
     }
 
     fn start_capture(&self, env: &Env) -> Result<Value, Error> {
@@ -1272,7 +1253,7 @@ impl Worker {
         if self.lock().closed {
             return Err(ctl_err("Controller support is stopped."));
         }
-        self.stop_capture()?;
+        self.stop_capture();
         let console = self.console()?;
         let records = self.hw.hid_inventory(&env.root, console);
         if records.0.is_none() {
@@ -1327,11 +1308,20 @@ impl Worker {
                     };
                     s.error = "The controller report endpoint is unavailable.".into();
                 }
+                drop(cap);
+                env.diag
+                    .event("controller", "diagnostics_stream")
+                    .warning()
+                    .with(Key::Source, kind)
+                    .with(Key::Reason, "endpoint_unavailable")
+                    .repeat()
+                    .log();
                 continue;
             };
             match self.hw.open_stream(&env.root, console, &record) {
                 Ok(reader) => readers.push((kind, reader)),
                 Err(exc) => {
+                    stream_failed(env, kind, "open", &exc);
                     let mut cap = self.capture.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(c) = cap.as_mut() {
                         let s = if kind == "physical" {
@@ -1434,6 +1424,7 @@ impl Worker {
                         orig_idx += 1;
                     }
                     Err(exc) => {
+                        stream_failed(env, kind, "read", &exc);
                         let mut cap = self.capture.lock().unwrap_or_else(|e| e.into_inner());
                         if let Some(c) = cap.as_mut() {
                             let s = if *kind == "physical" {
@@ -1482,29 +1473,34 @@ impl Worker {
     }
 }
 
+fn stream_failed(env: &Env, kind: &str, stage: &'static str, error: &Error) {
+    env.diag
+        .event("controller", "diagnostics_stream")
+        .warning()
+        .error(error)
+        .with(Key::Source, kind)
+        .with(Key::Stage, stage)
+        .repeat()
+        .log();
+}
+
 async fn watch(op: Op, worker: Worker, wake: Arc<Notify>) -> Result<(), Error> {
     let mut resume = ResumeWatch::new(&op.env.clock);
-    let mut retry_delay = RECOVERY_RETRY;
     {
         let now = Instant::now();
         let mut g = worker.lock();
         g.sleep_due = now;
         g.gyro_due = now
-            + if !g.error.is_empty() && !g.conflict {
-                retry_delay
-            } else {
-                CHECK_INTERVAL
+            + match !g.error.is_empty() && !g.conflict {
+                true => g.gyro_retry,
+                false => CHECK_INTERVAL,
             };
     }
-
     loop {
-        let woken = tokio::select! {
-            sleep = op.sleep(WATCH_TICK) => {
-                sleep?;
-                false
-            }
-            _ = wake.notified() => true,
-        };
+        tokio::select! {
+            waited = op.wait_stop(WATCH_TICK) => waited?,
+            _ = wake.notified() => {}
+        }
         if worker.lock().closed {
             return Ok(());
         }
@@ -1513,98 +1509,64 @@ async fn watch(op: Op, worker: Worker, wake: Arc<Notify>) -> Result<(), Error> {
         }
         let now = Instant::now();
         let resumed = resume.resumed();
-        let sleep_due = {
+        let exited = worker.lock().service_watch.consume_exit(&op.env.root);
+        // Each due time is set before its check: an event that comes meanwhile sets an earlier one, which stays.
+        let (sleep_due, gyro_due) = {
             let mut g = worker.lock();
             if resumed {
                 g.sleep_retry = RECOVERY_RETRY;
             }
-            resumed || woken || now >= g.sleep_due
+            if resumed || exited {
+                g.gyro_retry = RECOVERY_RETRY;
+            }
+            let due = (
+                resumed || now >= g.sleep_due,
+                resumed || exited || now >= g.gyro_due,
+            );
+            if due.0 {
+                g.sleep_due = now + SLEEP_CHECK;
+            }
+            if due.1 {
+                g.gyro_due = now + CHECK_INTERVAL;
+            }
+            due
         };
         if sleep_due {
             let w = worker.clone();
-            let ok = op
-                .blocking(move |op| Ok(w.apply_sleep(op)))
-                .await
-                .unwrap_or(false);
+            let ok = op.blocking(move |op| Ok(w.apply_sleep(op))).await;
             let mut g = worker.lock();
-            if ok {
+            if ok == Ok(true) {
                 g.sleep_retry = RECOVERY_RETRY;
-                g.sleep_due = now + SLEEP_CHECK;
-            } else {
-                let d = g.sleep_retry;
-                g.sleep_due = now + d;
-                g.sleep_retry = (d * 2).min(SLEEP_CHECK);
+            } else if !op.env.shared.paused() {
+                g.sleep_due = g.sleep_due.min(now + g.sleep_retry);
+                g.sleep_retry = (g.sleep_retry * 2).min(SLEEP_CHECK);
             }
         }
-
-        let service_exited = worker.lock().service_watch.consume_exit(&op.env.root);
-        let gyro_due = {
-            let g = worker.lock();
-            resumed || service_exited || g.reconnected || now >= g.gyro_due
-        };
         if !gyro_due {
             continue;
         }
-        if service_exited || resumed {
-            retry_delay = RECOVERY_RETRY;
-        }
-        worker.lock().gyro_due = now + CHECK_INTERVAL;
-
         let w = worker.clone();
-        let check_res = op
+        let checked = op
             .blocking(move |op| {
                 if resumed {
-                    let _ = w.stop_capture();
+                    w.stop_capture();
                     w.lock().generation = None;
                 }
-                let state = w.load_state(&op.env)?;
-                if state.gyro_source != "system" {
-                    w.select(op, &state.gyro_source, true)?;
-                } else {
-                    // CTL 5: clear stale error on healthy check even when gyro_source == "system".
-                    let mut g = w.lock();
-                    g.error.clear();
-                    g.conflict = false;
-                    g.reconnected = false;
-                }
-                Ok(())
+                w.select(op, None)
             })
             .await;
-
-        match check_res {
-            Ok(()) => {
-                op.env
-                    .diag
-                    .transition("controller", "managed_profile", "confirmed")
-                    .with(Key::Outcome, "confirmed")
-                    .log();
-                retry_delay = RECOVERY_RETRY;
-            }
-            Err(exc) => {
-                let conflict = {
-                    let mut g = worker.lock();
-                    g.error = shown(&exc);
-                    g.conflict
-                };
-                op.env
-                    .diag
-                    .transition(
-                        "controller",
-                        "managed_profile",
-                        if conflict { "conflict" } else { "deferred" },
-                    )
-                    .warning()
-                    .error(&exc)
-                    .with(Key::Outcome, "deferred")
-                    .with(Key::Pending, !conflict)
-                    .log();
-                if !conflict {
-                    worker.lock().gyro_due = now + retry_delay;
-                    retry_delay = (retry_delay * 2).min(CHECK_INTERVAL);
-                }
-            }
+        if op.env.shared.paused() {
+            continue; // no failure of the pads: the end of the maintenance asks for a new check
         }
-        worker.lock().status_cache = None;
+        let mut g = worker.lock();
+        if checked.is_ok() {
+            g.gyro_retry = RECOVERY_RETRY;
+        } else if !g.conflict {
+            g.gyro_due = g.gyro_due.min(now + g.gyro_retry);
+            g.gyro_retry = (g.gyro_retry * 2).min(CHECK_INTERVAL);
+        }
+        drop(g);
+        worker.note(&op.env, checked);
     }
 }
 
@@ -1695,37 +1657,10 @@ impl Module for Controller {
                 g.error.clear();
                 g.status_cache = None;
             }
-            if state.gyro_source != "system" {
+            if state.ownership.is_some() {
                 let w = worker.clone();
-                let src = state.gyro_source.clone();
-                match op.blocking(move |op| w.select(op, &src, true)).await {
-                    Ok(()) => {
-                        op.env
-                            .diag
-                            .transition("controller", "managed_profile", "confirmed")
-                            .with(Key::Outcome, "confirmed")
-                            .log();
-                    }
-                    Err(exc) => {
-                        let conflict = {
-                            let mut g = worker.lock();
-                            g.error = shown(&exc);
-                            g.conflict
-                        };
-                        op.env
-                            .diag
-                            .transition(
-                                "controller",
-                                "managed_profile",
-                                if conflict { "conflict" } else { "deferred" },
-                            )
-                            .warning()
-                            .error(&exc)
-                            .with(Key::Outcome, "deferred")
-                            .with(Key::Pending, !conflict)
-                            .log();
-                    }
-                }
+                let checked = op.blocking(move |op| w.select(op, None)).await;
+                worker.note(&op.env, checked);
             }
             self.ensure_watch(&op);
             Ok(())
@@ -1741,31 +1676,30 @@ impl Module for Controller {
                         .await
                 }
                 "controller_get_status" => op.blocking(move |op| worker.status(op, false)).await,
-                "controller_set_gyro_source" => {
-                    let Some(source) = args.first().and_then(Value::as_str).map(str::to_owned)
+                "controller_set_gyro_source" | "controller_release_control" => {
+                    let source = match rpc {
+                        "controller_release_control" => Some("system"),
+                        _ => args.first().and_then(Value::as_str),
+                    };
+                    let Some(source) = source.filter(|s| SOURCES.contains(s)).map(str::to_owned)
                     else {
                         return Err(Error::refusal("Unknown motion source."));
                     };
-                    if !SOURCES.contains(&source.as_str()) {
-                        return Err(Error::refusal("Unknown motion source."));
-                    }
                     let w = worker.clone();
-                    if let Err(exc) = op.blocking(move |op| w.select(op, &source, false)).await {
-                        let mut g = worker.lock();
-                        g.error = shown(&exc);
-                        g.status_cache = None;
-                        return Err(exc);
-                    }
-                    self.ensure_watch(&op);
-                    op.blocking(move |op| worker.status(op, true)).await
-                }
-                "controller_release_control" => {
-                    let w = worker.clone();
-                    if let Err(exc) = op.blocking(move |op| w.select(op, "system", false)).await {
-                        let mut g = worker.lock();
-                        g.error = shown(&exc);
-                        g.status_cache = None;
-                        return Err(exc);
+                    match op.blocking(move |op| w.select(op, Some(&source))).await {
+                        // System default is the choice now; the status says what is still to be given back.
+                        Err(error) if error.name() == RESTORE_PENDING => {
+                            let mut g = worker.lock();
+                            g.gyro_retry = RECOVERY_RETRY;
+                            g.gyro_due = g.gyro_due.min(Instant::now() + RECOVERY_RETRY);
+                        }
+                        Err(error) => {
+                            let mut g = worker.lock();
+                            g.error = shown(&error);
+                            g.status_cache = None;
+                            return Err(error);
+                        }
+                        Ok(()) => {}
                     }
                     self.ensure_watch(&op);
                     op.blocking(move |op| worker.status(op, true)).await
@@ -1801,7 +1735,7 @@ impl Module for Controller {
                     };
                     op.blocking(move |op| {
                         worker.snapshot(&op.env, &token, false)?;
-                        worker.stop_capture()?;
+                        worker.stop_capture();
                         worker.snapshot(&op.env, &token, false)
                     })
                     .await
@@ -1820,7 +1754,12 @@ impl Module for Controller {
                 m.stop().await;
             }
             let w = worker.clone();
-            let _ = op.blocking(move |_| w.stop_capture()).await;
+            let _ = op
+                .blocking(move |_| {
+                    w.stop_capture();
+                    Ok(())
+                })
+                .await;
             let w = worker.clone();
             let res = op.blocking(move |op| w.release(op, false)).await;
             worker.lock().service_watch.clear();
@@ -1849,9 +1788,9 @@ impl Module for Controller {
         Box::pin(async move {
             let w = worker.clone();
             op.blocking(move |op| {
-                w.release(op, true)?;
-                w.release_sleep(&op.env);
-                Ok(())
+                let released = w.release(op, true);
+                w.release_sleep(&op.env)?;
+                released
             })
             .await
         })
@@ -1880,7 +1819,7 @@ impl Module for Controller {
             {
                 let src = src.to_owned();
                 let w = worker.clone();
-                op.blocking(move |op| w.select(op, &src, false)).await?;
+                op.blocking(move |op| w.select(op, Some(&src))).await?;
             }
             if let Some(mins) = resume.get("sleep").and_then(Value::as_i64)
                 && SLEEP_MINUTES.contains(&mins)
@@ -1897,28 +1836,20 @@ impl Module for Controller {
     }
 
     fn controller_event(&self) {
-        let now = Instant::now();
-        let w = self.worker();
         {
-            let mut g = w.lock();
+            let worker = self.worker();
+            let now = Instant::now();
+            let mut g = worker.lock();
             g.sleep_retry = RECOVERY_RETRY;
             g.sleep_due = now;
+            g.gyro_retry = RECOVERY_RETRY;
             g.gyro_due = now;
-            g.reconnected = true;
+            g.reconnects += 1;
         }
         self.wake.notify_one();
     }
 
     fn resumed(&self) {
-        let now = Instant::now();
-        let w = self.worker();
-        {
-            let mut g = w.lock();
-            g.sleep_retry = RECOVERY_RETRY;
-            g.sleep_due = now;
-            g.gyro_due = now;
-            g.reconnected = true;
-        }
-        self.wake.notify_one();
+        self.controller_event();
     }
 }

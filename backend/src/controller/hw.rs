@@ -10,10 +10,9 @@ use std::time::Duration;
 use dk::Error;
 use serde_json::{Value, json};
 
-use super::packets::{ImuPair, ctl_err, imu_err, parse_physical_report};
+use super::packets::{ctl_err, imu_err, parse_physical_report};
 use crate::core::device::Console;
 use crate::core::root::{Root, read_text};
-use crate::core::work::{Op, settled_read};
 use crate::diag::shown;
 use crate::inputplumber;
 
@@ -42,33 +41,8 @@ impl HidRecord {
     }
 }
 
-#[derive(Clone, Debug)]
-pub(crate) struct ImuStatus {
-    pub available: bool,
-    pub actual: Option<ImuPair>,
-    pub identity: Option<String>,
-    pub reason: String,
-}
-
-impl ImuStatus {
-    pub(crate) fn unavailable(reason: impl Into<String>) -> Self {
-        Self {
-            available: false,
-            actual: None,
-            identity: None,
-            reason: reason.into(),
-        }
-    }
-
-    pub(crate) fn to_json(&self) -> Value {
-        json!({
-            "available": self.available,
-            "actual": self.actual.map(ImuPair::to_json),
-            "identity": self.identity,
-            "reason": self.reason,
-        })
-    }
-}
+/// The class of a read from a device that is gone.
+const DISCONNECTED: &str = "ControllerDisconnected";
 
 pub(crate) trait PacketReader: Send {
     fn read_packet(&mut self, timeout: Duration) -> Result<Option<Vec<u8>>, Error>;
@@ -86,16 +60,13 @@ pub(crate) trait ControllerHw: Send + Sync {
     ) -> (Option<HidRecord>, Option<HidRecord>);
     fn busctl_text(&self, args: &[&str], timeout: Duration) -> Result<String, Error>;
     fn busctl_json(&self, args: &[&str]) -> Result<Value, Error>;
-    fn read_imu_status(&self, op: &Op, console: Console) -> ImuStatus;
-    fn apply_imu(
-        &self,
-        op: &Op,
-        console: Console,
-        expected: ImuPair,
-        desired: ImuPair,
-    ) -> Result<(), Error>;
-    fn sleep_supported(&self, root: &Root, console: Console) -> bool;
-    fn apply_sleep(&self, op: &Op, console: Console, left: u8, right: u8) -> Result<bool, Error>;
+    /// The one hid-lenovo-go configuration interface of this console's controllers.
+    fn imu_device(&self, root: &Root, console: Console) -> Result<PathBuf, Error>;
+    /// Read an attribute below that device. A pad's own attribute is one command to the pad.
+    fn read_attr(&self, device: &Path, name: &str) -> Result<String, Error>;
+    fn write_attr(&self, device: &Path, name: &str, value: &str) -> Result<(), Error>;
+    /// Whether it may be written; `Err` when it is no plain file of that device. Sends nothing to the pads.
+    fn attr_writable(&self, device: &Path, name: &str) -> Result<bool, Error>;
     fn sample_battery(
         &self,
         root: &Root,
@@ -293,89 +264,6 @@ fn find_imu_device(root: &Root, console: Console) -> Result<PathBuf, Error> {
     }
 }
 
-fn read_bool_once(device: &Path, side: &str) -> Result<bool, Error> {
-    let attr = device
-        .join(format!("{side}_handle"))
-        .join("imu_bypass_enabled");
-    match read_attr(&attr, device)?.as_str() {
-        "true" => Ok(true),
-        "false" => Ok(false),
-        _ => Err(imu_err(format!(
-            "The {side} controller returned an invalid IMU bypass state."
-        ))),
-    }
-}
-
-fn read_bool_settled(op: &Op, device: &Path, side: &str) -> Result<bool, Error> {
-    settled_read(op, || read_bool_once(device, side))?.ok_or_else(|| {
-        imu_err(format!(
-            "The {side} controller IMU bypass reading did not settle."
-        ))
-    })
-}
-
-fn read_pair_settled(op: &Op, device: &Path) -> Result<ImuPair, Error> {
-    let left = read_bool_settled(op, device, "left")?;
-    let right = read_bool_settled(op, device, "right")?;
-    Ok(ImuPair { left, right })
-}
-
-fn discover_imu_device(op: &Op, console: Console) -> Result<(PathBuf, ImuPair), Error> {
-    let device = find_imu_device(&op.env.root, console)?;
-    for side in ["left", "right"] {
-        let attr = device
-            .join(format!("{side}_handle"))
-            .join("imu_bypass_enabled");
-        let idx = device
-            .join(format!("{side}_handle"))
-            .join("imu_bypass_enabled_index");
-        let opts_raw = read_attr(&idx, &device)?;
-        let opts: Vec<&str> = opts_raw.split_whitespace().collect();
-        let has_tf = opts.len() == 2 && opts.contains(&"true") && opts.contains(&"false");
-        if !has_tf {
-            return Err(imu_err(format!(
-                "The {side} controller does not advertise the expected bypass values."
-            )));
-        }
-        let checked = check_regular(&attr, &device)?;
-        let meta = fs::metadata(&checked).map_err(|e| imu_err(shown(&e.into())))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            if meta.permissions().mode() & 0o222 == 0 {
-                return Err(imu_err(format!(
-                    "The {side} controller IMU bypass is read-only."
-                )));
-            }
-        }
-        #[cfg(not(unix))]
-        if meta.permissions().readonly() {
-            return Err(imu_err(format!(
-                "The {side} controller IMU bypass is read-only."
-            )));
-        }
-    }
-    let pair = read_pair_settled(op, &device)?;
-    Ok((device, pair))
-}
-
-fn read_sleep_once(device: &Path, side: &str) -> Result<u8, Error> {
-    let attr = device
-        .join(format!("{side}_handle"))
-        .join("auto_sleep_time");
-    let raw = read_attr(&attr, device)?;
-    if raw.is_empty() || raw.len() > 3 || !raw.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(imu_err(format!(
-            "The {side} controller returned an invalid sleep time."
-        )));
-    }
-    raw.parse::<u8>().map_err(|_| {
-        imu_err(format!(
-            "The {side} controller returned an invalid sleep time."
-        ))
-    })
-}
-
 #[cfg(unix)]
 struct HidrawReader {
     file: fs::File,
@@ -398,7 +286,7 @@ impl PacketReader for HidrawReader {
         }
         let mut buf = [0u8; 256];
         match self.file.read(&mut buf) {
-            Ok(0) => Err(ctl_err("The controller disconnected.")),
+            Ok(0) => Err(Error::new(DISCONNECTED, "The controller disconnected.").into_refusal()),
             Ok(n) => Ok(Some(buf[..n].to_vec())),
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
             Err(e) => Err(Error::from(e)),
@@ -511,8 +399,10 @@ impl ControllerHw for RealHw {
                 continue;
             }
             let pid_hex = format!("{pid:04x}");
-            // Bus-independent identity so USB bus/port re-enumeration never locks out gyro control.
-            let identity = format!("{vid:04x}:{pid_hex}:02");
+            // the USB interface: a pad that leaves or comes changes the receiver's PID, not this
+            let identity = device
+                .parent()
+                .map_or_else(String::new, |p| p.to_string_lossy().into_owned());
             let record = HidRecord {
                 path: format!("/dev/{name_str}"),
                 sysfs: device.to_string_lossy().into_owned(),
@@ -562,145 +452,30 @@ impl ControllerHw for RealHw {
         inputplumber::json_value(args)
     }
 
-    fn read_imu_status(&self, op: &Op, console: Console) -> ImuStatus {
-        let Ok(_held) = op.controller() else {
-            return ImuStatus::unavailable("Controller motion controls are paused.");
-        };
-        match discover_imu_device(op, console) {
-            Ok((device, pair)) => ImuStatus {
-                available: true,
-                actual: Some(pair),
-                identity: Some(device.to_string_lossy().into_owned()),
-                reason: String::new(),
-            },
-            Err(exc) => ImuStatus::unavailable(shown(&exc)),
-        }
+    fn imu_device(&self, root: &Root, console: Console) -> Result<PathBuf, Error> {
+        find_imu_device(root, console)
     }
 
-    fn apply_imu(
-        &self,
-        op: &Op,
-        console: Console,
-        expected: ImuPair,
-        desired: ImuPair,
-    ) -> Result<(), Error> {
-        let _held = op.controller()?;
-        let (device, current) = discover_imu_device(op, console)?;
-        if current != expected {
-            return Err(imu_err(
-                "IMU bypass changed before the operation; no setting was written.",
-            ));
-        }
-        let mut progress = expected;
-        let mut attempted: Vec<&'static str> = Vec::new();
-        let res: Result<(), Error> = (|| {
-            for side in ["left", "right"] {
-                if progress.get(side) == desired.get(side) {
-                    continue;
-                }
-                if read_pair_settled(op, &device)? != progress {
-                    return Err(imu_err(
-                        "IMU bypass changed externally during the operation.",
-                    ));
-                }
-                attempted.push(side);
-                let attr = device
-                    .join(format!("{side}_handle"))
-                    .join("imu_bypass_enabled");
-                let payload: &[u8] = if desired.get(side) {
-                    b"true\n"
-                } else {
-                    b"false\n"
-                };
-                write_attr(&attr, &device, payload)?;
-                if read_bool_settled(op, &device, side)? != desired.get(side) {
-                    return Err(imu_err(format!(
-                        "The {side} controller did not confirm its IMU bypass setting."
-                    )));
-                }
-                progress.set(side, desired.get(side));
-            }
-            if read_pair_settled(op, &device)? != desired {
-                return Err(imu_err(
-                    "The controllers did not confirm the complete IMU bypass setting.",
-                ));
-            }
-            Ok(())
-        })();
-        if let Err(exc) = res {
-            let mut failures = Vec::new();
-            for side in attempted.into_iter().rev() {
-                let rollback = op.rollback();
-                let rb: Result<(), Error> = (|| {
-                    let attr = device
-                        .join(format!("{side}_handle"))
-                        .join("imu_bypass_enabled");
-                    let exp = expected.get(side);
-                    if read_bool_settled(&rollback, &device, side)? != exp {
-                        let payload: &[u8] = if exp { b"true\n" } else { b"false\n" };
-                        write_attr(&attr, &device, payload)?;
-                    }
-                    if read_bool_settled(&rollback, &device, side)? != exp {
-                        return Err(imu_err("Original value was not confirmed."));
-                    }
-                    Ok(())
-                })();
-                if let Err(err) = rb {
-                    failures.push(format!("{side}: {}", shown(&err)));
-                }
-            }
-            let detail = if failures.is_empty() {
-                " Previous IMU values were restored.".to_owned()
-            } else {
-                format!(" Rollback failed: {}", failures.join("; "))
-            };
-            return Err(imu_err(format!(
-                "IMU bypass update failed: {}.{detail}",
-                shown(&exc)
-            )));
-        }
-        Ok(())
+    fn read_attr(&self, device: &Path, name: &str) -> Result<String, Error> {
+        read_attr(&device.join(name), device)
     }
 
-    fn sleep_supported(&self, root: &Root, console: Console) -> bool {
-        let Ok(device) = find_imu_device(root, console) else {
-            return false;
-        };
-        ["left", "right"].iter().all(|side| {
-            let attr = device
-                .join(format!("{side}_handle"))
-                .join("auto_sleep_time");
-            check_regular(&attr, &device).is_ok()
-        })
+    fn write_attr(&self, device: &Path, name: &str, value: &str) -> Result<(), Error> {
+        write_attr(&device.join(name), device, value.as_bytes())
     }
 
-    fn apply_sleep(&self, op: &Op, console: Console, left: u8, right: u8) -> Result<bool, Error> {
-        let device = {
-            let _held = op.controller()?;
-            find_imu_device(&op.env.root, console)?
-        };
-        let mut confirmed = true;
-        for (side, target) in [("left", left), ("right", right)] {
-            let _held = op.controller()?;
-            let current = settled_read(op, || read_sleep_once(&device, side))?;
-            if current == Some(target) {
-                continue;
-            }
-            if current.is_none() {
-                confirmed = false;
-                continue;
-            }
-            let attr = device
-                .join(format!("{side}_handle"))
-                .join("auto_sleep_time");
-            let payload = format!("{target}\n");
-            write_attr(&attr, &device, payload.as_bytes())?;
-            let after = settled_read(op, || read_sleep_once(&device, side))?;
-            if after != Some(target) {
-                confirmed = false;
-            }
+    fn attr_writable(&self, device: &Path, name: &str) -> Result<bool, Error> {
+        let checked = check_regular(&device.join(name), device)?;
+        let mode = fs::metadata(&checked)
+            .map_err(|e| imu_err(shown(&e.into())))?
+            .permissions();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            Ok(mode.mode() & 0o222 != 0)
         }
-        Ok(confirmed)
+        #[cfg(not(unix))]
+        Ok(!mode.readonly())
     }
 
     fn sample_battery(
@@ -719,7 +494,15 @@ impl ControllerHw for RealHw {
                 if remaining.is_zero() {
                     return Ok(None);
                 }
-                if let Some(pkt) = reader.read_packet(remaining)?
+                let packet = reader.read_packet(remaining).map_err(|e| match e.name() {
+                    DISCONNECTED => Error::new(
+                        DISCONNECTED,
+                        "The controller disconnected during the battery read.",
+                    )
+                    .into_refusal(),
+                    _ => e,
+                })?;
+                if let Some(pkt) = packet
                     && let Some(sample) = parse_physical_report(&pkt)
                 {
                     return Ok(Some(sample));

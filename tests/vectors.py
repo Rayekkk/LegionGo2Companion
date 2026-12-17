@@ -286,48 +286,136 @@ def display_pure():
     }
 
 
-def remap_pure():
+def remap_profiles():
     import support  # noqa: F401
     import remap_backend as r
 
-    sample_yaml = (
-        "version: 1\n"
-        "kind: DeviceProfile\n"
-        "name: Legion Go 2\n"
-        "mapping:\n"
-        "  - name: Desktop\n"
-        "    source_event:\n"
-        "      gamepad:\n"
-        "        button: Keyboard\n"
-        "    target_events:\n"
-        "      - gamepad:\n"
-        "          button: Guide\n"
-    )
-    return {
-        "profile_name": r._profile_name(sample_yaml),
-        "valid_profile": r._valid_profile(sample_yaml),
-        "invalid_profile": r._valid_profile("just: text\n"),
-        "expected_steam": r._expected_mapping({}, "desktop", "steam"),
-        "expected_screenshot": r._expected_mapping({}, "page", "screenshot"),
-    }
+    head = "version: 1\nkind: DeviceProfile\nname: Custom\ndescription: keep this\nmapping:\n"
+    other = ("- name: Other\n  source_event:\n    gamepad:\n      button: LeftPaddle1\n"
+             "  target_events:\n  - keyboard: KeyF7\n")
+    desktop = r._render_mapping("desktop", "keyboard").replace("Companion Desktop", "Keyboard")
+    page = r._render_mapping("page", "screenshot").replace("Companion Page", "'QAM 2'")
+    chord = desktop.replace("  target_events:\n", "  target_events:\n  - gamepad:\n      axis: LeftStick\n")
+    profiles = [head + desktop + page + other, head + other + page, head + other, head + chord + page,
+                head + desktop + desktop + page, head.replace("mapping:", "mapping: []"),
+                head.replace("mapping:", "mapping: [ ]") + other, head, head + "# note\n" + desktop,
+                head + "".join("  " + line for line in desktop.splitlines(True)),  # an indented list
+                (head + desktop + page).rstrip("\n"), head.replace("name: Custom\n", "") + desktop,
+                head.replace("Custom", "'Cus tom'") + page, head + "mapping:\n" + desktop,
+                "just: text\n", "", "version: 2\nkind: DeviceProfile\nmapping:\n"]
+    for name in ("name: |\n  User\n  Profile\n", "name: >-\n  User\n  Profile\n", 'name: "User:\\nProfile"\n',
+                 'name: "User\n  Profile"\n'):
+        profiles.append(head.replace("name: Custom\n", name) + desktop + page)
+
+    def answer(call, *args):
+        try:
+            return {"ok": call(*args)}
+        except Exception as exc:
+            return {"error": str(exc)}
+
+    cases = []
+    for profile in profiles:
+        case = {"profile": profile, "valid": r._valid_profile(profile), "name": r._profile_name(profile),
+                "blocks": answer(lambda: list(r._mapping_blocks(profile))), "built": []}
+        if "ok" in case["blocks"]:
+            case["sources"] = [r._source_for_block(b) for b in case["blocks"]["ok"][1]]
+            case["events"] = [r._events_for_block(b) for b in case["blocks"]["ok"][1]]
+        for actions in (("default", "default"), ("f12", "disabled"), ("default", "right_click")):
+            state = {**r.DEFAULT_STATE, "enabled": True, "baseline_profile": profile,
+                     "desktop_action": actions[0], "page_action": actions[1]}
+            built = answer(r._build_profile, profile, state)
+            matches = r._profile_matches(built["ok"], state) if "ok" in built else None
+            case["built"].append({"actions": actions, "built": built, "matches": matches})
+        cases.append(case)
+    return cases
 
 
-def controller_pure():
+def remap_actions():
+    import support  # noqa: F401
+    import remap_backend as r
+
+    return [{"button": button, "action": action, "label": label, "mapping": r._render_mapping(button, action),
+             "events": r._events_for_block(r._render_mapping(button, action))}
+            for button in r.BUTTON_SOURCES for action, label in r.ACTION_LABELS.items()]
+
+
+def controller_packets():
+    import random
+
     import support  # noqa: F401
     import controller_backend as c
 
-    phys_ok = bytes([0x01] * 64)
-    virt_ok = bytes([0x02] * 32)
-    return {
-        "desired_filters": {
-            src: sorted(c._desired_filters(src))
-            for src in ("combined", "left", "right")
-        },
-        "physical_empty": c.parse_physical_report(b""),
-        "physical_sample": c.parse_physical_report(phys_ok),
-        "virtual_empty": c.parse_virtual_report(b""),
-        "virtual_sample": c.parse_virtual_report(virt_ok),
-    }
+    rng = random.Random(250)
+    physical = []
+    for size in (64, 60):
+        for _ in range(6):
+            packet = bytearray(rng.randbytes(size))
+            packet[:3] = b"\x04\x3c\x74"
+            packet[5], packet[7] = rng.randrange(0, 140), rng.randrange(0, 140)
+            packet[9], packet[12], packet[13] = rng.randrange(5), rng.randrange(5), rng.randrange(5)
+            packet[26], packet[28] = rng.randrange(5), rng.randrange(5)
+            physical.append(packet)
+    untouched = bytearray(physical[0])
+    untouched[26:30] = bytes(4)
+    virtual = []
+    for n in range(6):
+        packet = bytearray(rng.randbytes(64))
+        packet[:4] = b"\x01\x00\x09\x40"
+        packet[10] = 0x10 * (n % 2)
+        virtual.append(packet)
+    edge = bytearray(virtual[1])
+    edge[20:24] = b"\x00\x80\x00\x80"
+    bad = [b"", physical[0][:59], physical[0] + b"\0", virtual[0][:63], bytes(64)]
+    return [{"packet": bytes(p).hex(), "physical": c.parse_physical_report(bytes(p)),
+             "virtual": c.parse_virtual_report(bytes(p))}
+            for p in [*physical, untouched, *virtual, edge, *bad]]
+
+
+def controller_filters():
+    import support  # noqa: F401
+    import controller_backend as c
+
+    node = "hidraw://hidraw0"
+    cases = []
+    for source in ("system", "combined", "left", "right"):
+        desired = sorted(c._desired_filters(source)) if source != "system" else []
+        for filters in ({}, {node: []}, {node: [*reversed(desired), "Gamepad:Button:South", *desired[:1]]},
+                        {"other": desired}):
+            cases.append({"source": source, "desired": desired, "filters": filters,
+                          "imu": sorted(c._imu_values(c._filter_map(filters), node))})
+    return cases
+
+
+def controller_states():
+    import support  # noqa: F401
+    import controller_backend as c
+
+    left = sorted(c._desired_filters("left"))
+    owner = {"identity": "/sys/devices/usb3/3-1/3-1:1.2", "baseline": [], "applied": left, "previous": left,
+             "pending": False, "imu_baseline": {"left": False, "right": False},
+             "imu_applied": {"left": True, "right": False}, "imu_previous": {"left": True, "right": False}}
+    release = {**owner, "applied": [], "pending": True, "release_pending": True, "resume_owner": owner}
+    owners = [owner, release, None, [], {},
+              {**owner, "identity": ""}, {**owner, "identity": 1}, {**owner, "identity": "x" * 4096},
+              {**owner, "identity": "x" * 4097}, {**owner, "pending": 1}, {**owner, "release_pending": False},
+              {**owner, "release_pending": "no"}, {**owner, "baseline": ["Gyroscope:Up"]},
+              {**owner, "applied": None}, {**owner, "previous": [1]}, {**owner, "imu_applied": {"left": True}},
+              {**owner, "imu_previous": {"left": True, "right": 0}},
+              {**owner, "imu_baseline": {"left": True, "right": True, "up": True}},
+              {**release, "resume_owner": None}, {**release, "resume_owner": release},
+              {**release, "resume_owner": {**owner, "identity": "/sys/other"}}]
+    raws = [None, [], "x", {}, {"gyro_source": "left"}, {"gyro_source": 1, "ownership": owner},
+            *({"gyro_source": source, "ownership": o} for source in ("left", "system", "up") for o in owners)]
+    cases = []
+    for raw in raws:
+        class Store:
+            recovery_error = ""
+
+            def getSetting(self, key, default=None, raw=raw):
+                return raw
+        c.settings = Store()
+        cases.append({"raw": raw, "state": c._state()})
+    return cases
 
 
 def tdp_pure():
@@ -388,7 +476,9 @@ def main(reference):
     vectors = {"app_ids": app_ids(), "safe_texts": safe_texts(), "predecessors": predecessors(),
                "owners": owners(), "battery_modes": battery_modes(), "battery_states": battery_states(),
                "rgb_pure": rgb_pure(), "vibe_pure": vibe_pure(), "display_pure": display_pure(),
-               "remap_pure": remap_pure(), "controller_pure": controller_pure(),
+               "remap_profiles": remap_profiles(), "remap_actions": remap_actions(),
+               "controller_packets": controller_packets(),
+               "controller_filters": controller_filters(), "controller_states": controller_states(),
                "tdp_pure": tdp_pure(), "wifi_pure": wifi_pure()}
     target = Path(__file__).resolve().parents[1] / "backend/src/testdata/vectors.json"
     target.write_text(json.dumps(vectors, indent=1) + "\n", encoding="utf-8", newline="\n")
