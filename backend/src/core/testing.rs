@@ -68,9 +68,28 @@ impl Drop for Scratch {
     }
 }
 
+/// Who owns the test's home folder: never root, as on a console.
+#[cfg(unix)]
+fn home_owner(home: &std::path::Path) -> (u32, u32) {
+    let me = nix::unistd::geteuid();
+    if me.is_root() {
+        std::os::unix::fs::chown(home, Some(1000), Some(1000)).unwrap();
+        return (1000, 1000);
+    }
+    (me.as_raw(), nix::unistd::getegid().as_raw())
+}
+
+#[cfg(not(unix))]
+fn home_owner(_home: &std::path::Path) -> (u32, u32) {
+    (1000, 1000)
+}
+
 /// An [`Env`] over `root` with a fake clock; [`Diag::records`] has what was logged.
 pub fn env(root: &Scratch) -> Env {
     let clock = Clock::fake();
+    let home = root.0.join("home/deck");
+    std::fs::create_dir_all(&home).unwrap();
+    let (uid, gid) = home_owner(&home);
     Env {
         diag: Diag::new(&root.root(), &clock),
         root: root.root(),
@@ -80,9 +99,9 @@ pub fn env(root: &Scratch) -> Env {
         version: "3.0.0".into(),
         account: Some(Account {
             name: "deck".into(),
-            home: root.0.join("home/deck"),
-            uid: 1000,
-            gid: 1000,
+            home,
+            uid,
+            gid,
         }),
         emit: Arc::new(|_, _| {}),
         power_preset: Arc::default(),

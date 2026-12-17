@@ -485,6 +485,84 @@ def wifi_pure():
     }
 
 
+def report_scrub():
+    import device_report
+    mac = "a0:b1:C2:d3:e4:f5"
+    cases = [("plain text\nmore", "deck"), (f"a 00-11-22-33-44-55 b {mac}", "deck"), (f"x{mac} f{mac} {mac}0 {mac}:66", "deck"),
+             (f"{mac}{mac} 00:11-22:33-44:55", "deck"), ("Serial: X\nbssid x\nmy UUID\nassets\nSSID=Home", "deck"),
+             ("keep /home/deck/x\n/home/other\n/home//x /home/a b", "deck"), ("deck's deckdeck steamdeck deck_1 (deck) deck", "deck"),
+             ("a.b axb a.b", "a.b"), ("zażółć zażółć1 xzażółć", "zażółć"), ("deck stays", ""), ("a\r\nb\x0bc\x85d\u2028e\n\n", "a")]
+    return [{"text": text, "user": user, "out": device_report.scrub(text, user)} for text, user in cases]
+
+
+def report_edid():
+    import device_report
+    from test_device_report import edid
+    good = edid()
+    name = lambda text: good[:72] + b"\x00\x00\x00\xfc\x00" + text + good[90:]
+    samples = [good, good + bytes(384), good[:127], b"", b"\x01" + good[1:], good[:72] + bytes(18) + good[90:],
+               name(b"  a\xe9b \x00\n     "), name(b"thirteen char"), name(b"\n" + b" " * 12),
+               good[:8] + b"\xff\xff\xfe\xff" + good[12:]]
+
+    def identity(data):
+        try:
+            return device_report._edid_identity(data)
+        except device_report._Unavailable:
+            return None
+    return [{"edid": data.hex(), "identity": identity(data)} for data in samples]
+
+
+def report_ec():
+    import device_report
+    import support
+    from test_device_report import EC_FIELDS, two_regions
+    base = 0xFE0B0300
+    table = support.power_led_dsdt
+    samples = [table(base=base, fields=EC_FIELDS), table(), table(base=base, region=b"ECMM", fields=support.GO1_POWER_LED_FIELDS),
+               table(region=b"XRAM"), table(space=3), table(base=base, length=0x400), table(base=base, length=0x21),
+               table(base=base, fields=[(b"\x02xyz", 8)]), support.path_field(table(base=base), b"\\"),
+               support.path_field(table(base=base), b"^"), support.path_field(table(base=base), b"\x2eEC0_"),
+               support.path_field(table(base=base), b"\\\x2f\x03_SB_EC0_"),
+               table(base=base, fields=[(b"SNUM", 4), (b"ABCD", 8), (b"USER", 5), (b"XUID", 1), (b"WIDE", 33), (b"LONG", 32)]),
+               two_regions(table(base=base), table(region=b"SMA2", base=base + 0x200, length=0x80)),
+               two_regions(table(base=base), table(region=b"EFAN", base=base + 0x1000, length=0x80)),
+               two_regions(table(base=base), table(region=b"ECMM", base=base))]
+    device_report._read_physical = lambda _base, length: bytes(i * 7 + 1 & 0xFF for i in range(length))
+    return [{"dsdt": data.hex(), "regions": [
+        {"name": name.decode(), "base": at, "length": length, "dump": device_report._ec_dump(data, name, at, length)}
+        for name, at, length in device_report._ec_regions(data)]} for data in samples]
+
+
+def report_ports():
+    from fan_guardian import ec_port_claims
+    texts = ["0000-0cf7 : PCI Bus 0000:00\n  0000-0000 : EC data\n", "0040-0043 : timer0\n004e-004f : legion_ec\n",
+             "004f-0060 : a : b\n0000-004e : c\n004e : d\nx-y : e\n\n0050-0060 : f"]
+    return [{"ioports": text, "claims": ec_port_claims(text)} for text in texts]
+
+
+def log_events():
+    from diagnostics_reader import normalize_event
+    good = {"time": "2026-12-15T12:00:00.123+00:00", "level": "error", "component": "wifi", "event": "failed"}
+    changes = [{}, {"time": "2026-12-15T12:00:00Z"}, {"time": "2026-12-15T12:00:00+02:00"}, {"time": "2026-12-31T23:30:00.5-01:30"},
+               {"time": "2026-12-15T12:00:00.123456+00:00"}, {"time": "2026-12-15T12:00:00"}, {"time": "2026-02-30T12:00:00Z"},
+               {"time": "x" * 49}, {"time": "2026-12-15T12:00:00\u017b"}, {"time": 5}, {"time": "0001-01-01T00:00:00+01:00"},
+               {"level": "fatal"}, {"level": 1}, {"component": "a b"}, {"component": "a" * 81}, {"event": ""}, {"event": None},
+               {"pid": 12, "suppressed": 3, "session": "abc", "operation_id": "x y"},
+               {"pid": -1, "suppressed": True, "session": "a" * 80, "operation_id": 4}, {"pid": 2 ** 63, "truncated": 1},
+               {"truncated": True, "context": {}},
+               {"context": {"reason": "password=hunter2\nnext", "unknown": 1, "count": 3, "enabled": True, "ec": None,
+                            "duration_ms": 1.5, "bytes": 2 ** 63, "modules": ["tdp"], "status": "a" * 300}},
+               {"context": []}, {"error": {}}, {"error": "text"}, {"error": {"type": "a b", "errno": "5"}},
+               {"error": {"type": "OSError", "errno": 13, "message": "open /home/deck/x failed", "more": 1}},
+               {"error": {"type": "E", "message": "m" * 200, "errno": True,
+                          "frames": [{"file": f"f{i}.py", "function": "run", "line": i} for i in range(12)]
+                          + [{"file": "/home/deck/a.py", "function": "x", "line": 1}, {"file": "a.py", "function": "<module>", "line": 2}, 5],
+                          "causes": [{"type": "A", "errno": 2, "message": "x"}, {"errno": 1}, {"type": "B", "errno": None}, {"type": "C"}]}}]
+    records = [({**good, **change}, "backend") for change in changes]
+    records += [(good, "fan"), (good, "kernel"), ([], "backend"), (None, "wifi"), ({}, "firmware")]
+    return [{"raw": raw, "source": source, "event": normalize_event(raw, source)} for raw, source in records]
+
+
 def main(reference):
     sys.dont_write_bytecode = True
     sys.path[:0] = [str(Path(reference, folder).resolve()) for folder in (".", "tests")]
@@ -494,7 +572,9 @@ def main(reference):
                "remap_profiles": remap_profiles(), "remap_actions": remap_actions(),
                "controller_packets": controller_packets(),
                "controller_filters": controller_filters(), "controller_states": controller_states(),
-               "tdp_pure": tdp_pure(), "wifi_pure": wifi_pure()}
+               "tdp_pure": tdp_pure(), "wifi_pure": wifi_pure(),
+               "report_scrub": report_scrub(), "report_edid": report_edid(), "report_ec": report_ec(),
+               "report_ports": report_ports(), "log_events": log_events()}
     target = Path(__file__).resolve().parents[1] / "backend/src/testdata/vectors.json"
     target.write_text(json.dumps(vectors, indent=1) + "\n", encoding="utf-8", newline="\n")
 

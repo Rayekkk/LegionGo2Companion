@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, TryLockError};
 use std::time::Duration;
 
 use dk::Error;
@@ -109,14 +109,26 @@ impl RaplTracker {
 
 pub(crate) struct RealHw {
     cpu: RealCpuIo,
-    ryzenadj_lock: Mutex<()>,
+    ryzenadj_lock: &'static Mutex<()>,
+}
+
+/// One RyzenAdj at a time in the whole process: each sends requests to the SMU.
+static RYZENADJ: Mutex<()> = Mutex::new(());
+
+/// RyzenAdj's lock when it is free, for the device report: that never delays TDP.
+pub(crate) fn ryzenadj_if_free() -> Option<MutexGuard<'static, ()>> {
+    match RYZENADJ.try_lock() {
+        Ok(held) => Some(held),
+        Err(TryLockError::Poisoned(e)) => Some(e.into_inner()),
+        Err(TryLockError::WouldBlock) => None,
+    }
 }
 
 impl RealHw {
     pub(crate) fn new() -> Self {
         Self {
             cpu: RealCpuIo,
-            ryzenadj_lock: Mutex::new(()),
+            ryzenadj_lock: &RYZENADJ,
         }
     }
 }

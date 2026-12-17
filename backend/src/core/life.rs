@@ -204,6 +204,8 @@ pub struct Core {
     retrying_band: Cell<bool>,
     /// Until when the panel and the Desktop app said they are open.
     open_until: Cell<[Option<Instant>; 2]>,
+    /// The running game as the panel reported it to TDP, and when.
+    game: RefCell<(String, Option<std::time::Duration>)>,
     jobs: Cell<usize>,
     job_ended: Notify,
     /// The plugin's own updates.
@@ -263,6 +265,7 @@ impl Core {
             stop_by: Cell::default(),
             retrying_band: Cell::default(),
             open_until: Cell::default(),
+            game: RefCell::default(),
             jobs: Cell::default(),
             job_ended: Notify::default(),
             updates: Updates::new(&env),
@@ -284,6 +287,12 @@ impl Core {
     /// The module, for the parts of the program that use it directly (the report, the Desktop app's context).
     pub fn module(&self, name: Name) -> Rc<dyn Module> {
         self.slot(name).module.clone()
+    }
+
+    /// The running game as the panel says, "" for none; `None` when it does not say: ask `active_app::scan`.
+    pub fn reported_game(&self) -> Option<String> {
+        let (app, at) = &*self.game.borrow();
+        super::active_app::reported(app, *at, self.env.clock.now())
     }
 
     /// The console, once it is known.

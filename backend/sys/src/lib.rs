@@ -19,6 +19,27 @@ pub fn read_mmio_u8(dev_mem: &Path, address: u64) -> io::Result<u8> {
     })
 }
 
+/// Read `length` bytes at physical `base`, one byte at a time, through one read-only mapping of `dev_mem`
+/// (`/dev/mem`, `O_SYNC`, `PROT_READ`). Refused unless they are at most 4 KiB within one page.
+#[cfg(unix)]
+pub fn read_mmio(dev_mem: &Path, base: u64, length: usize) -> io::Result<Vec<u8>> {
+    const PAGE: u64 = 4096;
+    let end = (base % PAGE).checked_add(length as u64);
+    if length == 0 || end.is_none_or(|end| end > PAGE) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let last = base + (length as u64 - 1);
+    map_mmio(dev_mem, last, false, |ptr| {
+        let byte = |back: usize| {
+            // SAFETY: `ptr` is the byte at `last`; `map_mmio` mapped everything from the start of its page, and
+            // `back < length` bytes before it are still in that page (checked above). It unmaps only after this
+            // closure returns. Volatile reads are required for MMIO registers.
+            unsafe { ptr.sub(back).read_volatile() }
+        };
+        (0..length).rev().map(byte).collect()
+    })
+}
+
 /// Read-modify-write a single bit (`mask`) at physical `address` through `dev_mem` (`/dev/mem`, `O_SYNC`).
 ///
 /// Clears the bit when `clear_bit` is true, sets it otherwise. Returns `Ok(true)` if readback
@@ -114,6 +135,15 @@ fn map_mmio<T>(
 /// Unavailable on non-Unix platforms.
 #[cfg(not(unix))]
 pub fn read_mmio_u8(_dev_mem: &Path, _address: u64) -> io::Result<u8> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "MMIO is only supported on Linux",
+    ))
+}
+
+/// Unavailable on non-Unix platforms.
+#[cfg(not(unix))]
+pub fn read_mmio(_dev_mem: &Path, _base: u64, _length: usize) -> io::Result<Vec<u8>> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "MMIO is only supported on Linux",
@@ -287,7 +317,7 @@ pub fn evdev_play_rumble(
 mod tests {
     use super::*;
     use std::fs::File;
-    use std::os::unix::fs::FileExt;
+    use std::os::unix::fs::{FileExt, PermissionsExt};
     use std::path::PathBuf;
 
     /// A sparse file in the place of /dev/mem, removed afterwards.
@@ -348,5 +378,28 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_block_is_read_in_order_within_one_page_and_never_written() {
+        let path = std::env::temp_dir().join(format!("legion-sys-{}", std::process::id()));
+        let memory: Vec<u8> = (0..0x3000u32).map(|i| (i * 7 + i / 256) as u8).collect();
+        std::fs::write(&path, &memory).unwrap();
+        // opening it for writing would fail (unless root)
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o400)).unwrap();
+        assert_eq!(
+            read_mmio(&path, 0x2300, 0xFF).unwrap(),
+            memory[0x2300..0x23FF]
+        );
+        assert_eq!(
+            read_mmio(&path, 0x1000, 0x1000).unwrap(),
+            memory[0x1000..0x2000]
+        );
+        for (base, length) in [(0x2300, 0), (0x2F80, 0x81), (0x1000, 0x1001), (u64::MAX, 2)] {
+            let refused = read_mmio(&path, base, length).unwrap_err();
+            assert_eq!(refused.kind(), io::ErrorKind::InvalidInput);
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), memory);
+        std::fs::remove_file(&path).unwrap();
     }
 }

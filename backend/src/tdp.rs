@@ -4,7 +4,7 @@
 //! Power limits (firmware attributes, RyzenAdj), CPU boost and energy preference, game profiles.
 
 mod cpu;
-mod hw;
+pub(crate) mod hw;
 mod presets;
 #[cfg(test)]
 mod tests;

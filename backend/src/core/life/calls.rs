@@ -17,6 +17,7 @@ use dk::{Error, Value, json};
 use tokio::time::Instant;
 
 use super::{Choice, Core};
+use crate::core::active_app::app_id_or_none;
 use crate::core::work::{Kind, PAUSED, PAUSED_TEXT, STOPPED};
 use crate::core::{Name, not_implemented};
 use crate::diag::{Diag, Event, Key};
@@ -154,8 +155,15 @@ impl Core {
             }
             _ => {}
         }
+        let game = match rpc {
+            "set_active_app" => args.first().and_then(app_id_or_none),
+            _ => None,
+        };
         let op = self.op(runs_in, Kind::Work).with_diag(diag);
         let answer = slot.module.call(op, rpc, args).await?;
+        if let Some(game) = game {
+            *self.game.borrow_mut() = (game, Some(self.env.clock.now()));
+        }
         if rpc == "wifi_set_band_policy"
             && answer.get("ok") == Some(&json!(true))
             && slot.choice().update

@@ -25,7 +25,7 @@ use tokio::sync::Notify;
 
 use crate::core::{Core, Env, Source};
 use crate::diag::shown;
-use crate::report::logs::{MAX_EVENTS, read_events};
+use crate::report::logs::read_events;
 use crate::rpcs::{self, Table};
 use install::{APP_ID, DesktopInstall};
 
@@ -515,7 +515,7 @@ async fn dispatch(
 ) -> Result<Value, String> {
     if method == "desktop_get_logs" && args.is_empty() {
         let log_dir = core.env.root.path("var/log/legiongo2companion");
-        let snap = dk::blocking(move || Ok(read_events(&log_dir, MAX_EVENTS).to_json()))
+        let snap = dk::blocking(move || Ok(read_events(&log_dir).to_json()))
             .await
             .map_err(|e| shown(&e))?;
         return Ok(snap);

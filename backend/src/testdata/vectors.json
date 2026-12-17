@@ -8295,5 +8295,1096 @@
     "out": null
    }
   ]
- }
+ },
+ "report_scrub": [
+  {
+   "text": "plain text\nmore",
+   "user": "deck",
+   "out": "plain text\nmore\n"
+  },
+  {
+   "text": "a 00-11-22-33-44-55 b a0:b1:C2:d3:e4:f5",
+   "user": "deck",
+   "out": "a <removed> b <removed>\n"
+  },
+  {
+   "text": "xa0:b1:C2:d3:e4:f5 fa0:b1:C2:d3:e4:f5 a0:b1:C2:d3:e4:f50 a0:b1:C2:d3:e4:f5:66",
+   "user": "deck",
+   "out": "x<removed> fa0:b1:C2:d3:e4:f5 a0:b1:C2:d3:e4:f50 <removed>:66\n"
+  },
+  {
+   "text": "a0:b1:C2:d3:e4:f5a0:b1:C2:d3:e4:f5 00:11-22:33-44:55",
+   "user": "deck",
+   "out": "a0:b1:C2:d3:e4:f5a0:b1:C2:d3:e4:f5 <removed>\n"
+  },
+  {
+   "text": "Serial: X\nbssid x\nmy UUID\nassets\nSSID=Home",
+   "user": "deck",
+   "out": "<removed>\n<removed>\n<removed>\n<removed>\n<removed>\n"
+  },
+  {
+   "text": "keep /home/deck/x\n/home/other\n/home//x /home/a b",
+   "user": "deck",
+   "out": "keep /home/<user>/x\n/home/<user>\n/home//x /home/<user> b\n"
+  },
+  {
+   "text": "deck's deckdeck steamdeck deck_1 (deck) deck",
+   "user": "deck",
+   "out": "<removed>'s deckdeck steamdeck deck_1 (<removed>) <removed>\n"
+  },
+  {
+   "text": "a.b axb a.b",
+   "user": "a.b",
+   "out": "<removed> axb <removed>\n"
+  },
+  {
+   "text": "za\u017c\u00f3\u0142\u0107 za\u017c\u00f3\u0142\u01071 xza\u017c\u00f3\u0142\u0107",
+   "user": "za\u017c\u00f3\u0142\u0107",
+   "out": "<removed> za\u017c\u00f3\u0142\u01071 xza\u017c\u00f3\u0142\u0107\n"
+  },
+  {
+   "text": "deck stays",
+   "user": "",
+   "out": "deck stays\n"
+  },
+  {
+   "text": "a\r\nb\u000bc\u0085d\u2028e\n\n",
+   "user": "a",
+   "out": "<removed>\nb\nc\nd\ne\n\n"
+  }
+ ],
+ "report_edid": [
+  {
+   "edid": "00ffffffffffff0030ae3b8a123456780000000000000000000000000000000000000000000000000000000000000000000000000000000000ff0050414e454c534e310a20202020000000fc004c474f32204f4c45440a2020200000000000000000000000000000000000000000000000000000000000000000000000000000",
+   "identity": "manufacturer=LEN product=0x8A3B name=LGO2 OLED"
+  },
+  {
+   "edid": "00ffffffffffff0030ae3b8a123456780000000000000000000000000000000000000000000000000000000000000000000000000000000000ff0050414e454c534e310a20202020000000fc004c474f32204f4c45440a2020200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+   "identity": "manufacturer=LEN product=0x8A3B name=LGO2 OLED"
+  },
+  {
+   "edid": "00ffffffffffff0030ae3b8a123456780000000000000000000000000000000000000000000000000000000000000000000000000000000000ff0050414e454c534e310a20202020000000fc004c474f32204f4c45440a20202000000000000000000000000000000000000000000000000000000000000000000000000000",
+   "identity": null
+  },
+  {
+   "edid": "",
+   "identity": null
+  },
+  {
+   "edid": "01ffffffffffff0030ae3b8a123456780000000000000000000000000000000000000000000000000000000000000000000000000000000000ff0050414e454c534e310a20202020000000fc004c474f32204f4c45440a2020200000000000000000000000000000000000000000000000000000000000000000000000000000",
+   "identity": null
+  },
+  {
+   "edid": "00ffffffffffff0030ae3b8a123456780000000000000000000000000000000000000000000000000000000000000000000000000000000000ff0050414e454c534e310a202020200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+   "identity": "manufacturer=LEN product=0x8A3B name=not reported"
+  },
+  {
+   "edid": "00ffffffffffff0030ae3b8a123456780000000000000000000000000000000000000000000000000000000000000000000000000000000000ff0050414e454c534e310a20202020000000fc00202061e96220000a20202020200000000000000000000000000000000000000000000000000000000000000000000000000000",
+   "identity": "manufacturer=LEN product=0x8A3B name=a\ufffdb \u0000"
+  },
+  {
+   "edid": "00ffffffffffff0030ae3b8a123456780000000000000000000000000000000000000000000000000000000000000000000000000000000000ff0050414e454c534e310a20202020000000fc00746869727465656e20636861720000000000000000000000000000000000000000000000000000000000000000000000000000",
+   "identity": "manufacturer=LEN product=0x8A3B name=thirteen char"
+  },
+  {
+   "edid": "00ffffffffffff0030ae3b8a123456780000000000000000000000000000000000000000000000000000000000000000000000000000000000ff0050414e454c534e310a20202020000000fc000a2020202020202020202020200000000000000000000000000000000000000000000000000000000000000000000000000000",
+   "identity": "manufacturer=LEN product=0x8A3B name=not reported"
+  },
+  {
+   "edid": "00ffffffffffff00fffffeff123456780000000000000000000000000000000000000000000000000000000000000000000000000000000000ff0050414e454c534e310a20202020000000fc004c474f32204f4c45440a2020200000000000000000000000000000000000000000000000000000000000000000000000000000",
+   "identity": "manufacturer=___ product=0xFFFE name=LGO2 OLED"
+  }
+ ],
+ "report_ec": [
+  {
+   "dsdt": "445344546a000000000000000000000000000000000000000000000000000000000000005b8110474e5653014c50424c084c454450085b804552414d000c00030bfe0bff005b81234552414d1145434d56080030544350550800400c534d444140100040214254534e10",
+   "regions": [
+    {
+     "name": "ERAM",
+     "base": 4262134528,
+     "length": 255,
+     "dump": [
+      "ERAM base=0xFE0B0300 length=0xFF; blanked (--): BTSN SMDA",
+      "  ERAM+00: 01 08 0F 16 1D 24 2B 32 39 40 47 4E 55 5C 63 6A",
+      "  ERAM+10: 71 78 7F 86 8D 94 9B A2 A9 B0 B7 BE C5 CC D3 DA",
+      "  ERAM+20: -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- --",
+      "  ERAM+30: -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- --",
+      "  ERAM+40: C1 C8 CF D6 DD E4 EB F2 F9 00 07 0E 15 1C 23 2A",
+      "  ERAM+50: 31 38 3F 46 4D 54 5B 62 69 70 77 7E 85 8C 93 9A",
+      "  ERAM+60: A1 A8 AF B6 BD C4 CB D2 D9 E0 E7 EE F5 FC 03 0A",
+      "  ERAM+70: 11 18 1F 26 2D 34 3B 42 49 50 57 5E 65 6C 73 7A",
+      "  ERAM+80: 81 88 -- -- 9D A4 AB B2 B9 C0 C7 CE D5 DC E3 EA",
+      "  ERAM+90: F1 F8 FF 06 0D 14 1B 22 29 30 37 3E 45 4C 53 5A",
+      "  ERAM+A0: 61 68 6F 76 7D 84 8B 92 99 A0 A7 AE B5 BC C3 CA",
+      "  ERAM+B0: D1 D8 DF E6 ED F4 FB 02 09 10 17 1E 25 2C 33 3A",
+      "  ERAM+C0: 41 48 4F 56 5D 64 6B 72 79 80 87 8E 95 9C A3 AA",
+      "  ERAM+D0: B1 B8 BF C6 CD D4 DB E2 E9 F0 F7 FE 05 0C 13 1A",
+      "  ERAM+E0: 21 28 2F 36 3D 44 4B 52 59 60 67 6E 75 7C 83 8A",
+      "  ERAM+F0: 91 98 9F A6 AD B4 BB C2 C9 D0 D7 DE E5 EC F3"
+     ]
+    }
+   ]
+  },
+  {
+   "dsdt": "4453445478000000000000000000000000000000000000000000000000000000000000005b8110474e5653014c50424c084c454450085b804552414d000c0023ecfe0bff005b81314552414d110040084c535445014c49443201454b5453014449535601534d41460153345246014c50424c014f53525401",
+   "regions": [
+    {
+     "name": "ERAM",
+     "base": 4276888320,
+     "length": 255,
+     "dump": [
+      "ERAM base=0xFEEC2300 length=0xFF; blanked (--): none",
+      "  ERAM+00: 01 08 0F 16 1D 24 2B 32 39 40 47 4E 55 5C 63 6A",
+      "  ERAM+10: 71 78 7F 86 8D 94 9B A2 A9 B0 B7 BE C5 CC D3 DA",
+      "  ERAM+20: E1 E8 EF F6 FD 04 0B 12 19 20 27 2E 35 3C 43 4A",
+      "  ERAM+30: 51 58 5F 66 6D 74 7B 82 89 90 97 9E A5 AC B3 BA",
+      "  ERAM+40: C1 C8 CF D6 DD E4 EB F2 F9 00 07 0E 15 1C 23 2A",
+      "  ERAM+50: 31 38 3F 46 4D 54 5B 62 69 70 77 7E 85 8C 93 9A",
+      "  ERAM+60: A1 A8 AF B6 BD C4 CB D2 D9 E0 E7 EE F5 FC 03 0A",
+      "  ERAM+70: 11 18 1F 26 2D 34 3B 42 49 50 57 5E 65 6C 73 7A",
+      "  ERAM+80: 81 88 8F 96 9D A4 AB B2 B9 C0 C7 CE D5 DC E3 EA",
+      "  ERAM+90: F1 F8 FF 06 0D 14 1B 22 29 30 37 3E 45 4C 53 5A",
+      "  ERAM+A0: 61 68 6F 76 7D 84 8B 92 99 A0 A7 AE B5 BC C3 CA",
+      "  ERAM+B0: D1 D8 DF E6 ED F4 FB 02 09 10 17 1E 25 2C 33 3A",
+      "  ERAM+C0: 41 48 4F 56 5D 64 6B 72 79 80 87 8E 95 9C A3 AA",
+      "  ERAM+D0: B1 B8 BF C6 CD D4 DB E2 E9 F0 F7 FE 05 0C 13 1A",
+      "  ERAM+E0: 21 28 2F 36 3D 44 4B 52 59 60 67 6E 75 7C 83 8A",
+      "  ERAM+F0: 91 98 9F A6 AD B4 BB C2 C9 D0 D7 DE E5 EC F3"
+     ]
+    }
+   ]
+  },
+  {
+   "dsdt": "445344548b000000000000000000000000000000000000000000000000000000000000005b8110474e5653014c50424c084c454450085b8045434d4d000c00030bfe0bff005b81440445434d4d1100402841445054014241494e014c4944460100044e564254014231535408425444500100010001000141434150014c454450014c544844015247484401",
+   "regions": [
+    {
+     "name": "ECMM",
+     "base": 4262134528,
+     "length": 255,
+     "dump": [
+      "ECMM base=0xFE0B0300 length=0xFF; blanked (--): none",
+      "  ECMM+00: 01 08 0F 16 1D 24 2B 32 39 40 47 4E 55 5C 63 6A",
+      "  ECMM+10: 71 78 7F 86 8D 94 9B A2 A9 B0 B7 BE C5 CC D3 DA",
+      "  ECMM+20: E1 E8 EF F6 FD 04 0B 12 19 20 27 2E 35 3C 43 4A",
+      "  ECMM+30: 51 58 5F 66 6D 74 7B 82 89 90 97 9E A5 AC B3 BA",
+      "  ECMM+40: C1 C8 CF D6 DD E4 EB F2 F9 00 07 0E 15 1C 23 2A",
+      "  ECMM+50: 31 38 3F 46 4D 54 5B 62 69 70 77 7E 85 8C 93 9A",
+      "  ECMM+60: A1 A8 AF B6 BD C4 CB D2 D9 E0 E7 EE F5 FC 03 0A",
+      "  ECMM+70: 11 18 1F 26 2D 34 3B 42 49 50 57 5E 65 6C 73 7A",
+      "  ECMM+80: 81 88 8F 96 9D A4 AB B2 B9 C0 C7 CE D5 DC E3 EA",
+      "  ECMM+90: F1 F8 FF 06 0D 14 1B 22 29 30 37 3E 45 4C 53 5A",
+      "  ECMM+A0: 61 68 6F 76 7D 84 8B 92 99 A0 A7 AE B5 BC C3 CA",
+      "  ECMM+B0: D1 D8 DF E6 ED F4 FB 02 09 10 17 1E 25 2C 33 3A",
+      "  ECMM+C0: 41 48 4F 56 5D 64 6B 72 79 80 87 8E 95 9C A3 AA",
+      "  ECMM+D0: B1 B8 BF C6 CD D4 DB E2 E9 F0 F7 FE 05 0C 13 1A",
+      "  ECMM+E0: 21 28 2F 36 3D 44 4B 52 59 60 67 6E 75 7C 83 8A",
+      "  ECMM+F0: 91 98 9F A6 AD B4 BB C2 C9 D0 D7 DE E5 EC F3"
+     ]
+    }
+   ]
+  },
+  {
+   "dsdt": "4453445478000000000000000000000000000000000000000000000000000000000000005b8110474e5653014c50424c084c454450085b805852414d000c0023ecfe0bff005b81315852414d110040084c535445014c49443201454b5453014449535601534d41460153345246014c50424c014f53525401",
+   "regions": []
+  },
+  {
+   "dsdt": "4453445478000000000000000000000000000000000000000000000000000000000000005b8110474e5653014c50424c084c454450085b804552414d030c0023ecfe0bff005b81314552414d110040084c535445014c49443201454b5453014449535601534d41460153345246014c50424c014f53525401",
+   "regions": []
+  },
+  {
+   "dsdt": "4453445478000000000000000000000000000000000000000000000000000000000000005b8110474e5653014c50424c084c454450085b804552414d000c00030bfe0b00045b81314552414d110040084c535445014c49443201454b5453014449535601534d41460153345246014c50424c014f53525401",
+   "regions": [
+    {
+     "name": "ERAM",
+     "base": 4262134528,
+     "length": 1024,
+     "dump": [
+      "ERAM base=0xFE0B0300 length=0x400; blanked (--): none",
+      "  ERAM+00: 01 08 0F 16 1D 24 2B 32 39 40 47 4E 55 5C 63 6A",
+      "  ERAM+10: 71 78 7F 86 8D 94 9B A2 A9 B0 B7 BE C5 CC D3 DA",
+      "  ERAM+20: E1 E8 EF F6 FD 04 0B 12 19 20 27 2E 35 3C 43 4A",
+      "  ERAM+30: 51 58 5F 66 6D 74 7B 82 89 90 97 9E A5 AC B3 BA",
+      "  ERAM+40: C1 C8 CF D6 DD E4 EB F2 F9 00 07 0E 15 1C 23 2A",
+      "  ERAM+50: 31 38 3F 46 4D 54 5B 62 69 70 77 7E 85 8C 93 9A",
+      "  ERAM+60: A1 A8 AF B6 BD C4 CB D2 D9 E0 E7 EE F5 FC 03 0A",
+      "  ERAM+70: 11 18 1F 26 2D 34 3B 42 49 50 57 5E 65 6C 73 7A",
+      "  ERAM+80: 81 88 8F 96 9D A4 AB B2 B9 C0 C7 CE D5 DC E3 EA",
+      "  ERAM+90: F1 F8 FF 06 0D 14 1B 22 29 30 37 3E 45 4C 53 5A",
+      "  ERAM+A0: 61 68 6F 76 7D 84 8B 92 99 A0 A7 AE B5 BC C3 CA",
+      "  ERAM+B0: D1 D8 DF E6 ED F4 FB 02 09 10 17 1E 25 2C 33 3A",
+      "  ERAM+C0: 41 48 4F 56 5D 64 6B 72 79 80 87 8E 95 9C A3 AA",
+      "  ERAM+D0: B1 B8 BF C6 CD D4 DB E2 E9 F0 F7 FE 05 0C 13 1A",
+      "  ERAM+E0: 21 28 2F 36 3D 44 4B 52 59 60 67 6E 75 7C 83 8A",
+      "  ERAM+F0: 91 98 9F A6 AD B4 BB C2 C9 D0 D7 DE E5 EC F3 FA",
+      "  ERAM+100: 01 08 0F 16 1D 24 2B 32 39 40 47 4E 55 5C 63 6A",
+      "  ERAM+110: 71 78 7F 86 8D 94 9B A2 A9 B0 B7 BE C5 CC D3 DA",
+      "  ERAM+120: E1 E8 EF F6 FD 04 0B 12 19 20 27 2E 35 3C 43 4A",
+      "  ERAM+130: 51 58 5F 66 6D 74 7B 82 89 90 97 9E A5 AC B3 BA",
+      "  ERAM+140: C1 C8 CF D6 DD E4 EB F2 F9 00 07 0E 15 1C 23 2A",
+      "  ERAM+150: 31 38 3F 46 4D 54 5B 62 69 70 77 7E 85 8C 93 9A",
+      "  ERAM+160: A1 A8 AF B6 BD C4 CB D2 D9 E0 E7 EE F5 FC 03 0A",
+      "  ERAM+170: 11 18 1F 26 2D 34 3B 42 49 50 57 5E 65 6C 73 7A",
+      "  ERAM+180: 81 88 8F 96 9D A4 AB B2 B9 C0 C7 CE D5 DC E3 EA",
+      "  ERAM+190: F1 F8 FF 06 0D 14 1B 22 29 30 37 3E 45 4C 53 5A",
+      "  ERAM+1A0: 61 68 6F 76 7D 84 8B 92 99 A0 A7 AE B5 BC C3 CA",
+      "  ERAM+1B0: D1 D8 DF E6 ED F4 FB 02 09 10 17 1E 25 2C 33 3A",
+      "  ERAM+1C0: 41 48 4F 56 5D 64 6B 72 79 80 87 8E 95 9C A3 AA",
+      "  ERAM+1D0: B1 B8 BF C6 CD D4 DB E2 E9 F0 F7 FE 05 0C 13 1A",
+      "  ERAM+1E0: 21 28 2F 36 3D 44 4B 52 59 60 67 6E 75 7C 83 8A",
+      "  ERAM+1F0: 91 98 9F A6 AD B4 BB C2 C9 D0 D7 DE E5 EC F3 FA",
+      "  ERAM+200: 01 08 0F 16 1D 24 2B 32 39 40 47 4E 55 5C 63 6A",
+      "  ERAM+210: 71 78 7F 86 8D 94 9B A2 A9 B0 B7 BE C5 CC D3 DA",
+      "  ERAM+220: E1 E8 EF F6 FD 04 0B 12 19 20 27 2E 35 3C 43 4A",
+      "  ERAM+230: 51 58 5F 66 6D 74 7B 82 89 90 97 9E A5 AC B3 BA",
+      "  ERAM+240: C1 C8 CF D6 DD E4 EB F2 F9 00 07 0E 15 1C 23 2A",
+      "  ERAM+250: 31 38 3F 46 4D 54 5B 62 69 70 77 7E 85 8C 93 9A",
+      "  ERAM+260: A1 A8 AF B6 BD C4 CB D2 D9 E0 E7 EE F5 FC 03 0A",
+      "  ERAM+270: 11 18 1F 26 2D 34 3B 42 49 50 57 5E 65 6C 73 7A",
+      "  ERAM+280: 81 88 8F 96 9D A4 AB B2 B9 C0 C7 CE D5 DC E3 EA",
+      "  ERAM+290: F1 F8 FF 06 0D 14 1B 22 29 30 37 3E 45 4C 53 5A",
+      "  ERAM+2A0: 61 68 6F 76 7D 84 8B 92 99 A0 A7 AE B5 BC C3 CA",
+      "  ERAM+2B0: D1 D8 DF E6 ED F4 FB 02 09 10 17 1E 25 2C 33 3A",
+      "  ERAM+2C0: 41 48 4F 56 5D 64 6B 72 79 80 87 8E 95 9C A3 AA",
+      "  ERAM+2D0: B1 B8 BF C6 CD D4 DB E2 E9 F0 F7 FE 05 0C 13 1A",
+      "  ERAM+2E0: 21 28 2F 36 3D 44 4B 52 59 60 67 6E 75 7C 83 8A",
+      "  ERAM+2F0: 91 98 9F A6 AD B4 BB C2 C9 D0 D7 DE E5 EC F3 FA",
+      "  ERAM+300: 01 08 0F 16 1D 24 2B 32 39 40 47 4E 55 5C 63 6A",
+      "  ERAM+310: 71 78 7F 86 8D 94 9B A2 A9 B0 B7 BE C5 CC D3 DA",
+      "  ERAM+320: E1 E8 EF F6 FD 04 0B 12 19 20 27 2E 35 3C 43 4A",
+      "  ERAM+330: 51 58 5F 66 6D 74 7B 82 89 90 97 9E A5 AC B3 BA",
+      "  ERAM+340: C1 C8 CF D6 DD E4 EB F2 F9 00 07 0E 15 1C 23 2A",
+      "  ERAM+350: 31 38 3F 46 4D 54 5B 62 69 70 77 7E 85 8C 93 9A",
+      "  ERAM+360: A1 A8 AF B6 BD C4 CB D2 D9 E0 E7 EE F5 FC 03 0A",
+      "  ERAM+370: 11 18 1F 26 2D 34 3B 42 49 50 57 5E 65 6C 73 7A",
+      "  ERAM+380: 81 88 8F 96 9D A4 AB B2 B9 C0 C7 CE D5 DC E3 EA",
+      "  ERAM+390: F1 F8 FF 06 0D 14 1B 22 29 30 37 3E 45 4C 53 5A",
+      "  ERAM+3A0: 61 68 6F 76 7D 84 8B 92 99 A0 A7 AE B5 BC C3 CA",
+      "  ERAM+3B0: D1 D8 DF E6 ED F4 FB 02 09 10 17 1E 25 2C 33 3A",
+      "  ERAM+3C0: 41 48 4F 56 5D 64 6B 72 79 80 87 8E 95 9C A3 AA",
+      "  ERAM+3D0: B1 B8 BF C6 CD D4 DB E2 E9 F0 F7 FE 05 0C 13 1A",
+      "  ERAM+3E0: 21 28 2F 36 3D 44 4B 52 59 60 67 6E 75 7C 83 8A",
+      "  ERAM+3F0: 91 98 9F A6 AD B4 BB C2 C9 D0 D7 DE E5 EC F3 FA"
+     ]
+    }
+   ]
+  },
+  {
+   "dsdt": "4453445478000000000000000000000000000000000000000000000000000000000000005b8110474e5653014c50424c084c454450085b804552414d000c00030bfe0b21005b81314552414d110040084c535445014c49443201454b5453014449535601534d41460153345246014c50424c014f53525401",
+   "regions": [
+    {
+     "name": "ERAM",
+     "base": 4262134528,
+     "length": 33,
+     "dump": [
+      "ERAM base=0xFE0B0300 length=0x21; blanked (--): none",
+      "  ERAM+00: 01 08 0F 16 1D 24 2B 32 39 40 47 4E 55 5C 63 6A",
+      "  ERAM+10: 71 78 7F 86 8D 94 9B A2 A9 B0 B7 BE C5 CC D3 DA",
+      "  ERAM+20: E1"
+     ]
+    }
+   ]
+  },
+  {
+   "dsdt": "4453445452000000000000000000000000000000000000000000000000000000000000005b8110474e5653014c50424c084c454450085b804552414d000c00030bfe0bff005b810b4552414d110278797a08",
+   "regions": [
+    {
+     "name": "ERAM",
+     "base": 4262134528,
+     "length": 255,
+     "dump": [
+      "ERAM: skipped: its DSDT field map is not understood, so private fields cannot be blanked"
+     ]
+    }
+   ]
+  },
+  {
+   "dsdt": "4453445489000000000000000000000000000000000000000000000000000000000000005b8110474e5653014c50424c084c454450085b804552414d000c00030bfe0bff005b81314552414d110040084c535445014c49443201454b5453014449535601534d41460153345246014c50424c014f535254015b810f5c4552414d010040414254534e10",
+   "regions": [
+    {
+     "name": "ERAM",
+     "base": 4262134528,
+     "length": 255,
+     "dump": [
+      "ERAM: skipped: its DSDT field map is not understood, so private fields cannot be blanked"
+     ]
+    }
+   ]
+  },
+  {
+   "dsdt": "4453445489000000000000000000000000000000000000000000000000000000000000005b8110474e5653014c50424c084c454450085b804552414d000c00030bfe0bff005b81314552414d110040084c535445014c49443201454b5453014449535601534d41460153345246014c50424c014f535254015b810f5e4552414d010040414254534e10",
+   "regions": [
+    {
+     "name": "ERAM",
+     "base": 4262134528,
+     "length": 255,
+     "dump": [
+      "ERAM: skipped: its DSDT field map is not understood, so private fields cannot be blanked"
+     ]
+    }
+   ]
+  },
+  {
+   "dsdt": "445344548d000000000000000000000000000000000000000000000000000000000000005b8110474e5653014c50424c084c454450085b804552414d000c00030bfe0bff005b81314552414d110040084c535445014c49443201454b5453014449535601534d41460153345246014c50424c014f535254015b81132e4543305f4552414d010040414254534e10",
+   "regions": [
+    {
+     "name": "ERAM",
+     "base": 4262134528,
+     "length": 255,
+     "dump": [
+      "ERAM: skipped: its DSDT field map is not understood, so private fields cannot be blanked"
+     ]
+    }
+   ]
+  },
+  {
+   "dsdt": "4453445493000000000000000000000000000000000000000000000000000000000000005b8110474e5653014c50424c084c454450085b804552414d000c00030bfe0bff005b81314552414d110040084c535445014c49443201454b5453014449535601534d41460153345246014c50424c014f535254015b81195c2f035f53425f4543305f4552414d010040414254534e10",
+   "regions": [
+    {
+     "name": "ERAM",
+     "base": 4262134528,
+     "length": 255,
+     "dump": [
+      "ERAM: skipped: its DSDT field map is not understood, so private fields cannot be blanked"
+     ]
+    }
+   ]
+  },
+  {
+   "dsdt": "445344546b000000000000000000000000000000000000000000000000000000000000005b8110474e5653014c50424c084c454450085b804552414d000c00030bfe0bff005b81244552414d11534e554d0441424344085553455205585549440157494445214c4f4e4720",
+   "regions": [
+    {
+     "name": "ERAM",
+     "base": 4262134528,
+     "length": 255,
+     "dump": [
+      "ERAM base=0xFE0B0300 length=0xFF; blanked (--): SNUM USER WIDE XUID",
+      "  ERAM+00: -- -- -- -- -- -- -- 32 39 40 47 4E 55 5C 63 6A",
+      "  ERAM+10: 71 78 7F 86 8D 94 9B A2 A9 B0 B7 BE C5 CC D3 DA",
+      "  ERAM+20: E1 E8 EF F6 FD 04 0B 12 19 20 27 2E 35 3C 43 4A",
+      "  ERAM+30: 51 58 5F 66 6D 74 7B 82 89 90 97 9E A5 AC B3 BA",
+      "  ERAM+40: C1 C8 CF D6 DD E4 EB F2 F9 00 07 0E 15 1C 23 2A",
+      "  ERAM+50: 31 38 3F 46 4D 54 5B 62 69 70 77 7E 85 8C 93 9A",
+      "  ERAM+60: A1 A8 AF B6 BD C4 CB D2 D9 E0 E7 EE F5 FC 03 0A",
+      "  ERAM+70: 11 18 1F 26 2D 34 3B 42 49 50 57 5E 65 6C 73 7A",
+      "  ERAM+80: 81 88 8F 96 9D A4 AB B2 B9 C0 C7 CE D5 DC E3 EA",
+      "  ERAM+90: F1 F8 FF 06 0D 14 1B 22 29 30 37 3E 45 4C 53 5A",
+      "  ERAM+A0: 61 68 6F 76 7D 84 8B 92 99 A0 A7 AE B5 BC C3 CA",
+      "  ERAM+B0: D1 D8 DF E6 ED F4 FB 02 09 10 17 1E 25 2C 33 3A",
+      "  ERAM+C0: 41 48 4F 56 5D 64 6B 72 79 80 87 8E 95 9C A3 AA",
+      "  ERAM+D0: B1 B8 BF C6 CD D4 DB E2 E9 F0 F7 FE 05 0C 13 1A",
+      "  ERAM+E0: 21 28 2F 36 3D 44 4B 52 59 60 67 6E 75 7C 83 8A",
+      "  ERAM+F0: 91 98 9F A6 AD B4 BB C2 C9 D0 D7 DE E5 EC F3"
+     ]
+    }
+   ]
+  },
+  {
+   "dsdt": "44534454cc000000000000000000000000000000000000000000000000000000000000005b8110474e5653014c50424c084c454450085b804552414d000c00030bfe0bff005b81314552414d110040084c535445014c49443201454b5453014449535601534d41460153345246014c50424c014f535254015b8110474e5653014c50424c084c454450085b80534d4132000c00050bfe0b80005b8131534d4132110040084c535445014c49443201454b5453014449535601534d41460153345246014c50424c014f53525401",
+   "regions": [
+    {
+     "name": "ERAM",
+     "base": 4262134528,
+     "length": 255,
+     "dump": [
+      "ERAM base=0xFE0B0300 length=0xFF; blanked (--): none",
+      "  ERAM+00: 01 08 0F 16 1D 24 2B 32 39 40 47 4E 55 5C 63 6A",
+      "  ERAM+10: 71 78 7F 86 8D 94 9B A2 A9 B0 B7 BE C5 CC D3 DA",
+      "  ERAM+20: E1 E8 EF F6 FD 04 0B 12 19 20 27 2E 35 3C 43 4A",
+      "  ERAM+30: 51 58 5F 66 6D 74 7B 82 89 90 97 9E A5 AC B3 BA",
+      "  ERAM+40: C1 C8 CF D6 DD E4 EB F2 F9 00 07 0E 15 1C 23 2A",
+      "  ERAM+50: 31 38 3F 46 4D 54 5B 62 69 70 77 7E 85 8C 93 9A",
+      "  ERAM+60: A1 A8 AF B6 BD C4 CB D2 D9 E0 E7 EE F5 FC 03 0A",
+      "  ERAM+70: 11 18 1F 26 2D 34 3B 42 49 50 57 5E 65 6C 73 7A",
+      "  ERAM+80: 81 88 8F 96 9D A4 AB B2 B9 C0 C7 CE D5 DC E3 EA",
+      "  ERAM+90: F1 F8 FF 06 0D 14 1B 22 29 30 37 3E 45 4C 53 5A",
+      "  ERAM+A0: 61 68 6F 76 7D 84 8B 92 99 A0 A7 AE B5 BC C3 CA",
+      "  ERAM+B0: D1 D8 DF E6 ED F4 FB 02 09 10 17 1E 25 2C 33 3A",
+      "  ERAM+C0: 41 48 4F 56 5D 64 6B 72 79 80 87 8E 95 9C A3 AA",
+      "  ERAM+D0: B1 B8 BF C6 CD D4 DB E2 E9 F0 F7 FE 05 0C 13 1A",
+      "  ERAM+E0: 21 28 2F 36 3D 44 4B 52 59 60 67 6E 75 7C 83 8A",
+      "  ERAM+F0: 91 98 9F A6 AD B4 BB C2 C9 D0 D7 DE E5 EC F3"
+     ]
+    },
+    {
+     "name": "SMA2",
+     "base": 4262135040,
+     "length": 128,
+     "dump": [
+      "SMA2 base=0xFE0B0500 length=0x80; blanked (--): none",
+      "  SMA2+00: 01 08 0F 16 1D 24 2B 32 39 40 47 4E 55 5C 63 6A",
+      "  SMA2+10: 71 78 7F 86 8D 94 9B A2 A9 B0 B7 BE C5 CC D3 DA",
+      "  SMA2+20: E1 E8 EF F6 FD 04 0B 12 19 20 27 2E 35 3C 43 4A",
+      "  SMA2+30: 51 58 5F 66 6D 74 7B 82 89 90 97 9E A5 AC B3 BA",
+      "  SMA2+40: C1 C8 CF D6 DD E4 EB F2 F9 00 07 0E 15 1C 23 2A",
+      "  SMA2+50: 31 38 3F 46 4D 54 5B 62 69 70 77 7E 85 8C 93 9A",
+      "  SMA2+60: A1 A8 AF B6 BD C4 CB D2 D9 E0 E7 EE F5 FC 03 0A",
+      "  SMA2+70: 11 18 1F 26 2D 34 3B 42 49 50 57 5E 65 6C 73 7A"
+     ]
+    }
+   ]
+  },
+  {
+   "dsdt": "44534454cc000000000000000000000000000000000000000000000000000000000000005b8110474e5653014c50424c084c454450085b804552414d000c00030bfe0bff005b81314552414d110040084c535445014c49443201454b5453014449535601534d41460153345246014c50424c014f535254015b8110474e5653014c50424c084c454450085b804546414e000c00130bfe0b80005b81314546414e110040084c535445014c49443201454b5453014449535601534d41460153345246014c50424c014f53525401",
+   "regions": [
+    {
+     "name": "ERAM",
+     "base": 4262134528,
+     "length": 255,
+     "dump": [
+      "ERAM base=0xFE0B0300 length=0xFF; blanked (--): none",
+      "  ERAM+00: 01 08 0F 16 1D 24 2B 32 39 40 47 4E 55 5C 63 6A",
+      "  ERAM+10: 71 78 7F 86 8D 94 9B A2 A9 B0 B7 BE C5 CC D3 DA",
+      "  ERAM+20: E1 E8 EF F6 FD 04 0B 12 19 20 27 2E 35 3C 43 4A",
+      "  ERAM+30: 51 58 5F 66 6D 74 7B 82 89 90 97 9E A5 AC B3 BA",
+      "  ERAM+40: C1 C8 CF D6 DD E4 EB F2 F9 00 07 0E 15 1C 23 2A",
+      "  ERAM+50: 31 38 3F 46 4D 54 5B 62 69 70 77 7E 85 8C 93 9A",
+      "  ERAM+60: A1 A8 AF B6 BD C4 CB D2 D9 E0 E7 EE F5 FC 03 0A",
+      "  ERAM+70: 11 18 1F 26 2D 34 3B 42 49 50 57 5E 65 6C 73 7A",
+      "  ERAM+80: 81 88 8F 96 9D A4 AB B2 B9 C0 C7 CE D5 DC E3 EA",
+      "  ERAM+90: F1 F8 FF 06 0D 14 1B 22 29 30 37 3E 45 4C 53 5A",
+      "  ERAM+A0: 61 68 6F 76 7D 84 8B 92 99 A0 A7 AE B5 BC C3 CA",
+      "  ERAM+B0: D1 D8 DF E6 ED F4 FB 02 09 10 17 1E 25 2C 33 3A",
+      "  ERAM+C0: 41 48 4F 56 5D 64 6B 72 79 80 87 8E 95 9C A3 AA",
+      "  ERAM+D0: B1 B8 BF C6 CD D4 DB E2 E9 F0 F7 FE 05 0C 13 1A",
+      "  ERAM+E0: 21 28 2F 36 3D 44 4B 52 59 60 67 6E 75 7C 83 8A",
+      "  ERAM+F0: 91 98 9F A6 AD B4 BB C2 C9 D0 D7 DE E5 EC F3"
+     ]
+    }
+   ]
+  },
+  {
+   "dsdt": "44534454cc000000000000000000000000000000000000000000000000000000000000005b8110474e5653014c50424c084c454450085b804552414d000c00030bfe0bff005b81314552414d110040084c535445014c49443201454b5453014449535601534d41460153345246014c50424c014f535254015b8110474e5653014c50424c084c454450085b8045434d4d000c00030bfe0bff005b813145434d4d110040084c535445014c49443201454b5453014449535601534d41460153345246014c50424c014f53525401",
+   "regions": []
+  }
+ ],
+ "report_ports": [
+  {
+   "ioports": "0000-0cf7 : PCI Bus 0000:00\n  0000-0000 : EC data\n",
+   "claims": []
+  },
+  {
+   "ioports": "0040-0043 : timer0\n004e-004f : legion_ec\n",
+   "claims": [
+    "legion_ec"
+   ]
+  },
+  {
+   "ioports": "004f-0060 : a : b\n0000-004e : c\n004e : d\nx-y : e\n\n0050-0060 : f",
+   "claims": [
+    "a : b",
+    "c"
+   ]
+  }
+ ],
+ "log_events": [
+  {
+   "raw": {
+    "time": "2026-12-15T12:00:00.123+00:00",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed"
+   },
+   "source": "backend",
+   "event": {
+    "time": "2026-12-15T12:00:00.123+00:00",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed",
+    "source": "backend"
+   }
+  },
+  {
+   "raw": {
+    "time": "2026-12-15T12:00:00Z",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed"
+   },
+   "source": "backend",
+   "event": {
+    "time": "2026-12-15T12:00:00.000+00:00",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed",
+    "source": "backend"
+   }
+  },
+  {
+   "raw": {
+    "time": "2026-12-15T12:00:00+02:00",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed"
+   },
+   "source": "backend",
+   "event": {
+    "time": "2026-12-15T10:00:00.000+00:00",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed",
+    "source": "backend"
+   }
+  },
+  {
+   "raw": {
+    "time": "2026-12-31T23:30:00.5-01:30",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed"
+   },
+   "source": "backend",
+   "event": {
+    "time": "2027-01-01T01:00:00.500+00:00",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed",
+    "source": "backend"
+   }
+  },
+  {
+   "raw": {
+    "time": "2026-12-15T12:00:00.123456+00:00",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed"
+   },
+   "source": "backend",
+   "event": {
+    "time": "2026-12-15T12:00:00.123+00:00",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed",
+    "source": "backend"
+   }
+  },
+  {
+   "raw": {
+    "time": "2026-12-15T12:00:00",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed"
+   },
+   "source": "backend",
+   "event": null
+  },
+  {
+   "raw": {
+    "time": "2026-02-30T12:00:00Z",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed"
+   },
+   "source": "backend",
+   "event": null
+  },
+  {
+   "raw": {
+    "time": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed"
+   },
+   "source": "backend",
+   "event": null
+  },
+  {
+   "raw": {
+    "time": "2026-12-15T12:00:00\u017b",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed"
+   },
+   "source": "backend",
+   "event": null
+  },
+  {
+   "raw": {
+    "time": 5,
+    "level": "error",
+    "component": "wifi",
+    "event": "failed"
+   },
+   "source": "backend",
+   "event": null
+  },
+  {
+   "raw": {
+    "time": "0001-01-01T00:00:00+01:00",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed"
+   },
+   "source": "backend",
+   "event": null
+  },
+  {
+   "raw": {
+    "time": "2026-12-15T12:00:00.123+00:00",
+    "level": "fatal",
+    "component": "wifi",
+    "event": "failed"
+   },
+   "source": "backend",
+   "event": null
+  },
+  {
+   "raw": {
+    "time": "2026-12-15T12:00:00.123+00:00",
+    "level": 1,
+    "component": "wifi",
+    "event": "failed"
+   },
+   "source": "backend",
+   "event": null
+  },
+  {
+   "raw": {
+    "time": "2026-12-15T12:00:00.123+00:00",
+    "level": "error",
+    "component": "a b",
+    "event": "failed"
+   },
+   "source": "backend",
+   "event": null
+  },
+  {
+   "raw": {
+    "time": "2026-12-15T12:00:00.123+00:00",
+    "level": "error",
+    "component": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "event": "failed"
+   },
+   "source": "backend",
+   "event": null
+  },
+  {
+   "raw": {
+    "time": "2026-12-15T12:00:00.123+00:00",
+    "level": "error",
+    "component": "wifi",
+    "event": ""
+   },
+   "source": "backend",
+   "event": null
+  },
+  {
+   "raw": {
+    "time": "2026-12-15T12:00:00.123+00:00",
+    "level": "error",
+    "component": "wifi",
+    "event": null
+   },
+   "source": "backend",
+   "event": null
+  },
+  {
+   "raw": {
+    "time": "2026-12-15T12:00:00.123+00:00",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed",
+    "pid": 12,
+    "suppressed": 3,
+    "session": "abc",
+    "operation_id": "x y"
+   },
+   "source": "backend",
+   "event": {
+    "time": "2026-12-15T12:00:00.123+00:00",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed",
+    "source": "backend",
+    "pid": 12,
+    "suppressed": 3,
+    "session": "abc"
+   }
+  },
+  {
+   "raw": {
+    "time": "2026-12-15T12:00:00.123+00:00",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed",
+    "pid": -1,
+    "suppressed": true,
+    "session": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "operation_id": 4
+   },
+   "source": "backend",
+   "event": {
+    "time": "2026-12-15T12:00:00.123+00:00",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed",
+    "source": "backend",
+    "session": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   }
+  },
+  {
+   "raw": {
+    "time": "2026-12-15T12:00:00.123+00:00",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed",
+    "pid": 9223372036854775808,
+    "truncated": 1
+   },
+   "source": "backend",
+   "event": {
+    "time": "2026-12-15T12:00:00.123+00:00",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed",
+    "source": "backend"
+   }
+  },
+  {
+   "raw": {
+    "time": "2026-12-15T12:00:00.123+00:00",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed",
+    "truncated": true,
+    "context": {}
+   },
+   "source": "backend",
+   "event": {
+    "time": "2026-12-15T12:00:00.123+00:00",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed",
+    "source": "backend",
+    "truncated": true,
+    "context": {}
+   }
+  },
+  {
+   "raw": {
+    "time": "2026-12-15T12:00:00.123+00:00",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed",
+    "context": {
+     "reason": "password=hunter2\nnext",
+     "unknown": 1,
+     "count": 3,
+     "enabled": true,
+     "ec": null,
+     "duration_ms": 1.5,
+     "bytes": 9223372036854775808,
+     "modules": [
+      "tdp"
+     ],
+     "status": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+   },
+   "source": "backend",
+   "event": {
+    "time": "2026-12-15T12:00:00.123+00:00",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed",
+    "source": "backend",
+    "context": {
+     "reason": "password=[redacted] next",
+     "count": 3,
+     "enabled": true,
+     "ec": null,
+     "duration_ms": 1.5,
+     "status": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+   }
+  },
+  {
+   "raw": {
+    "time": "2026-12-15T12:00:00.123+00:00",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed",
+    "context": []
+   },
+   "source": "backend",
+   "event": {
+    "time": "2026-12-15T12:00:00.123+00:00",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed",
+    "source": "backend"
+   }
+  },
+  {
+   "raw": {
+    "time": "2026-12-15T12:00:00.123+00:00",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed",
+    "error": {}
+   },
+   "source": "backend",
+   "event": {
+    "time": "2026-12-15T12:00:00.123+00:00",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed",
+    "source": "backend"
+   }
+  },
+  {
+   "raw": {
+    "time": "2026-12-15T12:00:00.123+00:00",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed",
+    "error": "text"
+   },
+   "source": "backend",
+   "event": {
+    "time": "2026-12-15T12:00:00.123+00:00",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed",
+    "source": "backend"
+   }
+  },
+  {
+   "raw": {
+    "time": "2026-12-15T12:00:00.123+00:00",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed",
+    "error": {
+     "type": "a b",
+     "errno": "5"
+    }
+   },
+   "source": "backend",
+   "event": {
+    "time": "2026-12-15T12:00:00.123+00:00",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed",
+    "source": "backend"
+   }
+  },
+  {
+   "raw": {
+    "time": "2026-12-15T12:00:00.123+00:00",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed",
+    "error": {
+     "type": "OSError",
+     "errno": 13,
+     "message": "open /home/deck/x failed",
+     "more": 1
+    }
+   },
+   "source": "backend",
+   "event": {
+    "time": "2026-12-15T12:00:00.123+00:00",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed",
+    "source": "backend",
+    "error": {
+     "type": "OSError",
+     "errno": 13,
+     "message": "open [private-path] failed"
+    }
+   }
+  },
+  {
+   "raw": {
+    "time": "2026-12-15T12:00:00.123+00:00",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed",
+    "error": {
+     "type": "E",
+     "message": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+     "errno": true,
+     "frames": [
+      {
+       "file": "f0.py",
+       "function": "run",
+       "line": 0
+      },
+      {
+       "file": "f1.py",
+       "function": "run",
+       "line": 1
+      },
+      {
+       "file": "f2.py",
+       "function": "run",
+       "line": 2
+      },
+      {
+       "file": "f3.py",
+       "function": "run",
+       "line": 3
+      },
+      {
+       "file": "f4.py",
+       "function": "run",
+       "line": 4
+      },
+      {
+       "file": "f5.py",
+       "function": "run",
+       "line": 5
+      },
+      {
+       "file": "f6.py",
+       "function": "run",
+       "line": 6
+      },
+      {
+       "file": "f7.py",
+       "function": "run",
+       "line": 7
+      },
+      {
+       "file": "f8.py",
+       "function": "run",
+       "line": 8
+      },
+      {
+       "file": "f9.py",
+       "function": "run",
+       "line": 9
+      },
+      {
+       "file": "f10.py",
+       "function": "run",
+       "line": 10
+      },
+      {
+       "file": "f11.py",
+       "function": "run",
+       "line": 11
+      },
+      {
+       "file": "/home/deck/a.py",
+       "function": "x",
+       "line": 1
+      },
+      {
+       "file": "a.py",
+       "function": "<module>",
+       "line": 2
+      },
+      5
+     ],
+     "causes": [
+      {
+       "type": "A",
+       "errno": 2,
+       "message": "x"
+      },
+      {
+       "errno": 1
+      },
+      {
+       "type": "B",
+       "errno": null
+      },
+      {
+       "type": "C"
+      }
+     ]
+    }
+   },
+   "source": "backend",
+   "event": {
+    "time": "2026-12-15T12:00:00.123+00:00",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed",
+    "source": "backend",
+    "error": {
+     "type": "E",
+     "message": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+     "frames": [
+      {
+       "file": "f7.py",
+       "function": "run",
+       "line": 7
+      },
+      {
+       "file": "f8.py",
+       "function": "run",
+       "line": 8
+      },
+      {
+       "file": "f9.py",
+       "function": "run",
+       "line": 9
+      },
+      {
+       "file": "f10.py",
+       "function": "run",
+       "line": 10
+      },
+      {
+       "file": "f11.py",
+       "function": "run",
+       "line": 11
+      }
+     ],
+     "causes": [
+      {
+       "type": "A",
+       "errno": 2
+      },
+      {
+       "type": "B"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "raw": {
+    "time": "2026-12-15T12:00:00.123+00:00",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed"
+   },
+   "source": "fan",
+   "event": {
+    "time": "2026-12-15T12:00:00.123+00:00",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed",
+    "source": "fan"
+   }
+  },
+  {
+   "raw": {
+    "time": "2026-12-15T12:00:00.123+00:00",
+    "level": "error",
+    "component": "wifi",
+    "event": "failed"
+   },
+   "source": "kernel",
+   "event": null
+  },
+  {
+   "raw": [],
+   "source": "backend",
+   "event": null
+  },
+  {
+   "raw": null,
+   "source": "wifi",
+   "event": null
+  },
+  {
+   "raw": {},
+   "source": "firmware",
+   "event": null
+  }
+ ]
 }

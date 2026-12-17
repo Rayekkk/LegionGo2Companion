@@ -130,6 +130,11 @@ pub struct Shared {
 }
 
 impl Shared {
+    /// The firmware lock for one read outside a module (the device report); refused after `limit`.
+    pub fn firmware(&self, limit: Duration) -> Result<Held<'_>, Error> {
+        self.firmware.enter(limit)
+    }
+
     /// Whether the controllers are in maintenance (fwupd may be writing them).
     pub fn paused(&self) -> bool {
         self.paused.load(Ordering::SeqCst)
