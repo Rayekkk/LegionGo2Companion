@@ -24,6 +24,7 @@ impl Clock {
     }
 
     /// A clock that stands still at 1000 s until [`Clock::advance`] or [`Clock::sleep`].
+    #[cfg(test)]
     pub fn fake() -> Self {
         Self(Some(Arc::new(Mutex::new(Fake {
             now: Duration::from_secs(1000),
@@ -73,6 +74,7 @@ impl Clock {
     }
 
     /// A fake clock only: the console slept until this much suspend in all; `None`: the clock cannot be read.
+    #[cfg(test)]
     pub fn sleep_until(&self, suspended: Option<Duration>) {
         if let Some(fake) = &self.0 {
             Self::lock(fake).suspended = suspended;

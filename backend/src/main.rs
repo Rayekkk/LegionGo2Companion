@@ -9,8 +9,8 @@
 //! root by Decky. [`core`] starts, stops and admits the modules (how to write one is at its top), [`rpcs`] lists the
 //! calls, [`diag`] is the event log; every other file is one part of the plugin.
 
-// shortcut: the core offers what the modules still to be written need; remove this with the last unwritten one
-#![allow(dead_code, unused_imports)]
+// the fan, its processes and much of the sysfs work are Linux only; on Windows only the tests run
+#![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_imports))]
 
 mod battery;
 mod controller;
@@ -53,11 +53,6 @@ fn main() {
         }
     };
     exit(code)
-}
-
-fn unwritten_process(name: &str) -> i32 {
-    eprintln!("{name} is not implemented yet");
-    1
 }
 
 /// The modules, in the order of [`core::Name::ALL`].

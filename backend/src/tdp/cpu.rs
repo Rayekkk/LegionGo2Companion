@@ -110,33 +110,33 @@ pub(crate) fn cpufreq_control_dirs(root: &Root) -> Vec<PathBuf> {
     dedupe_control_dirs(cpus)
 }
 
-/// `leaf` in every CPUFreq policy: (paths, supported, error); all or none.
-fn policy_files(root: &Root, io: &dyn Io, leaf: &str, label: &str) -> (Vec<PathBuf>, bool, String) {
+/// `leaf` in every CPUFreq policy: (paths, error); all or none.
+fn policy_files(root: &Root, io: &dyn Io, leaf: &str, label: &str) -> (Vec<PathBuf>, String) {
     let mut paths = cpufreq_control_dirs(root);
     paths.iter_mut().for_each(|path| path.push(leaf));
     let present = paths.iter().filter(|path| io.exists(path)).count();
     if present == 0 {
-        return (vec![], false, String::new());
+        return (vec![], String::new());
     }
     if present < paths.len() {
         let error = format!("{label} is missing from one or more CPU policies");
-        return (vec![], true, error);
+        return (vec![], error);
     }
-    (paths, true, String::new())
+    (paths, String::new())
 }
 
-fn boost_targets(root: &Root, io: &dyn Io, supported_model: bool) -> (Vec<PathBuf>, bool, String) {
+fn boost_targets(root: &Root, io: &dyn Io, supported_model: bool) -> (Vec<PathBuf>, String) {
     if !supported_model {
-        return (Vec::new(), false, UNSUPPORTED_MODEL.to_owned());
+        return (Vec::new(), UNSUPPORTED_MODEL.to_owned());
     }
     let cpu_root = root.path("sys/devices/system/cpu");
     let generic = cpu_root.join("cpufreq/boost");
     if io.exists(&generic) {
-        return (vec![generic], true, String::new());
+        return (vec![generic], String::new());
     }
     let amd_global = cpu_root.join("amd_pstate/cpb_boost");
     if io.exists(&amd_global) {
-        return (vec![amd_global], true, String::new());
+        return (vec![amd_global], String::new());
     }
     policy_files(root, io, "boost", "CPU Boost")
 }
@@ -161,7 +161,6 @@ fn boost_write_token(original: &str, enabled: bool) -> &'static str {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct BoostCapture {
-    pub supported: bool,
     pub available: bool,
     pub can_set: bool,
     pub enabled: Option<bool>,
@@ -171,9 +170,8 @@ pub(crate) struct BoostCapture {
 }
 
 pub(crate) fn capture_cpu_boost(root: &Root, io: &dyn Io, supported_model: bool) -> BoostCapture {
-    let (targets, supported, discovery_error) = boost_targets(root, io, supported_model);
+    let (targets, discovery_error) = boost_targets(root, io, supported_model);
     let mut res = BoostCapture {
-        supported,
         available: false,
         can_set: false,
         enabled: None,
@@ -260,7 +258,6 @@ fn preference_tokens(root: &Root, io: &dyn Io, path: &Path) -> Result<Vec<String
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct EppCapture {
-    pub supported: bool,
     pub available: bool,
     pub can_set: bool,
     pub value: Option<String>,
@@ -273,13 +270,12 @@ pub(crate) struct EppCapture {
 }
 
 pub(crate) fn capture_epp(root: &Root, io: &dyn Io, supported_model: bool) -> EppCapture {
-    let (targets, supported, discovery_error) = if !supported_model {
-        (Vec::new(), false, UNSUPPORTED_MODEL.to_owned())
+    let (targets, discovery_error) = if !supported_model {
+        (Vec::new(), UNSUPPORTED_MODEL.to_owned())
     } else {
         policy_files(root, io, "energy_performance_preference", "EPP")
     };
     let mut res = EppCapture {
-        supported,
         available: false,
         can_set: false,
         value: None,

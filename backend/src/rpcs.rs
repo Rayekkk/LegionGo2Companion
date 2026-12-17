@@ -264,6 +264,7 @@ impl Table {
     }
 
     /// The names.
+    #[cfg(test)]
     pub fn names(&self) -> impl Iterator<Item = &'static str> {
         self.calls.keys().copied()
     }

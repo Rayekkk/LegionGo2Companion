@@ -7,7 +7,7 @@
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use dk::Error;
 use tokio::sync::Notify;
@@ -460,11 +460,6 @@ pub(super) fn spawn(diag: &Diag, task: impl Future<Output = ()> + 'static) {
                 .log();
         }
     });
-}
-
-/// How long something took, for events.
-pub fn elapsed_ms(since: Instant) -> f64 {
-    (since.elapsed().as_secs_f64() * 10_000.0).round() / 10.0
 }
 
 #[cfg(test)]

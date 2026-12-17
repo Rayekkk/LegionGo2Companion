@@ -165,6 +165,7 @@ pub enum RestoreAction {
 }
 
 impl RestoreAction {
+    #[cfg(test)]
     pub fn as_str(self) -> &'static str {
         match self {
             RestoreAction::Changed => "changed",

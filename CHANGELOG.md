@@ -13,9 +13,9 @@ All notable changes to Legion Go 2 Companion, newest first.
 
 - **Plugin:** it works again after Decky crashes or is killed, without restarting the console.
 - **Plugin:** when its backend has stopped, the panel says at once to restart Decky instead of waiting 10 seconds.
-- **Fan Control:** if the full-screen curve editor cannot be shown, only its window closes; Steam stays on screen.
 - **Plugin:** a damaged settings file or a full disk stops only the module it belongs to, and turning the plugin off no
   longer waits for a running Wi-Fi change before the fan and the other modules are given back.
+- **Fan Control:** if the full-screen curve editor cannot be shown, only its window closes; Steam stays on screen.
 - **Fan Control:** an external AMD graphics card no longer turns it off, and it can be turned on again after its
   background process was killed.
 - **TDP:** one CPU core that is off no longer disables CPU Boost and EPP, and Extras notices when the firmware lowers the

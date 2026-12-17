@@ -285,11 +285,6 @@ impl Core {
         Op::new(&self.env, name, kind, &self.slot(name).stop.borrow())
     }
 
-    /// The module, for the parts of the program that use it directly (the report, the Desktop app's context).
-    pub fn module(&self, name: Name) -> Rc<dyn Module> {
-        self.slot(name).module.clone()
-    }
-
     /// The running game as the panel says, "" for none; `None` when it does not say: ask `active_app::scan`.
     pub fn reported_game(&self) -> Option<String> {
         let (app, at) = &*self.game.borrow();

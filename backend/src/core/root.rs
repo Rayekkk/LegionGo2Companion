@@ -19,6 +19,7 @@ impl Root {
     }
 
     /// A folder that stands in for `/`.
+    #[cfg(test)]
     pub fn at(folder: &Path) -> Self {
         Self(folder.into())
     }

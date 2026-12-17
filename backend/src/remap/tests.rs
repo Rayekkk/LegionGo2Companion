@@ -13,7 +13,6 @@ use super::profile::{
     profile_matches, profile_name, render_mapping, source_for_block, valid_profile,
 };
 use super::{Remap, RemapHw, remap_err};
-use crate::core::device::Device;
 use crate::core::testing::{Scratch, env, op, run, vectors};
 use crate::core::work::{Kind, Op};
 use crate::core::{Env, Module, Name};
