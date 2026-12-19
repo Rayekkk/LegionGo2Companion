@@ -92,6 +92,13 @@ fn signed(mut body: Vec<u8>) -> Vec<u8> {
     body
 }
 
+/// A valid image of the left pad with this many bytes.
+fn signed_of(size: usize) -> Vec<u8> {
+    let file = signed(body(Part::Left, 1, |plain| plain.resize(size - 388, 0)));
+    assert_eq!(file.len(), size);
+    file
+}
+
 /// Each part's release [`NEW`], signed.
 fn files() -> &'static Each<Vec<u8>> {
     static FILES: OnceLock<Each<Vec<u8>>> = OnceLock::new();
@@ -240,8 +247,16 @@ impl Hw for FakeHw {
         world.asked.push(url.to_owned());
         let script = world.web.get_mut(&key).and_then(VecDeque::pop_front);
         let answer = script.unwrap_or_else(|| ok(usual));
-        let cancelled = get.cancel.clone();
+        let (cancelled, limit) = (get.cancel.clone(), get.limit);
         Box::pin(async move {
+            if answer.as_ref().is_ok_and(|a| a.body.len() > limit) {
+                return Err(NetError {
+                    kind: "TooLarge",
+                    message: "larger than expected".into(),
+                    status: None,
+                    tls: false,
+                });
+            }
             if let Err(error) = &answer
                 && error.message == "hangs"
             {
@@ -591,6 +606,13 @@ mod images {
     }
 
     #[test]
+    fn an_image_may_be_one_mebibyte_and_is_known_by_its_digest() {
+        let file = signed_of(1024 * 1024);
+        let image = validate(&trust(), Part::Left, NEW[0], file.clone()).unwrap();
+        assert_eq!(image.sha256(), dk::fs::sha256(&file));
+    }
+
+    #[test]
     fn a_newer_signed_release_needs_no_plugin_update() {
         let file = signed(body(Part::Left, 99, |_| {}));
         assert!(validate(&trust(), Part::Left, "260601A", file).is_ok());
@@ -798,7 +820,31 @@ mod catalog {
                     let event = page.event("catalog_request_failed");
                     assert_eq!(event["context"]["reason"], reason);
                 }
-                assert!(page.event("step_failed").is_object());
+                let failed = page.event("step_failed");
+                assert_eq!(failed["context"]["stage"], "check");
+            }
+        });
+    }
+
+    #[test]
+    fn answers_and_images_are_taken_up_to_their_limits() {
+        run(async {
+            let catalog = |size: usize| {
+                let mut answer = bootstrap().to_string().into_bytes();
+                answer.resize(size, b' ');
+                ok(answer)
+            };
+            for (size, phase) in [(128 << 10, "available"), ((128 << 10) + 1, "failed")] {
+                let page = Page::new().await;
+                page.answers("base", [catalog(size)]);
+                assert_eq!(page.step("firmware_check").await["phase"], phase, "{size}");
+            }
+            for (size, phase) in [(1 << 20, "downloaded"), ((1 << 20) + 1, "failed")] {
+                let page = Page::new().await;
+                page.step("firmware_check").await;
+                page.answers("left.bin", [ok(signed_of(size))]);
+                let status = page.step("firmware_download").await;
+                assert_eq!(status["phase"], phase, "{size}");
             }
         });
     }
@@ -932,6 +978,8 @@ mod console {
             change("Flags", json!(["internal"])),
             change("Plugin", json!("other")),
             change("DeviceId", json!("../x")),
+            change("DeviceId", json!("x".repeat(40))),
+            change("DeviceId", json!("abc")),
             change("Version", json!(null)),
             json!({"Devices": []}),
             json!({}),
@@ -940,6 +988,36 @@ mod console {
             assert!(hw::listed(answer.to_string().as_bytes()).is_err());
         }
         assert!(hw::listed(b"not json").is_err());
+    }
+
+    #[test]
+    fn another_updater_is_seen_among_the_processes() {
+        let root = Scratch::new();
+        root.write("proc/12/comm", "bash\n");
+        assert!(!RealHw.busy(&root.root()));
+        root.write("proc/13/comm", "fwupdmgr\n");
+        assert!(RealHw.busy(&root.root()));
+    }
+
+    /// A program that ignores SIGTERM is not waited for longer than it may take.
+    #[test]
+    fn a_tool_that_does_not_end_is_given_up_after_its_time() {
+        struct Runs;
+        impl Tool for Runs {
+            fn ended(&mut self) -> Option<i32> {
+                None
+            }
+            fn terminate(&mut self) {}
+            fn kill(&mut self) {}
+        }
+        run(async {
+            // between two looks at it, as on a real clock
+            let limit = POLL * 2 + POLL / 2;
+            let mut tool = Runs;
+            let given_up = ends_within(&mut tool, limit);
+            let given_up = tokio::time::timeout(Duration::from_secs(60), given_up).await;
+            assert_eq!(given_up, Ok(false));
+        });
     }
 
     #[cfg(unix)]
@@ -1024,6 +1102,14 @@ mod console {
             assert_eq!(std::fs::read(&folder.container).unwrap(), b"again");
             Folder::remove(&root.root()).unwrap();
             assert!(!place.exists());
+        }
+
+        #[test]
+        fn a_folder_that_cannot_be_looked_at_is_not_taken_for_removed() {
+            let root = Scratch::new();
+            Folder::remove(&root.root()).unwrap(); // there is none
+            root.write("run", "a file in the place of the folder");
+            assert!(Folder::remove(&root.root()).is_err());
         }
 
         /// A program in the place of fwupdtool.
@@ -1226,6 +1312,38 @@ mod steps {
     }
 
     #[test]
+    fn a_check_is_good_for_fifteen_minutes() {
+        run(async {
+            let page = Page::new().await;
+            page.step("firmware_check").await;
+            let clock = &page.fakes.core.env.clock;
+            clock.advance(Duration::from_secs(900));
+            let status = page.step("firmware_download").await;
+            assert_eq!(status["phase"], "downloaded", "{status}");
+        });
+    }
+
+    #[test]
+    fn a_download_shows_the_check_it_goes_on_from_and_a_new_check_nothing_old() {
+        run(async {
+            let page = Page::new().await;
+            page.step("firmware_check").await;
+            page.answers("left.bin", [broken("hangs")]);
+            let status = page.call("firmware_download").await.unwrap();
+            assert_eq!(status["phase"], "downloading");
+            assert_eq!(each(&status, "installed"), OLD);
+            assert_eq!(each(&status, "available"), NEW);
+
+            let page = Page::downloaded().await;
+            page.answers("base", [broken("hangs")]);
+            let status = page.call("firmware_check").await.unwrap();
+            assert_eq!(status["phase"], "checking");
+            assert_eq!(each(&status, "available"), ["", "", ""]);
+            assert_eq!(status["token"], "");
+        });
+    }
+
+    #[test]
     fn a_second_call_watches_the_step_that_runs() {
         run(async {
             let page = Page::new().await;
@@ -1284,6 +1402,7 @@ mod install {
             let ended = page.event("fwupd_finished");
             assert_eq!(ended["context"]["returncode"], 0);
             assert_eq!(ended["context"]["scope"], "left");
+            assert_eq!(ended["context"]["duration_ms"], 1500.0); // three looks at it
             assert_eq!(page.event("install_started")["context"]["version"], NEW[0]);
             let refused = page.call("firmware_install").await.unwrap_err();
             assert!(refused.starts_with("This step is not available now."));
