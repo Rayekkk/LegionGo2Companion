@@ -357,6 +357,29 @@ trait VibeHw: Send + Sync {
 
 struct RealHw;
 
+impl RealHw {
+    /// The lowest numbered event node with these ids and rumble; only nodes with the ids are opened.
+    fn first_ff_device(
+        &self,
+        root: &Root,
+        want: &(String, String),
+        has_rumble: impl Fn(&Path) -> bool,
+    ) -> Option<PathBuf> {
+        let mut nodes: Vec<(u64, PathBuf)> = std::fs::read_dir(root.path("dev/input"))
+            .ok()?
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().into_string().ok()?;
+                let num = name.strip_prefix("event")?.parse::<u64>().ok()?;
+                Some((num, e.path()))
+            })
+            .collect();
+        nodes.sort_by_key(|(num, _)| *num);
+        let mut nodes = nodes.into_iter().map(|(_, node)| node);
+        nodes.find(|node| self.ff_matches(root, node, want) && has_rumble(node))
+    }
+}
+
 impl VibeHw for RealHw {
     fn discover_go2(&self, root: &Root) -> Option<(PathBuf, &'static str)> {
         // Resolved to /sys/devices/...: the path the kernel's events name the pad by.
@@ -500,38 +523,9 @@ impl VibeHw for RealHw {
     }
 
     fn find_ff_device(&self, root: &Root, want: &(String, String)) -> Option<PathBuf> {
-        let mut nodes: Vec<(u64, PathBuf)> = std::fs::read_dir(root.path("dev/input"))
-            .ok()?
-            .flatten()
-            .filter_map(|e| {
-                let name = e.file_name().into_string().ok()?;
-                let num = name.strip_prefix("event")?.parse::<u64>().ok()?;
-                Some((num, e.path()))
-            })
-            .collect();
-        nodes.sort_by_key(|(num, _)| *num);
-        for (_, node) in nodes {
-            let base = node.file_name()?.to_str()?;
-            let vendor = read_text(
-                &root.path(&format!("sys/class/input/{base}/device/id/vendor")),
-                32,
-            )
-            .ok()
-            .map(|s| s.to_ascii_lowercase());
-            let product = read_text(
-                &root.path(&format!("sys/class/input/{base}/device/id/product")),
-                32,
-            )
-            .ok()
-            .map(|s| s.to_ascii_lowercase());
-            if vendor.as_deref() == Some(want.0.as_str())
-                && product.as_deref() == Some(want.1.as_str())
-                && legion_sys::evdev_has_rumble(&node).unwrap_or(false)
-            {
-                return Some(node);
-            }
-        }
-        None
+        self.first_ff_device(root, want, |node| {
+            legion_sys::evdev_has_rumble(node).unwrap_or(false)
+        })
     }
 
     fn play_rumble(

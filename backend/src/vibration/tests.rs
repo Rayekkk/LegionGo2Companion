@@ -1005,6 +1005,57 @@ fn a_wake_writes_only_what_the_pad_lost() {
     });
 }
 
+#[test]
+fn the_test_rumble_takes_the_first_node_with_the_ids_and_rumble() {
+    let scratch = Scratch::new();
+    let node = |name: &str, vendor: Option<&str>, product: Option<&str>| {
+        scratch.write(&format!("dev/input/{name}"), "");
+        for (file, id) in [("vendor", vendor), ("product", product)] {
+            if let Some(id) = id {
+                let path = format!("sys/class/input/{name}/device/id/{file}");
+                scratch.write(&path, &format!("{id}\n"));
+            }
+        }
+    };
+    node("js0", Some("17ef"), Some("61eb"));
+    node("eventx", Some("17ef"), Some("61eb"));
+    node("event1", Some("046d"), Some("61eb"));
+    node("event2", Some("17ef"), Some("61ec"));
+    node("event3", None, Some("61eb"));
+    node("event4", Some("17ef"), None);
+    node("event5", Some("17ef"), Some("61eb")); // the pad's other node, without rumble
+    node("event10", Some("17ef"), Some("61eb"));
+    node("event9", Some("17EF"), Some("61EB"));
+    let want = ("17ef".to_owned(), "61eb".to_owned());
+    let pick = |rumble: &[&str]| {
+        let opened = Mutex::new(Vec::new());
+        let name = |node: &Path| node.file_name().unwrap().to_str().unwrap().to_owned();
+        let found = RealHw.first_ff_device(&scratch.root(), &want, |node| {
+            opened.lock().unwrap().push(name(node));
+            rumble.contains(&name(node).as_str())
+        });
+        (found.as_deref().map(name), opened.into_inner().unwrap())
+    };
+    let all = [
+        "js0", "eventx", "event1", "event2", "event3", "event4", "event9", "event10",
+    ];
+    assert_eq!(
+        pick(&all),
+        (
+            Some("event9".to_owned()),
+            vec!["event5".to_owned(), "event9".to_owned()]
+        )
+    );
+    assert_eq!(pick(&["event10"]).0.as_deref(), Some("event10"));
+    assert_eq!(
+        pick(&[]),
+        (
+            None,
+            ["event5", "event9", "event10"].map(str::to_owned).to_vec()
+        )
+    );
+}
+
 #[cfg(unix)]
 mod real_files {
     use super::*;
