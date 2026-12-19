@@ -177,6 +177,9 @@ impl Core {
 
     async fn start_one(&self, name: Name) -> Result<(), Error> {
         let slot = self.slot(name);
+        if !slot.enabled() {
+            return Ok(()); // turned off while this waited for its turn: `bring_back` ends it
+        }
         let stop = Stop::default();
         if self.closing.requested() {
             stop.request();
@@ -245,12 +248,12 @@ impl Core {
         let slot = self.slot(name);
         let choice = slot.choice();
         let mut result = Ok(());
-        if !choice.resume.is_empty() {
+        if slot.enabled() && !choice.resume.is_empty() {
             slot.starting.set(true);
             let op = self.op(name, Kind::Work);
             result = slot.module.restore(op, choice.resume.clone()).await;
         }
-        if result.is_ok() && !slot.choice().pending {
+        if result.is_ok() && slot.enabled() {
             result = self.choose(name, Choice::on()).await;
         }
         if slot.choice().pending {

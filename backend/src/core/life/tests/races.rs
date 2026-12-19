@@ -116,3 +116,85 @@ fn a_late_start_brings_the_choices_back_unless_a_predecessor_came() {
         }
     });
 }
+
+/// Off, with what the user had, and nothing of it done to the hardware.
+fn stayed_off(fakes: &Fakes, name: Name) {
+    let (key, did) = (name.as_str(), fakes.did());
+    for step in ["start", "restore"] {
+        assert!(!has(&did, &format!("{key}.{step}")), "{did:?}");
+    }
+    let own = |d: &&String| d.starts_with(&format!("{key}."));
+    let last = did.iter().rfind(own).unwrap();
+    assert_eq!(*last, format!("{key}.withdraw"));
+    let off = json!({"enabled": false, "resume": waiting().resume});
+    assert_eq!(fakes.saved(key), off);
+    let status = fakes.status(key);
+    assert_eq!(status["enabled"], false);
+    assert!(status.get("starting").is_none());
+    assert!(event(fakes, "module_started_late").is_null());
+}
+
+#[test]
+fn a_module_turned_off_just_before_its_turn_does_not_start() {
+    run(async {
+        let cases = [
+            (Name::Rgb, "resume"),
+            (Name::Remap, "resume"), // shares its queue with the controller module
+            (Name::Fan, "fan_set_enabled"),
+        ];
+        for (name, slow) in cases {
+            // the second is longer than a start may hold back the next module
+            for time in [5, 40] {
+                let fakes = Fakes::new();
+                for failed in [name, Name::Controller] {
+                    fakes.module(failed).fails("start", "Busy.");
+                }
+                fakes.core.start().await;
+                for failed in [name, Name::Controller] {
+                    fakes.module(failed).works("start");
+                }
+                let module = fakes.module(name);
+                module.on("resume", |_, _| async {
+                    Ok(Value::Object(waiting().resume))
+                });
+                module.on(slow, move |_, _| async move {
+                    seconds(time).await;
+                    Ok(Value::Object(waiting().resume))
+                });
+                fakes.did();
+                let (off, ()) = tokio::join!(fakes.switch(name.as_str(), false), async {
+                    seconds(1).await;
+                    fakes.core.start_modules(&[name, Name::Controller]).await;
+                });
+                off.unwrap();
+                seconds(90).await;
+                assert_eq!(fakes.status("controller")["ready"], true);
+                stayed_off(&fakes, name);
+            }
+        }
+    });
+}
+
+#[test]
+fn a_module_turned_off_while_it_waits_for_its_turn_does_not_start() {
+    run(async {
+        for time in [5, 40] {
+            let fakes = Fakes::new();
+            fakes.save_choices(json!({"rgb": waiting().to_json()}));
+            fakes.module(Name::Rgb).fails("start", "Busy.");
+            fakes.core.start().await;
+            fakes.module(Name::Rgb).works("start");
+            fakes.did();
+            let held = fakes.core.hold(&[Name::Rgb]).await;
+            tokio::join!(fakes.core.start_modules(&[Name::Rgb]), async {
+                seconds(1).await;
+                fakes.switch("rgb", false).await.unwrap();
+                assert_eq!(fakes.saved("rgb")["pending"], true);
+                seconds(time).await;
+                drop(held);
+            });
+            seconds(90).await;
+            stayed_off(&fakes, Name::Rgb);
+        }
+    });
+}
