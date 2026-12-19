@@ -429,3 +429,44 @@ fn a_band_policy_that_waits_for_wifi_outlasts_a_switch_and_a_failed_scan() {
         }
     });
 }
+
+#[test]
+fn a_panic_while_choices_come_back_or_hardware_is_given_back_ends_with_an_error() {
+    run(async {
+        const CRASHED: &str = "The module stopped unexpectedly.";
+        let fakes = rgb_off().await;
+        let rgb = fakes.module(Name::Rgb);
+        rgb.on("restore", |_, _| async { panic!("a bug") });
+        fakes.did();
+        fakes.switch("rgb", true).await.unwrap_err();
+        assert_eq!(fakes.did(), ["rgb.start", "rgb.restore", "rgb.unload"]);
+        let status = fakes.status("rgb");
+        assert!(status.get("starting").is_none());
+        assert_eq!(status["pending"], true);
+        assert!(status["error"].as_str().unwrap().contains(CRASHED));
+        // it can be turned off, and what the user had is kept
+        rgb.on("withdraw", |_, _| async { panic!("a bug") });
+        fakes.switch("rgb", false).await.unwrap();
+        let status = fakes.status("rgb");
+        assert_eq!(status["pending"], true);
+        assert!(status["error"].as_str().unwrap().contains(CRASHED));
+        rgb.works("withdraw");
+        rgb.works("restore");
+        fakes.switch("rgb", false).await.unwrap();
+        fakes.switch("rgb", true).await.unwrap();
+        assert_eq!(fakes.status("rgb")["ready"], true);
+        assert!(has(&fakes.did(), "rgb.restore"));
+
+        // after an update it stays on, as after a start that panicked
+        let fakes = updated();
+        let wifi = fakes.module(Name::Wifi);
+        wifi.on("restore", |_, _| async { panic!("a bug") });
+        fakes.core.start().await;
+        seconds(1).await;
+        let status = fakes.status("wifi");
+        assert_eq!(status["enabled"], true);
+        assert_eq!(status["ready"], false);
+        assert!(status.get("starting").is_none());
+        assert!(status["error"].as_str().unwrap().contains(CRASHED));
+    });
+}

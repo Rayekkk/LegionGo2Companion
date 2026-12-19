@@ -6,10 +6,14 @@
 //! The choice is saved before the hardware changes: a switch cut short is finished at the next start (`pending` gives
 //! the hardware back and never starts the module; `resume` is brought back after the start).
 
+use std::future::{Future, poll_fn};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::pin::pin;
 use std::rc::Rc;
+use std::task::Poll;
 use std::time::Duration;
 
-use dk::{Error, Value, json};
+use dk::{Error, Map, Value, json};
 use tokio::time::Instant;
 
 use super::{Choice, Core, Held, START_LIMIT};
@@ -182,7 +186,7 @@ impl Core {
 
     /// A start that panicked: not ready, with a text.
     fn crashed(&self, name: Name) -> Error {
-        let error = Error::new("PanicException", "The module stopped unexpectedly.");
+        let error = panicked();
         self.note_failed_start(name, &error);
         error
     }
@@ -270,8 +274,7 @@ impl Core {
         let goes_on = self.started.get() && slot.enabled();
         if goes_on && !choice.resume.is_empty() {
             slot.starting.set(true);
-            let op = self.op(name, Kind::Work);
-            result = slot.module.restore(op, choice.resume.clone()).await;
+            result = self.restore(name, choice.resume.clone()).await;
         }
         if goes_on && result.is_ok() {
             result = self.choose(name, |now| now.wanted().then(Choice::on)).await;
@@ -281,7 +284,13 @@ impl Core {
             return Ok(()); // turned off meanwhile, also while that was saved
         }
         match &result {
-            Err(error) if !interrupted(error) && (choice.update || name == Name::Wifi) => {
+            // after an update a crash is one of the start: the module stays on and its status says why it does not run
+            Err(_) if choice.update && !slot.running.get() => {}
+            Err(error)
+                if !interrupted(error)
+                    && slot.running.get()
+                    && (choice.update || name == Name::Wifi) =>
+            {
                 // The module goes on without its choice, which waits; only what changed nothing is tried again. Without
                 // the module, a band policy that does not apply here could not even be turned off.
                 self.postpone_band(error);
@@ -291,6 +300,17 @@ impl Core {
             _ => {} // brought back, or kept for the next start
         }
         result
+    }
+
+    async fn restore(&self, name: Name, resume: Map<String, Value>) -> Result<(), Error> {
+        let module = &self.slot(name).module;
+        let restored = caught(module.restore(self.op(name, Kind::Work), resume)).await;
+        if let Some(result) = restored {
+            return result;
+        }
+        let error = self.crashed(name);
+        let _ = caught(self.stop_module(name)).await; // nobody knows what it left
+        Err(error)
     }
 
     /// Turning the module on failed: it is off, and its cleanup has to be confirmed before the next try.
@@ -346,8 +366,7 @@ impl Core {
             if !self.cleared().await || !waits || self.band_wait.get() != wait {
                 return; // what is still saved waits for the next start
             }
-            let op = self.op(Name::Wifi, Kind::Work);
-            let mut result = slot.module.restore(op, choice.resume.clone()).await;
+            let mut result = self.restore(Name::Wifi, choice.resume).await;
             if result.is_ok() {
                 result = self
                     .choose(Name::Wifi, |now| now.wanted().then(Choice::on))
@@ -392,7 +411,7 @@ impl Core {
     pub(super) async fn withdraw(&self, name: Name, event: &str) {
         let slot = self.slot(name);
         let resume = slot.choice().resume;
-        let result = async {
+        let result = caught(async {
             self.stop_module(name).await?;
             let done = slot.module.withdraw(self.op(name, Kind::Cleanup)).await;
             self.env.shared.drain(name).await;
@@ -402,9 +421,9 @@ impl Core {
                 ..Choice::default()
             };
             self.choose(name, |_| Some(off)).await
-        }
+        })
         .await;
-        if let Err(error) = result {
+        if let Err(error) = result.unwrap_or_else(|| Err(panicked())) {
             self.env
                 .diag
                 .event(name.as_str(), event)
@@ -549,6 +568,20 @@ impl Core {
         self.publish();
         Ok(())
     }
+}
+
+fn panicked() -> Error {
+    Error::new("PanicException", "The module stopped unexpectedly.")
+}
+
+/// `None`: the work panicked.
+async fn caught<T>(work: impl Future<Output = T>) -> Option<T> {
+    let mut work = pin!(work);
+    poll_fn(|cx| {
+        let polled = catch_unwind(AssertUnwindSafe(|| work.as_mut().poll(cx)));
+        polled.map_or(Poll::Ready(None), |done| done.map(Some))
+    })
+    .await
 }
 
 fn seconds(since: Instant) -> f64 {
