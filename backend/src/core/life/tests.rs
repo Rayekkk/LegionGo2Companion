@@ -658,7 +658,10 @@ mod band {
             let _ = std::fs::remove_dir_all(fakes.root.0.join("settings"));
             fakes.root.write("settings", "a file");
             seconds(30).await;
-            assert_eq!(fakes.status("rgb")["ready"], true);
+            let rgb = fakes.status("rgb");
+            assert_eq!(rgb["ready"], true);
+            assert_eq!(rgb["enabled"], true);
+            assert_eq!(rgb["pending"], false);
         });
     }
 }
