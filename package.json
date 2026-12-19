@@ -24,7 +24,7 @@
   "devDependencies": {
     "@decky/api": "^1.2.0",
     "@decky/ui": "^5.0.4",
-    "@rayek/deckykit": "github:Rayekkk/DeckyKit-RS#v0.4.0",
+    "@rayek/deckykit": "github:Rayekkk/DeckyKit-RS#v0.4.1",
     "@rollup/plugin-node-resolve": "^16.0.3",
     "@rollup/plugin-typescript": "^12.3.1",
     "@types/react": "^19.3.3",

@@ -130,7 +130,10 @@ class Plugin:
             process = await self._start()
             reader = await self._connect(process)
             if reader is not None:
-                await self._relay(reader)
+                try:
+                    await self._relay(reader)
+                except ConnectionError:
+                    pass  # how the connection of a killed program ends when it left a call unread
             code = await process.wait()
             self._ready.clear()
             for reply in self._pending.values():
@@ -166,7 +169,10 @@ class Plugin:
                 else:
                     reply.set_exception(RuntimeError(message["res"]))
             elif message.get("type") == 2:
-                await decky.emit(message["event"], *message["args"])
+                try:
+                    await decky.emit(message["event"], *message["args"])
+                except ConnectionError:
+                    pass  # Decky stops the plugin and reads no more events; the stop still needs the answers
 
     async def _lifecycle(self, step):
         if self._ready.is_set():
