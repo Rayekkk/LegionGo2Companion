@@ -462,10 +462,7 @@ impl Bridge {
             .core
             .call(Source::Desktop, "get_version", vec![])
             .await?;
-        let status = &status["state"];
-        let blocked =
-            status["blocked"] == true || status["error"].as_str().is_some_and(|e| !e.is_empty());
-        let reported = match blocked {
+        let reported = match status["state"]["blocked"] == true {
             true => Some(String::new()),
             false => self.core.reported_game(),
         };
