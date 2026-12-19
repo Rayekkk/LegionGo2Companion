@@ -70,6 +70,16 @@ impl Drop for Scratch {
     }
 }
 
+/// Whether a program that has `path` in its command line still runs.
+#[cfg(target_os = "linux")]
+pub fn in_use(path: &std::path::Path) -> bool {
+    let path = path.to_str().unwrap();
+    std::fs::read_dir("/proc").unwrap().flatten().any(|entry| {
+        let line = std::fs::read(entry.path().join("cmdline")).unwrap_or_default();
+        String::from_utf8_lossy(&line).contains(path)
+    })
+}
+
 /// Who owns the test's home folder: never root, as on a console.
 #[cfg(unix)]
 fn home_owner(home: &std::path::Path) -> (u32, u32) {

@@ -7,6 +7,8 @@ mod cpu;
 mod helper;
 mod keeping;
 mod profiles;
+#[cfg(target_os = "linux")]
+mod program;
 mod random;
 
 use std::fs::File;
