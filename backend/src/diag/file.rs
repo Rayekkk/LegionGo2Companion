@@ -25,9 +25,9 @@ const UNSAFE_LOG: &str = "UnsafeLogPath";
 
 /// A bounded queue and the thread behind it: the caller never waits for the disk.
 pub struct Writer {
-    queue: SyncSender<Option<String>>,
-    dropped: Arc<AtomicU64>,
-    ended: Receiver<()>,
+    pub(super) queue: SyncSender<Option<String>>,
+    pub(super) dropped: Arc<AtomicU64>,
+    pub(super) ended: Receiver<()>,
 }
 
 impl Writer {
