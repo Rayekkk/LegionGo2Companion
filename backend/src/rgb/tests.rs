@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 
+mod power;
 mod random;
 
 use std::collections::HashMap;
@@ -65,6 +66,7 @@ struct FakeState {
     dev_mem_ok: bool,
     mmio_bytes: HashMap<u64, u8>,
     fail_power_write: bool,
+    power_reads: usize,
     power_write_calls: usize,
     /// The controller is away.
     gone: bool,
@@ -86,6 +88,7 @@ impl Default for FakeState {
             dev_mem_ok: true,
             mmio_bytes,
             fail_power_write: false,
+            power_reads: 0,
             power_write_calls: 0,
             gone: false,
             looks: 0,
@@ -188,13 +191,9 @@ impl RgbHw for FakeHw {
     }
 
     fn read_power_mmio(&self, _root: &Root, layout: PowerLedLayout) -> Result<u8, Error> {
-        Ok(*self
-            .state
-            .lock()
-            .unwrap()
-            .mmio_bytes
-            .get(&layout.address())
-            .unwrap_or(&0))
+        let mut st = self.state.lock().unwrap();
+        st.power_reads += 1;
+        Ok(*st.mmio_bytes.get(&layout.address()).unwrap_or(&0))
     }
 
     fn write_power_mmio(
@@ -1053,7 +1052,9 @@ mod real_files {
         with_power_lock(&root, || Ok(())).unwrap();
         let held = std::fs::File::open(&lock).unwrap();
         let held = nix::fcntl::Flock::lock(held, nix::fcntl::FlockArg::LockExclusive).unwrap();
+        let asked = std::time::Instant::now();
         assert_eq!(refused().name(), "TimeoutError");
+        assert!(asked.elapsed() >= POWER_LOCK_WAIT, "it gave up at once");
         drop(held);
         with_power_lock(&root, || Ok(())).unwrap();
 
@@ -1064,9 +1065,15 @@ mod real_files {
         nix::unistd::mkfifo(&lock, nix::sys::stat::Mode::from_bits_truncate(0o600)).unwrap();
         assert_eq!(refused().name(), "ValueError");
         std::fs::remove_file(&lock).unwrap();
+        // A file only its owner can open would pass as the lock, were it not under another name too.
         scratch.write("victim", "keep");
-        symlink(scratch.0.join("victim"), &lock).unwrap();
+        let victim = scratch.0.join("victim");
+        std::fs::set_permissions(&victim, std::fs::Permissions::from_mode(0o600)).unwrap();
+        symlink(&victim, &lock).unwrap();
         refused();
+        std::fs::remove_file(&lock).unwrap();
+        std::fs::hard_link(&victim, &lock).unwrap();
+        assert_eq!(refused().name(), "ValueError");
         assert_eq!(scratch.read("victim"), "keep");
     }
 }
