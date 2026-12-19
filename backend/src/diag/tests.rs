@@ -396,8 +396,7 @@ fn three_files_of_a_megabyte_are_kept() {
     let writer = Writer::open(&root.0.join(LOG_DIR), "s".into()).unwrap();
     let line = format!("{{\"a\": \"{}\"}}", "x".repeat(4000));
     for _ in 0..1100 {
-        writer.emit(line.clone());
-        std::thread::sleep(Duration::from_micros(200));
+        writer.queue.send(Some(line.clone())).unwrap(); // waits, where `emit` would lose a line
     }
     writer.close();
     for name in FILES {

@@ -155,8 +155,8 @@ fn choices_a_pause_cut_short_come_back_after_it() {
     run(async {
         for own in [false, true] {
             let fakes = rgb_off().await;
-            // still busy when the updater has ended
-            reaches_the_controllers_after(&fakes, "restore", 6);
+            // still busy when the updater has ended, and when the try gives up (5 s)
+            reaches_the_controllers_after(&fakes, "restore", 7);
             let (on, ()) = tokio::join!(fakes.switch("rgb", true), async {
                 seconds(1).await;
                 match own {

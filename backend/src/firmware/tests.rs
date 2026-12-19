@@ -139,6 +139,7 @@ enum Write {
     Works(u32),
     /// The same, but the controller stays as it was.
     NoEffect,
+    /// Not at the first look: a test that looks at a running write must not find it already over.
     Exits(i32),
     /// Says nothing more; ends by SIGTERM...
     Silent,
@@ -342,7 +343,7 @@ impl Tool for FakeTool {
                 Some(0)
             }
             Write::NoEffect => Some(0),
-            Write::Exits(code) => {
+            Write::Exits(code) if self.polls > 1 => {
                 std::fs::write(&self.log, format!("{}failed", "x".repeat(600))).unwrap();
                 Some(code)
             }
