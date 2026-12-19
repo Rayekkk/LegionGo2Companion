@@ -375,9 +375,7 @@ impl Core {
                 .warning()
                 .log();
             let me = self.clone();
-            spawn(&self.env.diag, async move {
-                me.start_controllers_after_updater().await
-            });
+            spawn(&self.env.diag, async move { me.wait_for_updater().await });
         }
         self.start_modules(&Name::ALL).await;
         if self.closing.requested() {
@@ -415,7 +413,7 @@ impl Core {
             .unwrap_or(true)
     }
 
-    async fn start_controllers_after_updater(self: Rc<Self>) {
+    async fn wait_for_updater(self: Rc<Self>) {
         let deadline = Instant::now() + UPDATER_LIMIT;
         while self.updater_running().await {
             if Instant::now() > deadline {
@@ -431,13 +429,7 @@ impl Core {
                 return;
             }
         }
-        if !self.started.get() {
-            return;
-        }
-        self.env.shared.resume();
-        let controllers = Name::ALL.map(|n| n.is_controller().then_some(n));
-        let controllers: Vec<Name> = controllers.into_iter().flatten().collect();
-        self.start_modules(&controllers).await;
+        drop(Maintenance::end(&self));
         self.publish();
     }
 
@@ -460,13 +452,6 @@ impl Core {
                 }
             }
             drop(Maintenance::end(&self));
-            // a start the updater met failed, or was left out
-            let controllers = Name::ALL.into_iter().filter(|n| n.is_controller());
-            let controllers: Vec<Name> = controllers.collect();
-            for name in &controllers {
-                self.bring_back_later(*name);
-            }
-            self.start_modules(&controllers).await;
             self.publish();
         }
     }

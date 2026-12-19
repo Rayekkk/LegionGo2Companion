@@ -47,7 +47,7 @@ fn a_choice_that_waits_for_its_turn_is_not_brought_back_after_a_stop() {
         let slot = fakes.core.slot(Name::Rgb);
         slot.choice.replace(Some(waiting()));
         let held = fakes.core.hold(&[Name::Rgb]).await;
-        fakes.core.bring_back_later(Name::Rgb);
+        fakes.core.settle(Name::Rgb);
         unload_while(&fakes, held).await;
         let did = fakes.did();
         assert!(has(&did, "rgb.unload") && !has(&did, "rgb.restore"));

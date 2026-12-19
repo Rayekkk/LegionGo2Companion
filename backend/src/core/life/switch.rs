@@ -54,15 +54,8 @@ impl Core {
         }
         for &name in names {
             let slot = self.slot(name);
-            if slot.choice().pending && slot.applies() && !self.paused(name) {
-                let me = self.clone();
-                spawn(&self.env.diag, async move {
-                    let _held = me.hold(&[name]).await;
-                    if me.slot(name).choice().pending && !me.closing.requested() {
-                        me.withdraw(name, "module_recovery_failed").await;
-                        me.publish();
-                    }
-                });
+            if slot.choice().pending {
+                self.settle(name);
             }
         }
         for &name in names {
@@ -87,6 +80,32 @@ impl Core {
                 });
             }
         }
+    }
+
+    /// Beside the calls, once nothing else works in the module: make it what the user chose, as far as the plugin's
+    /// state allows. Whatever leaves that undone (turning off what still starts, a pause of the controllers) asks for
+    /// it here instead of finishing it where it happens to notice.
+    pub(super) fn settle(self: &Rc<Self>, name: Name) {
+        let me = self.clone();
+        spawn(&self.env.diag, async move {
+            let held = me.hold(&[name]).await;
+            let slot = me.slot(name);
+            if !me.started.get() || !slot.applies() || me.paused(name) {
+                return; // the next start, the module's hardware or the end of the pause asks again
+            }
+            if slot.choice().pending {
+                me.withdraw(name, "module_recovery_failed").await;
+            } else if slot.enabled() && !slot.running.get() {
+                if let Some((Ok(()), _held)) = me.start_in_turn(name, Some(held)).await {
+                    let _ = me.bring_back(name).await; // noted in the module's status
+                }
+            } else if slot.enabled() && !slot.choice().resume.is_empty() {
+                let _ = me.bring_back(name).await;
+            } else {
+                return;
+            }
+            me.publish();
+        });
     }
 
     pub(super) fn paused(&self, name: Name) -> bool {
@@ -175,7 +194,7 @@ impl Core {
     async fn start_one(&self, name: Name) -> Result<(), Error> {
         let slot = self.slot(name);
         if !slot.enabled() {
-            return Ok(()); // turned off while this waited for its turn: `bring_back` ends it
+            return Ok(()); // turned off while this waited for its turn
         }
         if slot.running.get() {
             return Ok(()); // started by a switch or a pass while this waited for the queue
@@ -227,38 +246,32 @@ impl Core {
                 .with(Key::Seconds, seconds(began))
                 .log();
         }
-        if !self.closing.requested() && self.started.get() {
-            if slot.choice().pending {
-                self.withdraw(name, "module_recovery_failed").await; // turned off while it started
-            } else if slot.running.get() && slot.choice() != Choice::on() {
-                let _ = self.bring_back(name).await; // noted in the module's status
-            }
+        if slot.running.get() && slot.choice() != Choice::on() {
+            let _ = self.bring_back(name).await; // noted in the module's status
         }
         slot.starting.set(false);
         self.publish();
     }
 
     /// Bring back what the user had before the module was turned off or the plugin updated, and save that it is done.
-    /// The module's queue is held.
+    /// The module's queue is held. Nothing, when it was turned off or everything stopped meanwhile.
     async fn bring_back(self: &Rc<Self>, name: Name) -> Result<(), Error> {
         let slot = self.slot(name);
         let choice = slot.choice();
         let mut result = Ok(());
-        if slot.enabled() && !choice.resume.is_empty() {
+        let goes_on = self.started.get() && slot.enabled();
+        if goes_on && !choice.resume.is_empty() {
             slot.starting.set(true);
             let op = self.op(name, Kind::Work);
             result = slot.module.restore(op, choice.resume.clone()).await;
         }
-        if result.is_ok() && slot.enabled() {
+        if goes_on && result.is_ok() && slot.enabled() {
             result = self.choose(name, Choice::on()).await;
         }
-        if slot.choice().pending {
-            // turned off meanwhile, also while that was saved
-            self.withdraw(name, "module_recovery_failed").await;
-            slot.starting.set(false);
-            return Ok(());
-        }
         slot.starting.set(false);
+        if !slot.enabled() {
+            return Ok(()); // turned off meanwhile, also while that was saved
+        }
         match &result {
             Err(error) if !interrupted(error) && (choice.update || name == Name::Wifi) => {
                 // The module goes on without its choice, which waits; only what changed nothing is tried again. Without
@@ -270,26 +283,6 @@ impl Core {
             _ => {} // brought back, or kept for the next start
         }
         result
-    }
-
-    /// The same beside the calls, for a module that runs but whose choices still wait: a pause cut that short.
-    pub(super) fn bring_back_later(self: &Rc<Self>, name: Name) {
-        let slot = self.slot(name);
-        let waits = move |me: &Self| {
-            let (slot, choice) = (me.slot(name), me.slot(name).choice());
-            slot.enabled() && slot.running.get() && !choice.resume.is_empty()
-        };
-        if !waits(self) || slot.starting.get() {
-            return;
-        }
-        let me = self.clone();
-        spawn(&self.env.diag, async move {
-            let _held = me.hold(&[name]).await;
-            if waits(&me) && !me.closing.requested() {
-                let _ = me.bring_back(name).await; // noted in the module's status
-                me.publish();
-            }
-        });
     }
 
     /// Turning the module on failed: it is off, and its cleanup has to be confirmed before the next try.
@@ -463,6 +456,7 @@ impl Core {
         }
         if !enabled && slot.starting.get() {
             self.turn_off_starting(name).await?;
+            self.settle(name);
             self.publish();
             return Ok(self.modules());
         }
@@ -503,9 +497,7 @@ impl Core {
             None => Ok(()), // it goes on alone: the status says "starting"
             Some((Ok(()), _held)) => self.bring_back(name).await,
             Some((Err(error), _held)) => {
-                if slot.choice().pending {
-                    self.withdraw(name, "module_recovery_failed").await; // turned off meanwhile
-                } else if !interrupted(&error) {
+                if slot.enabled() && !interrupted(&error) {
                     self.give_up(name, &on, &error).await;
                 }
                 self.publish();

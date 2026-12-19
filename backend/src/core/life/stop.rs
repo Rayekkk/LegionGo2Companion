@@ -273,6 +273,7 @@ impl Drop for Maintenance {
         self.0.env.shared.resume();
         for slot in self.0.slots.iter().filter(|s| s.name.is_controller()) {
             slot.module.resumed();
+            self.0.settle(slot.name); // what the pause cut short or left out
         }
     }
 }
