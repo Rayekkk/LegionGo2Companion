@@ -1029,8 +1029,14 @@ mod real_files {
 
     /// The Go S as its driver shows it.
     fn go_s() -> (Scratch, PathBuf) {
+        go_s_as("sys/devices/usb3", "1A86:E310", GO_S_DRIVER)
+    }
+
+    /// The same with its HID device in `folder`, with this identity and driver.
+    fn go_s_as(folder: &str, id: &str, driver: &str) -> (Scratch, PathBuf) {
         let scratch = Scratch::new();
-        let hid = "sys/devices/usb3/0003:1A86:E310.0003";
+        std::fs::create_dir_all(scratch.0.join("sys/devices")).unwrap();
+        let hid = &format!("{folder}/0003:{id}.0003");
         scratch.write(&format!("{hid}/touchpad/linux_mode"), "auto\n");
         std::fs::write(
             scratch.0.join(hid).join("report_descriptor"),
@@ -1044,7 +1050,7 @@ mod real_files {
         let link = scratch.0.join(GO_S_LED_REL);
         std::fs::create_dir_all(link.parent().unwrap()).unwrap();
         symlink(&leds, link).unwrap();
-        let driver = scratch.0.join("sys/bus/hid/drivers").join(GO_S_DRIVER);
+        let driver = scratch.0.join("sys/bus/hid/drivers").join(driver);
         std::fs::create_dir_all(&driver).unwrap();
         symlink(driver, scratch.0.join(hid).join("driver")).unwrap();
         let hid = std::fs::canonicalize(scratch.0.join(hid)).unwrap();
@@ -1070,6 +1076,20 @@ mod real_files {
         std::fs::write(hid.join("report_descriptor"), GO_S_USAGE_PAGE).unwrap();
         std::fs::remove_file(hid.join("touchpad/linux_mode")).unwrap();
         assert_eq!(RealHw.discover_go_s(&root), None);
+
+        const USB: &str = "sys/devices/usb3";
+        for (folder, id, driver, ours) in [
+            (USB, "1A86:E310", GO_S_DRIVER, true),
+            (USB, "1A86:E311", GO_S_DRIVER, true),
+            (USB, "1A86:E312", GO_S_DRIVER, false),
+            (USB, "17EF:E310", GO_S_DRIVER, false),
+            (USB, "1A86:E310", "hid-generic", false),
+            ("sys/fake", "1A86:E310", GO_S_DRIVER, false),
+        ] {
+            let (scratch, hid) = go_s_as(folder, id, driver);
+            let found = RealHw.discover_go_s(&scratch.root());
+            assert_eq!(found, ours.then_some(hid), "{folder} {id} {driver}");
+        }
     }
 
     #[test]

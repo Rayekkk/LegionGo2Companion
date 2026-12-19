@@ -636,23 +636,67 @@ fn stale_readback_succeeds_without_replaying_write_and_transient_dsdt_recovers()
     });
 }
 
+/// The rings as the kernel shows them: their HID device in `folder`, bound to `driver`.
+#[cfg(unix)]
+fn rings(
+    model: &str,
+    family: &str,
+    folder: &str,
+    hid: &str,
+    driver: &str,
+) -> Result<PathBuf, String> {
+    use std::os::unix::fs::symlink;
+    let scratch = Scratch::go2();
+    scratch.write("sys/class/dmi/id/product_name", model);
+    scratch.write("sys/class/dmi/id/product_family", family);
+    std::fs::create_dir_all(scratch.0.join("sys/devices")).unwrap();
+    let iface = rgb_interface(&scratch.root()).unwrap();
+    let link = scratch.0.join(iface.led_rel);
+    let hid = scratch.0.join(format!("{folder}/0003:{hid}.0001"));
+    let led = hid.join("leds").join(link.file_name().unwrap());
+    let driver = scratch.0.join("sys/bus/hid/drivers").join(driver);
+    for dir in [&led, &driver, link.parent().unwrap()] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    symlink(&driver, hid.join("driver")).unwrap();
+    symlink(&led, &link).unwrap();
+    let found = RealHw.resolve_led(&scratch.root(), &iface)?;
+    assert_eq!(found, std::fs::canonicalize(&led).unwrap());
+    Ok(found)
+}
+
 #[cfg(unix)]
 #[test]
 fn real_hw_resolves_led_symlink_hid_id_and_driver() {
-    let scratch = Scratch::go2();
-    let hid_dir = scratch.0.join("sys/devices/pci0000/0003:17EF:61EB.0001");
-    let led_real = hid_dir.join("leds/go:rgb:joystick_rings");
-    let drv_dir = scratch.0.join("sys/bus/hid/drivers/hid-lenovo-go");
-    std::fs::create_dir_all(&led_real).unwrap();
-    std::fs::create_dir_all(&drv_dir).unwrap();
-    std::os::unix::fs::symlink(&drv_dir, hid_dir.join("driver")).unwrap();
-    let class_link = scratch.0.join("sys/class/leds/go:rgb:joystick_rings");
-    std::fs::create_dir_all(class_link.parent().unwrap()).unwrap();
-    std::os::unix::fs::symlink(&led_real, &class_link).unwrap();
-
-    let iface = rgb_interface(&scratch.root()).unwrap();
-    let resolved = RealHw.resolve_led(&scratch.root(), &iface).unwrap();
-    assert_eq!(resolved, std::fs::canonicalize(&led_real).unwrap());
+    const USB: &str = "sys/devices/pci0000";
+    const GO: (&str, &[&str], &str) = (
+        "hid-lenovo-go",
+        &["17EF:61EB", "17EF:61EC", "17EF:61ED", "17EF:61EE"],
+        "17EF:61EF",
+    );
+    const GO_S: (&str, &[&str], &str) =
+        ("hid-lenovo-go-s", &["1A86:E310", "1A86:E311"], "1A86:E312");
+    let foreign = "The joystick-ring interface does not belong to the expected controller.";
+    for (model, family, (driver, ids, other)) in [
+        ("83N0", "Legion Go 8ASP2", GO),
+        ("83N1", "Legion Go 8AHP2", GO),
+        ("83E1", "", GO),
+        ("83L3", "", GO_S),
+        ("83N6", "", GO_S),
+    ] {
+        let found = |folder, hid, driver| rings(model, family, folder, hid, driver);
+        for hid in ids {
+            found(USB, hid, driver).unwrap();
+        }
+        let refused = |folder, hid, driver| found(folder, hid, driver).unwrap_err();
+        assert_eq!(refused(USB, other, driver), foreign, "{model}");
+        assert_eq!(refused("sys/fake", ids[0], driver), foreign, "{model}");
+        assert_eq!(
+            refused(USB, ids[0], "hid-generic"),
+            format!("The controller is bound to hid-generic, not {driver}."),
+            "{model}"
+        );
+    }
 }
 
 #[test]
