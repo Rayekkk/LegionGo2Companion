@@ -3,6 +3,7 @@
 
 mod races;
 mod random;
+mod settles;
 
 use super::stop::STOP_LIMIT;
 use super::*;
@@ -856,8 +857,7 @@ mod band {
             takes(&fakes, Name::Vibration, "start", 1);
             for name in [Name::Vibration, Name::Controller] {
                 let slot = fakes.core.slot(name);
-                slot.begun.set(false); // still to be started
-                slot.running.set(false);
+                slot.running.set(false); // still to be started
             }
             fakes.did();
             let began = tokio::time::Instant::now();

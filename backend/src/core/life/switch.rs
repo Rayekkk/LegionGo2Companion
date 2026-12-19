@@ -12,7 +12,7 @@ use std::time::Duration;
 use dk::{Error, Value, json};
 use tokio::time::Instant;
 
-use super::{Choice, Core, Health, Held, START_LIMIT};
+use super::{Choice, Core, Held, START_LIMIT};
 use crate::core::work::{Kind, PAUSED, STOPPED, Stop, spawn};
 use crate::core::{Name, refusal_code};
 use crate::diag::{Key, shown};
@@ -71,7 +71,7 @@ impl Core {
                 return;
             }
             // the user may be turning it on right now, or have done so while this waited
-            let runs = slot.starting.get() || slot.begun.get() && slot.ready();
+            let runs = slot.starting.get() || slot.running.get();
             if !slot.enabled() || !slot.applies() || self.paused(name) || runs {
                 continue;
             }
@@ -169,10 +169,7 @@ impl Core {
             .failure()
             .error(error)
             .log();
-        *self.slot(name).health.borrow_mut() = Health {
-            ready: false,
-            error: shown(error),
-        };
+        *self.slot(name).failure.borrow_mut() = shown(error);
     }
 
     async fn start_one(&self, name: Name) -> Result<(), Error> {
@@ -188,11 +185,7 @@ impl Core {
             stop.request();
         }
         *slot.stop.borrow_mut() = stop;
-        let failed_before = slot.begun.replace(true) && !slot.ready();
-        *slot.health.borrow_mut() = Health {
-            ready: false,
-            error: String::new(),
-        };
+        let failed_before = !slot.failure.take().is_empty();
         let result = async {
             if failed_before {
                 // the failed start may have left monitors: they end before new ones begin
@@ -203,7 +196,6 @@ impl Core {
         .await;
         match result {
             Ok(()) => {
-                slot.health.borrow_mut().ready = true;
                 slot.running.set(true);
                 Ok(())
             }
@@ -219,7 +211,7 @@ impl Core {
                 self.note_failed_start(name, &error);
                 if let Err(cleanup) = self.stop_module(name).await {
                     let text = format!(" Cleanup failed: {}", shown(&cleanup));
-                    slot.health.borrow_mut().error += &text;
+                    *slot.failure.borrow_mut() += &text;
                 }
                 Err(error)
             }
@@ -228,7 +220,7 @@ impl Core {
 
     async fn finish_late(self: &Rc<Self>, name: Name, began: Instant) {
         let slot = self.slot(name);
-        if slot.ready() {
+        if slot.running.get() {
             self.env
                 .diag
                 .event(name.as_str(), "module_started_late")
@@ -238,7 +230,7 @@ impl Core {
         if !self.closing.requested() && self.started.get() {
             if slot.choice().pending {
                 self.withdraw(name, "module_recovery_failed").await; // turned off while it started
-            } else if slot.ready() && slot.choice() != Choice::on() {
+            } else if slot.running.get() && slot.choice() != Choice::on() {
                 let _ = self.bring_back(name).await; // noted in the module's status
             }
         }
@@ -285,7 +277,7 @@ impl Core {
         let slot = self.slot(name);
         let waits = move |me: &Self| {
             let (slot, choice) = (me.slot(name), me.slot(name).choice());
-            slot.enabled() && slot.ready() && !choice.pending && !choice.resume.is_empty()
+            slot.enabled() && slot.running.get() && !choice.resume.is_empty()
         };
         if !waits(self) || slot.starting.get() {
             return;
@@ -310,7 +302,7 @@ impl Core {
             ..Choice::default()
         });
         self.save_noted(name).await;
-        if slot.ready()
+        if slot.running.get()
             && let Err(error) = self.stop_module(name).await
         {
             self.env
@@ -370,7 +362,11 @@ impl Core {
                 return;
             }
             let _held = self.hold(&[Name::Wifi]).await;
-            if self.closing.requested() || self.shut() || slot.choice() != choice || !slot.ready() {
+            if self.closing.requested()
+                || self.shut()
+                || slot.choice() != choice
+                || !slot.running.get()
+            {
                 return; // what is still saved waits for the next start
             }
             let op = self.op(Name::Wifi, Kind::Work);
@@ -495,7 +491,7 @@ impl Core {
                 "Retry disabling this module to finish restoration first.",
             ));
         }
-        if slot.enabled() && slot.ready() {
+        if slot.enabled() && slot.running.get() {
             return Ok(());
         }
         let on = Choice {

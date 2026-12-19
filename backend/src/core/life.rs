@@ -125,26 +125,18 @@ impl Choice {
     }
 }
 
-/// Whether the last start worked.
-#[derive(Clone)]
-struct Health {
-    ready: bool,
-    error: String,
-}
-
 /// A module and where it is in its life.
 struct Slot {
     name: Name,
     module: Rc<dyn Module>,
     /// `None`: the default, on.
     choice: RefCell<Option<Choice>>,
-    health: RefCell<Health>,
     /// It starts, or its choices are being brought back: its calls are refused.
     starting: Cell<bool>,
-    /// It was started at least once, whatever came of it.
-    begun: Cell<bool>,
-    /// Its last start worked and nothing has stopped it since; `ready` stays as it was when the module is turned off.
+    /// Its last start worked and nothing has stopped it since.
     running: Cell<bool>,
+    /// Why its last start failed, "" when it did not or there was none.
+    failure: RefCell<String>,
     /// `None` until the console is known.
     applies: Cell<Option<bool>>,
     /// Held by whatever runs in the module. Controller and remap share one: both use InputPlumber's filters and
@@ -167,8 +159,8 @@ impl Slot {
         choice.enabled && !choice.pending
     }
 
-    fn ready(&self) -> bool {
-        self.health.borrow().ready
+    fn failed(&self) -> bool {
+        !self.failure.borrow().is_empty()
     }
 
     fn applies(&self) -> bool {
@@ -234,13 +226,9 @@ impl Core {
                 name,
                 module,
                 choice: RefCell::default(),
-                health: RefCell::new(Health {
-                    ready: true,
-                    error: String::new(),
-                }),
                 starting: Cell::default(),
-                begun: Cell::default(),
                 running: Cell::default(),
+                failure: RefCell::default(),
                 applies: Cell::default(),
                 queue: match name {
                     Name::Controller | Name::Remap => shared.clone(),
@@ -287,10 +275,11 @@ impl Core {
         &self.slots[name as usize]
     }
 
-    /// It starts, or a running pass over the modules still has to come to it.
+    /// It starts, or will: it is on and neither runs nor has failed, and nothing keeps it closed.
     fn starting(&self, slot: &Slot) -> bool {
-        let waits = slot.enabled() && !slot.ready() && !slot.begun.get();
-        slot.starting.get() || waits && self.pass.try_lock().is_err()
+        let closed = self.blocked.get() || self.closing.requested() || self.paused(slot.name);
+        let waits = slot.enabled() && slot.applies() && !slot.running.get() && !slot.failed();
+        slot.starting.get() || waits && !closed
     }
 
     fn op(&self, name: Name, kind: Kind) -> Op {
@@ -404,14 +393,11 @@ impl Core {
             Some(names.join(",")).filter(|names| !names.is_empty())
         };
         self.plugin_event("startup_complete")
-            .with(
-                Key::Ready,
-                names(&|s| s.enabled() && s.applies() && s.ready()),
-            )
+            .with(Key::Ready, names(&|s| s.enabled() && s.running.get()))
             .with(Key::NotApplicable, names(&|s| !s.applies()))
             .with(
                 Key::Failed,
-                names(&|s| !s.ready() && !self.starting(s) || s.choice().pending),
+                names(&|s| s.failed() && !self.starting(s) || s.choice().pending),
             )
             .with(Key::Starting, names(&|s| self.starting(s)))
             .log();
@@ -474,13 +460,13 @@ impl Core {
                 }
             }
             drop(Maintenance::end(&self));
-            // a start the updater met failed
-            let failed = |n: &Name| n.is_controller() && !self.slot(*n).ready();
-            let failed: Vec<Name> = Name::ALL.into_iter().filter(failed).collect();
-            for name in Name::ALL.into_iter().filter(|n| n.is_controller()) {
-                self.bring_back_later(name);
+            // a start the updater met failed, or was left out
+            let controllers = Name::ALL.into_iter().filter(|n| n.is_controller());
+            let controllers: Vec<Name> = controllers.collect();
+            for name in &controllers {
+                self.bring_back_later(*name);
             }
-            self.start_modules(&failed).await;
+            self.start_modules(&controllers).await;
             self.publish();
         }
     }
@@ -541,7 +527,6 @@ impl Core {
         }
         for name in &new {
             self.slot(*name).applies.set(Some(true));
-            self.slot(*name).health.borrow_mut().ready = false; // until it has started
         }
         if let Some(known) = self.device.borrow_mut().as_mut() {
             known.controller_driver |= device.controller_driver;
@@ -585,17 +570,17 @@ impl Core {
     /// Every module for the panel and the Desktop app.
     pub fn modules(&self) -> Value {
         let entries = self.slots.iter().map(|slot| {
-            let (choice, health) = (slot.choice(), slot.health.borrow().clone());
-            let enabled = slot.enabled();
+            let (choice, enabled) = (slot.choice(), slot.enabled());
             let error = match choice.error.is_empty() && enabled {
-                true => health.error, // a failed start no longer matters once the module is off
+                true => slot.failure.borrow().clone(), // no longer matters once the module is off
                 false => choice.error,
             };
             let mut entry = json!({
                 "enabled": enabled,
                 // null until the console is known: both wait rather than show every module
                 "applicable": slot.applies.get(),
-                "ready": health.ready,
+                // one that is off lacks nothing
+                "ready": slot.running.get() || !enabled && !slot.failed(),
                 "pending": choice.pending,
                 "error": error,
                 "note": "",

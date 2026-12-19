@@ -227,7 +227,7 @@ impl Core {
             "This module is disabled. Enable it in Manage modules."
         } else if self.starting(slot) {
             "This module is still starting. Try again in a moment."
-        } else if !slot.ready() {
+        } else if !slot.running.get() {
             "This module could not start. Retry it in Manage modules."
         } else {
             return Ok(());
