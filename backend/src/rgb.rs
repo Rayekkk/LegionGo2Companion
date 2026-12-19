@@ -2024,6 +2024,12 @@ async fn drift_loop(op: Op, worker: Worker) -> Result<(), Error> {
             {
                 Ok(c) => c,
                 Err(exc) if exc.name() == crate::core::work::STOPPED => return Err(exc),
+                Err(exc) if exc.name() == PAUSED => {
+                    // Refused before anything was written: made up for at the first check after the pause.
+                    retry_pending = true;
+                    worker.lock().settle_force |= wake_end;
+                    continue;
+                }
                 Err(exc) => {
                     op.event("drift_verification_failed")
                         .warning()

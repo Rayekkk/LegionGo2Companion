@@ -413,6 +413,44 @@ fn maintenance_that_begins_during_a_wake_or_a_check_does_not_end_the_checks() {
     });
 }
 
+#[test]
+fn a_check_cut_short_by_maintenance_is_no_failure_and_is_made_up_for_at_once() {
+    run(async {
+        let maintained = async |rig: &Rig| {
+            rig.env.clock.advance(Duration::from_secs(3));
+            rig._scratch.write("proc/77/comm", "fwupdmgr\n");
+            seconds(5).await;
+            assert!(rig.env.shared.paused());
+            std::fs::remove_dir_all(rig._scratch.0.join("proc/77")).unwrap();
+            rig.env.clock.advance(Duration::from_secs(3));
+            seconds(30).await;
+            rig.set_attr("effect", "rainbow");
+            assert!(rig.written().is_empty());
+            rig.env.shared.resume();
+            seconds(6).await;
+            assert!(rig.env.diag.find("drift_verification_failed").is_none());
+        };
+        let rig = Rig::go2();
+        rig.call("rgb_set_control_enabled", vec![json!(true)]).await;
+        rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+        rig.written();
+        // One of the frequent checks after the start.
+        seconds(7).await;
+        maintained(&rig).await;
+        assert_eq!(rig.written(), ["effect"]);
+
+        // The forced pass once a returned controller has settled.
+        rig.module.controller_event();
+        seconds(STARTUP_SETTLE.as_secs()).await;
+        assert!(rig.written().is_empty());
+        maintained(&rig).await;
+        assert_eq!(rig.written(), PROFILE_WRITES);
+        seconds(120).await;
+        assert!(rig.written().is_empty());
+        rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+    });
+}
+
 #[cfg(unix)]
 #[test]
 fn an_attribute_is_read_and_written_whole_and_never_through_a_link() {
