@@ -18,7 +18,7 @@ use crate::core::Root;
 use crate::core::testing::env;
 use crate::fan::client::{Client, Local};
 use crate::fan::ec::{Ports, fault};
-use crate::fan::hw::{Channel, Host, fan_unowned, monotonic, sleep};
+use crate::fan::hw::{Channel, Host, Times, fan_unowned, monotonic, sleep};
 use crate::fan::policy::{BALANCED, HARD_MAX_C};
 use crate::fan::{Hardware, Watchdog};
 
@@ -330,6 +330,40 @@ fn a_stop_is_quick() {
     bench.no_fault();
 }
 
+/// While its backup lives the fan is not free, but it is not waited for without a limit.
+#[test]
+fn a_guardian_gives_its_backup_two_seconds_to_end() {
+    let bench = Bench::new();
+    let client = bench.running();
+    let session = client.snapshot()["session"].as_str().unwrap().to_owned();
+    let backup = pid(&client, "backup_pid");
+    bench.send(backup, Signal::SIGSTOP).unwrap();
+    let channel = client.channel().unwrap();
+    let began = monotonic();
+    client.withdraw();
+    let closed = until_packet(&channel, |packet| packet["kind"] == "closed");
+    assert!(monotonic() - began >= 2.0, "{closed}");
+    assert_eq!(closed["automatic"], true);
+    assert!(until(10.0, || client.gone()));
+    assert!(bench.run(&session).exists(), "the backup still needs it");
+    kill(backup, Signal::SIGCONT).unwrap();
+    bench.released(5.0);
+    assert!(until(5.0, || !bench.run(&session).exists()));
+    bench.no_fault();
+}
+
+/// The guardian cannot prove the release any more, so the plugin waits for its backup's.
+#[test]
+fn a_release_by_the_backup_is_waited_for() {
+    let bench = Bench::new();
+    let client = bench.running();
+    bench.mark("release-fails", "4"); // each costs it a tenth of a second
+    send(&client, "guardian_pid", Signal::SIGKILL);
+    assert_eq!(client.close(), Ok(()));
+    assert_eq!(client.snapshot()["error"], "EC owner died");
+    bench.released(0.5);
+}
+
 #[test]
 fn a_release_is_repeated_until_it_works() {
     let bench = Bench::new();
@@ -512,6 +546,26 @@ fn a_fan_gets_its_time_to_stop() {
     bench.no_fault();
 }
 
+/// The answer to a new curve says so only when the fan stands still and the EC asks for nothing.
+#[test]
+fn the_answer_to_a_stop_tells_whether_the_fan_stands_still() {
+    for (tach, curve, stands) in [
+        ("0", flat(0, 4800), true),
+        ("900", flat(0, 4800), false),
+        ("0", CURVE, false),
+    ] {
+        let bench = Bench::new();
+        bench.mark("tach", tach);
+        let client = bench.started();
+        let channel = client.channel().unwrap();
+        let command = json!({"op": "configure", "enabled": true, "curve": curve, "revision": 1});
+        channel.send(&command).unwrap();
+        let answer = until_packet(&channel, |packet| packet["kind"] == "configured");
+        assert_eq!(answer["stop_verified"], stands, "{answer}");
+        client.close().unwrap();
+    }
+}
+
 /// Without any cooling, each time the curve changes.
 #[test]
 fn a_lower_curve_slows_the_fan() {
@@ -561,7 +615,8 @@ fn a_session_keeps_its_pace() {
     client.configure(true, &CURVE).unwrap();
     while channel.receive().is_ok() {}
     let (began, looks) = (monotonic(), bench.looks());
-    let (mut reports, mut receipts) = (0, vec![]);
+    let (mut reports, mut receipts, mut pulses) = (0, vec![], vec![]);
+    let session = client.snapshot()["session"].as_str().unwrap().to_owned();
     let seen = until(20.0, || {
         while channel.receive().is_ok() {
             reports += 1;
@@ -570,6 +625,8 @@ fn a_session_keeps_its_pace() {
         if let Some(at) = at.filter(|at| receipts.last() != Some(at)) {
             receipts.push(at);
         }
+        let pulse = bench.json(&format!("{session}/pulse.json"))["monotonic"].as_f64();
+        pulses.extend(pulse.filter(|at| pulses.last() != Some(at)));
         receipts.len() == 4
     });
     assert!(seen, "{receipts:?}");
@@ -577,9 +634,36 @@ fn a_session_keeps_its_pace() {
     let most = (monotonic() - began) / 0.5 + 2.0;
     assert!(f64::from(reports) <= most, "{reports} reports, not {most}");
     assert!(f64::from(looks) <= most, "{looks} readings, not {most}");
+    let most = (monotonic() - began) + 2.0; // a sign of life each second
+    assert!(pulses.len() as f64 <= most, "{pulses:?}");
     let spaced = receipts.windows(2).all(|pair| pair[1] - pair[0] > 1.999);
     assert!(spaced, "{receipts:?}");
     client.close().unwrap();
+}
+
+/// As with a plugin that hangs: what cannot be told to it is left out.
+#[test]
+fn a_session_goes_on_while_nobody_reads_its_reports() {
+    let bench = Bench::new();
+    let (ours, its) = Channel::pair().unwrap();
+    let same = Channel(its.0.try_clone().unwrap());
+    let mut program = bench.host().program("fan-guardian", &["0".into()]);
+    let mut guardian = program.stdin(its.0).spawn().unwrap();
+    drop(program);
+    until_packet(&ours, |packet| packet["kind"] == "ready");
+    let command = json!({"op": "configure", "enabled": true, "curve": CURVE, "revision": 1});
+    ours.send(&command).unwrap();
+    until_packet(&ours, |packet| packet["kind"] == "configured");
+    while same.send(&json!({"kind": "x"})).is_ok() {}
+    drop(same);
+    let full = monotonic();
+    let receipt = || bench.json("last.json");
+    let later = until(20.0, || receipt()["monotonic"].as_f64() > Some(full + 2.0));
+    assert!(later && receipt()["active"] == true, "{}", receipt());
+    assert_eq!(bench.override_(), 1800);
+    drop(ours);
+    assert!(guardian.wait().unwrap().success());
+    assert_eq!(bench.released(1.0)["outcome"], "pause");
 }
 
 #[test]
@@ -766,6 +850,55 @@ fn owners_that_cannot_be_looked_up_are_not_a_foreign_one() {
     assert_eq!(seen["ownership"]["state"], "unavailable");
 }
 
+/// A console whose EC answers slowly.
+struct Slow(Arc<dyn Host>);
+
+impl Host for Slow {
+    fn root(&self) -> Root {
+        self.0.root()
+    }
+
+    fn ports(&self) -> Result<Box<dyn Ports>, Error> {
+        sleep(0.8);
+        self.0.ports()
+    }
+
+    fn program(&self, _role: &str, _args: &[String]) -> Command {
+        unreachable!("a look starts nothing")
+    }
+}
+
+#[test]
+fn a_look_that_took_long_is_no_reading() {
+    let bench = Bench::new();
+    let seen = Local(Arc::new(Slow(bench.host()))).read_automatic(&env(&bench.scratch).diag);
+    assert_eq!(seen["valid"], false);
+    let text = "Passive fan reading exceeded its time budget.";
+    assert_eq!(seen["error"], text);
+}
+
+#[test]
+fn the_console_itself_is_asked() {
+    let bench = Bench::new();
+    let local = Local(bench.host());
+    let before = monotonic();
+    let now = local.now();
+    assert!((before..=monotonic()).contains(&now) && now != 1.0);
+    assert_eq!(local.platform(), Ok(false));
+    assert!(local.last_session().is_empty());
+    bench.running().close().unwrap();
+    assert_eq!(local.last_session()["outcome"], "pause");
+    for (name, value) in [
+        ("product_name", "83N1"),
+        ("product_version", "Legion Go 8AHP2"),
+        ("bios_version", "RQCN10WW"),
+    ] {
+        let file = format!("sys/class/dmi/id/{name}");
+        bench.scratch.write(&file, value);
+    }
+    assert_eq!(local.platform(), Ok(true)); // a beta
+}
+
 #[test]
 fn what_a_killed_session_left_is_released_at_the_start() {
     let bench = Bench::new();
@@ -828,7 +961,7 @@ fn a_new_bios_that_works_otherwise_is_refused() {
     for (marker, content) in [("tach", "800"), ("ignore-target", "")] {
         let bench = Bench::new();
         bench.scratch.write(NEW_BIOS.0, NEW_BIOS.1);
-        bench.mark("self-test", "1");
+        bench.mark("self-test", "2");
         bench.mark(marker, content);
         let error = bench.client().start().unwrap_err();
         assert_eq!((error.name(), error.message()), ("RuntimeError", changed));
@@ -864,6 +997,21 @@ fn the_self_test_wants_the_target_followed_twice() {
         let client = bench.client();
         assert_eq!(client.start().is_ok(), passes, "{readings}");
         assert_eq!(bench.path(FIRMWARE).exists(), passes);
+        let _ = client.close();
+        bench.released(2.0);
+    }
+}
+
+/// Within 15 %, which is 450 RPM here.
+#[test]
+fn the_self_test_takes_a_fan_that_turns_about_as_fast_as_asked() {
+    for (tach, seconds, passes) in [("2560", "5", true), ("2500", "1", false)] {
+        let bench = Bench::new();
+        bench.scratch.write(NEW_BIOS.0, NEW_BIOS.1);
+        bench.mark("self-test", seconds);
+        bench.mark("tach", tach);
+        let client = bench.client();
+        assert_eq!(client.start().is_ok(), passes, "{tach}");
         let _ = client.close();
         bench.released(2.0);
     }
@@ -930,6 +1078,10 @@ impl Host for Scripted {
         command.current_dir(self.root().path("test"));
         command
     }
+
+    fn times(&self) -> Times {
+        self.0.times()
+    }
 }
 
 /// For the marker, but not for ever.
@@ -985,6 +1137,51 @@ fn the_last_words_of_a_dead_guardian_are_heard() {
     assert_eq!(state["kind"], "closed");
     assert_eq!(state["outcome"], "retry");
     assert_eq!(client.close(), Ok(()));
+}
+
+/// Three seconds, and what a self-test may take.
+#[test]
+fn a_guardian_that_says_nothing_is_given_up() {
+    let bench = Bench::new();
+    bench.mark("self-test", "0");
+    let client = Arc::new(Client::new(Arc::new(Scripted(bench.host(), WAIT.into()))));
+    let same = client.clone();
+    let began = monotonic();
+    let start = std::thread::spawn(move || (same.start(), monotonic()));
+    assert!(until(30.0, || !client.connected() && monotonic() > began + 1.0));
+    let given_up = monotonic() - began;
+    bench.mark("go", "");
+    let (started, _) = start.join().unwrap();
+    assert_eq!(started.unwrap_err().name(), "TimeoutError");
+    assert!(given_up >= 3.0, "{given_up}");
+}
+
+#[test]
+fn an_answer_that_is_not_the_wish_is_a_fault() {
+    let answer = |active: bool, automatic: bool| {
+        let more = json!({"revision": 1, "active": active, "automatic": automatic});
+        says("configured", more)
+    };
+    for (enabled, active, automatic) in [
+        (true, false, true),
+        (true, false, false),
+        (false, true, false),
+        (false, false, false),
+    ] {
+        let bench = Bench::new();
+        // after the command, which it waits for
+        let script = [
+            "head -c 1 <&0 >/dev/null\n",
+            &answer(active, automatic),
+            WAIT,
+        ];
+        let client = scripted(&bench, &script);
+        let error = client.configure(enabled, &CURVE).unwrap_err();
+        let text = "Fan intent was not confirmed by EC readback.";
+        assert_eq!(error.message(), text, "{enabled} {active} {automatic}");
+        bench.mark("go", "");
+        assert!(client.close().is_err());
+    }
 }
 
 /// /run can be full: then there is no receipt.

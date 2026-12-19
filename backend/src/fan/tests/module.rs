@@ -612,6 +612,17 @@ fn three_retries_in_ten_minutes_and_then_off() {
         assert_eq!(test.saved()["enabled"], false);
         assert!(test.env.diag.find("control_fault").is_some());
 
+        // the first one counts for ten minutes, not a moment longer
+        for (apart, on) in [(595.5, false), (596.0, true)] {
+            let test = Test::running().await;
+            test.wait(0.25).await; // between two looks at the guardian
+            for wait in [2.0, 2.0, apart, 1.0] {
+                test.end("retry", "EC owner died");
+                test.wait(wait).await;
+            }
+            assert_eq!(test.saved()["enabled"], on, "{apart}");
+        }
+
         // far enough apart they never add up
         let test = Test::running().await;
         for _ in 0..8 {
@@ -642,6 +653,28 @@ fn a_fault_is_off_at_once() {
             test.enable().await.unwrap();
             assert_eq!(test.state().await["error"], "");
         }
+    });
+}
+
+#[test]
+fn only_a_review_of_lost_settings_takes_an_error_away() {
+    run(async {
+        let test = Test::running().await;
+        test.end("fault", "Fan override changed outside its owner.");
+        test.wait(1.0).await;
+        let save = json!(["global", curve(1600), test.saved()["revision"]]);
+        let state = test.call("fan_save_curve", save).await.unwrap();
+        assert_eq!(state["error"], "Fan override changed outside its owner.");
+    });
+}
+
+#[test]
+fn what_a_running_session_complains_about_is_shown() {
+    run(async {
+        let test = Test::running().await;
+        test.fake.world().ending = Some(json!({"error": "EC busy"}));
+        test.wait(0.6).await;
+        assert_eq!(test.state().await["error"], "EC busy");
     });
 }
 
@@ -1039,6 +1072,29 @@ fn a_stop_releases_beside_a_running_call() {
         assert_eq!(test.saved()["global_curve"], curve(1800));
         refused(test.enable().await, "Fan Control is shutting down.");
         assert!(!test.did().contains(&"start".to_owned()));
+    });
+}
+
+/// The session ends by the withdrawal; the monitor does not take it for a failed one.
+#[test]
+fn a_closing_plugin_leaves_its_session_alone() {
+    run(async {
+        let test = Test::running().await;
+        test.fan.closing();
+        test.wait(5.0).await;
+        assert_eq!(test.did(), ["withdraw"]);
+        test.unload().await;
+    });
+}
+
+#[test]
+fn a_start_into_a_stop_looks_at_nothing() {
+    run(async {
+        let test = Test::new();
+        let op = test.op(Kind::Start);
+        test.stops.borrow().iter().for_each(Stop::request);
+        let _ = test.fan.start(op).await;
+        assert!(test.did().is_empty());
     });
 }
 

@@ -144,7 +144,70 @@ fn a_message_has_a_largest_size() {
         }
         Message::size(&data)
     };
-    assert_eq!(of(LONGEST as u32 - 16, 0), Some(LONGEST));
-    assert_eq!(of(LONGEST as u32 - 15, 0), None);
+    let most = 128 * 1024;
+    assert_eq!(of(most - 16, 0), Some(most as usize));
+    assert_eq!(of(most - 15, 0), None);
     assert_eq!(of(u32::MAX, u32::MAX), None);
+}
+
+/// A connection, and the bus at its other end.
+fn bus() -> (Bus, UnixStream) {
+    let (socket, other) = UnixStream::pair().unwrap();
+    let bus = Bus {
+        socket,
+        serial: 0,
+        buffer: vec![],
+        files: vec![],
+        waiting: VecDeque::new(),
+    };
+    (bus, other)
+}
+
+/// Do this in a thread of its own: it has to end.
+#[track_caller]
+fn ends<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    let (done, result) = std::sync::mpsc::channel();
+    std::thread::spawn(move || done.send(work()));
+    let limit = std::time::Duration::from_secs(60);
+    result.recv_timeout(limit).expect("it waits")
+}
+
+/// The guardian must look at the fan meanwhile.
+#[test]
+fn a_bus_that_reads_nothing_is_not_waited_for() {
+    let (bus, _other) = bus();
+    let sent = ends(move || bus.write(&vec![0; 16 << 20]));
+    assert!(sent.is_err(), "only a part was sent");
+}
+
+#[test]
+fn a_greeting_in_pieces_gets_no_more_time() {
+    use std::io::Write;
+    let (mut bus, mut other) = bus();
+    std::thread::spawn(move || {
+        while other.write_all(b"x").is_ok() {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    });
+    let greeted = ends(move || bus.expect("OK ", monotonic() + 0.5));
+    assert_eq!(greeted, Err(unavailable(Errno::ETIMEDOUT)));
+}
+
+/// 64 signals may come before the answer of a call; they are kept for later.
+#[test]
+fn a_call_among_many_signals_is_answered() {
+    use std::io::Write;
+    for (signals, answered) in [(64, true), (65, false)] {
+        let (mut bus, mut other) = bus();
+        for _ in 0..signals {
+            other
+                .write_all(&message(true, SIGNAL, (5, 0), &[], &[]))
+                .unwrap();
+        }
+        let answer = message(true, METHOD_RETURN, (5, 1), &[], &[]);
+        other.write_all(&answer).unwrap();
+        let called = bus.call(BUS, BUS_PATH, BUS, "Hello", &[]);
+        assert_eq!(called.is_ok(), answered, "{signals}");
+        assert_eq!(bus.waiting.len(), signals);
+    }
 }

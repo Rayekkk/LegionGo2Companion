@@ -140,6 +140,7 @@ fn everyone_with_the_ports_open_is_found() {
     let root = bench.root();
     std::fs::create_dir(bench.path("proc/300")).unwrap(); // ended while it was looked at
     check_owners(&root).unwrap();
+    assert_eq!(foreign_writers(&root), ""); // nobody to name
     bench.holder(301, "one", "");
     bench.holder(302, "two", "");
     let text = foreign_writers(&root);
@@ -444,6 +445,16 @@ fn a_sleep_shows_as_a_gap_between_two_clocks() {
     *before.as_mut().unwrap() -= 1.0;
     let text = "Suspend/resume detected; firmware automatic restored.";
     fails(check_awake(&mut before), "Pause", text);
+    // it is the difference between them, 0 on a console that has never slept
+    let clock = |id| std::time::Duration::from(nix::time::clock_gettime(id).unwrap());
+    let boot = clock(nix::time::ClockId::CLOCK_BOOTTIME);
+    let apart = (boot - clock(nix::time::ClockId::CLOCK_MONOTONIC).min(boot)).as_secs_f64();
+    let seen = (0..20).any(|_| {
+        let mut gap = None;
+        check_awake(&mut gap).unwrap();
+        (gap.unwrap() - apart).abs() < 0.25 // unless this program had to wait between the two
+    });
+    assert!(seen);
 }
 
 /// Only a sleep during the session counts.
@@ -745,6 +756,8 @@ fn serve(
                 text(&mut late, ":1.6");
                 let fields = [(7, ":1.6"), (8, "s")];
                 bus.write_all(&message(2, &fields, serial + 100, 0, &late))?; // answers another call
+                let error = [(4, "org.example.Error"), (7, ":1.5"), (8, "s")];
+                bus.write_all(&message(3, &error, serial + 100, 0, &late))?; // and so does this
                 text(&mut words, if odd == Odd::NoOwner { "" } else { ":1.5" });
                 bus.write_all(&reply("s", &words))?;
             }

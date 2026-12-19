@@ -131,6 +131,30 @@ fn a_fan_is_stalled_only_after_its_whole_grace() {
     assert!(control.is_stalled(0, 12.25, 12.0));
 }
 
+/// The lowest speed is 1500 RPM: the fan has to reach six tenths of it.
+#[test]
+fn a_fan_is_stalled_below_six_tenths_of_its_speed() {
+    let control = CurveControl::new(0.0, 45.0, &BALANCED.map(|[t, _]| [t, MIN_RPM]));
+    assert!(control.is_stalled(899, 13.0, 12.0));
+    assert!(!control.is_stalled(900, 13.0, 12.0));
+}
+
+/// Where the curve is flat the temperature falls without a change of the speed: that counts as cooled down.
+#[test]
+fn a_fall_along_a_flat_part_of_the_curve_counts() {
+    let mut curve = BALANCED.map(|[t, _]| [t, 3000]);
+    curve[3] = [50, 3000];
+    curve[2] = [49, 2000];
+    (curve[0][1], curve[1][1]) = (1500, 1500);
+    let mut control = CurveControl::new(0.0, 60.0, &curve);
+    assert_eq!(control.step(&curve, 50.0, 1.0), 3000);
+    for quarter in 8..28 {
+        control.step(&curve, 49.0, f64::from(quarter) * 0.25);
+    }
+    assert_eq!(control.target, 3000);
+    assert!(control.step(&curve, 49.0, 7.0) < 3000); // after its five seconds
+}
+
 /// Issue #11: a fan that had to start again runs for a minute and stops only 5 °C below where it started.
 #[test]
 fn a_restarted_fan_stops_late() {
@@ -306,6 +330,64 @@ impl Ports for ModelPorts {
 
 fn diag() -> Diag {
     env(&Scratch::new()).diag
+}
+
+/// Between the two readings before the first write another program or the firmware changes one register.
+struct Unsteady {
+    ports: ModelPorts,
+    register: (u16, u8),
+    readings: u32,
+}
+
+impl Ports for Unsteady {
+    fn read(&mut self, port: u16) -> Result<u8, Error> {
+        let version = [0x2F, 0x12, 0xC3, 0x00]; // what a reading begins with
+        if port == 0x4F && self.ports.0.lock().unwrap().selectors == version {
+            self.readings += 1;
+            if self.readings == 2 {
+                let (address, value) = self.register;
+                let mut model = self.ports.0.lock().unwrap();
+                model.memory.insert(address, value);
+            }
+        }
+        self.ports.read(port)
+    }
+
+    fn write(&mut self, port: u16, value: u8) -> Result<(), Error> {
+        self.ports.write(port, value)
+    }
+
+    fn try_lock(&mut self) -> Result<bool, Error> {
+        self.ports.try_lock()
+    }
+
+    fn unlock(&mut self) -> Result<(), Error> {
+        self.ports.unlock()
+    }
+}
+
+#[test]
+fn two_different_readings_are_no_ground_for_a_first_write() {
+    for (register, steady) in [
+        ((0xC307, 47), true), // it was 45 °C
+        ((0xC307, 43), true),
+        ((0xC307, 48), false),
+        ((0xC307, 42), false),
+        ((0xC6C8, 1), false),
+    ] {
+        let ports = Unsteady {
+            ports: ModelPorts(model(0)),
+            register,
+            readings: 0,
+        };
+        let mut ec = Ec::new(Box::new(ports), &diag(), None);
+        let seen = ec.transaction(Ec::plausible);
+        assert_eq!(seen.is_ok(), steady, "{register:?}");
+        if let Err(error) = seen {
+            let text = "EC fan readings are unstable; Fan Control stays on automatic.";
+            assert_eq!(error.message(), text);
+        }
+    }
 }
 
 /// Every read and write of a port, in order, is the one 2.5.0 made: also after an error, a disturbed read, a stop.
