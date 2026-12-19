@@ -563,3 +563,211 @@ fn the_running_plugin_sees_what_the_guard_saved() {
     assert_eq!(rig.conf(), None);
     assert_eq!(rig.policy(), OFF);
 }
+
+/// Nothing was written then, so the monitor can end it later. Everything else has to be undone first.
+#[test]
+fn only_a_lost_connection_does_not_keep_the_module_closed() {
+    let rig = Rig::iwd();
+    let automatic = "automatic_high_band_reconnect";
+    for (phase, operation, mutations, open) in [
+        ("rollback_failed", automatic, json!({}), true),
+        (
+            "rollback_failed",
+            automatic,
+            json!({"nm_bssid": {"planned": true}}),
+            false,
+        ),
+        ("rollback_failed", "", json!({}), false),
+        ("pending", automatic, json!({}), false),
+    ] {
+        rig.save_journal(json!({
+            "schema": 1, "phase": phase, "operation": operation, "mutations": mutations,
+        }));
+        let left = rig.net().only_connection_left();
+        assert_eq!(left, open, "{phase} {operation} {mutations}");
+    }
+}
+
+#[test]
+fn a_change_under_way_or_finished_is_not_shown_as_a_failed_recovery() {
+    let rig = Rig::iwd();
+    for phase in [
+        "pending",
+        "applying",
+        "verified",
+        "committed",
+        "rolling_back",
+        "rolled_back",
+    ] {
+        rig.save_journal(json!({"schema": 1, "phase": phase}));
+        let status = rig.net().status().unwrap();
+        assert!(status["live"].get("recovery_errors").is_none(), "{phase}");
+        assert_eq!(status["drift"], json!({}), "{phase}");
+    }
+}
+
+/// A journal that a power cut could take away is no journal.
+#[cfg(unix)]
+#[test]
+fn nothing_changes_before_the_disk_confirmed_the_journal() {
+    use dk::fs::fault;
+    let rig = Rig::iwd();
+    rig.net().install_guard().unwrap();
+    fault::record();
+    rig.save_journal(json!({"schema": 1, "phase": "pending"}));
+    let last = fault::steps().len() - 1;
+    assert_eq!(fault::steps()[last], fault::Step::SyncFolder);
+    rig.net().remove_journal().unwrap();
+    fault::fail_at_step(last, fault::EIO);
+    let answer = rig.net().set_band_policy(&json!(PREFER), &json!(false));
+    fault::clear();
+    assert_eq!(answer.unwrap_err().errno(), Some(fault::EIO));
+    assert_eq!((rig.conf(), rig.policy()), (None, json!(OFF)));
+    assert_eq!((rig.ran("--on-active"), rig.ran("try-restart")), (0, 0));
+}
+
+#[test]
+fn the_log_says_which_operation_came_to_what() {
+    let told = |rig: &Rig| -> Vec<Value> {
+        let records = rig.env.diag.records().into_iter();
+        let records = records.filter(|record| record["event"] == "transaction");
+        let told = records.map(|record| {
+            let of = &record["context"];
+            let (pending, restored) = (&of["pending"], &of["restored"]);
+            json!([
+                record["level"],
+                of["operation"],
+                of["phase"],
+                pending,
+                restored
+            ])
+        });
+        told.collect()
+    };
+    let rig = Rig::wpa();
+    reconnect(&rig.net());
+    let manual = "manual_high_band_reconnect";
+    let line = |phase: &str, pending: bool| json!(["info", manual, phase, pending, false]);
+    let expected = [
+        line("pending", true),
+        line("verified", true),
+        line("committed", false),
+    ];
+    assert_eq!(told(&rig), expected);
+
+    let rig = Rig::wpa();
+    rig.killed_before("con up", choose(SIX_ONLY));
+    rig.world().home().band = "a".into();
+    assert!(rig.restarts().is_err());
+    let failed = json!(["warning", "band_policy", "rollback_failed", true, false]);
+    assert_eq!(told(&rig).last(), Some(&failed));
+    rig.world().home().band = String::new();
+    rig.restarts().unwrap();
+    let undone = json!(["info", "band_policy", "rolled_back", false, true]);
+    assert_eq!(told(&rig).last(), Some(&undone));
+}
+
+#[test]
+fn a_guard_that_fails_without_a_word_is_still_explained() {
+    let rig = Rig::iwd();
+    rig.world().fails.push(("--probe", ""));
+    let answer = rig.set(PREFER);
+    assert_eq!(answer["error"], "rollback_watchdog_failed");
+    assert_eq!(answer["detail"], "The rollback guard did not start.");
+}
+
+/// The change began without a connection; undoing it restarts iwd, which drops the network taken since.
+#[test]
+fn a_network_taken_meanwhile_that_does_not_come_back_is_reported() {
+    let rig = Rig::iwd().with(STRICT);
+    rig.world().profiles.push(Profile::new(OTHER, "Office"));
+    rig.world().autoconnects = None;
+    rig.world().link = None;
+    rig.killed_before("try-restart iwd", choose(OFF));
+    rig.world().connect(OTHER, "aa:bb:cc:00:00:99");
+    rig.world().joining = Duration::from_secs(99);
+    let conflicts = rig.restarts().unwrap_err();
+    assert_eq!(rig.world().on(), None);
+    assert_eq!(conflicts.len(), 1, "{conflicts:?}");
+    assert!(conflicts[0].starts_with("WiFi reconnect failed"));
+    assert_eq!(rig.journal().unwrap()["phase"], "rollback_failed");
+}
+
+/// NetworkManager can say "connected" while the radio has no link.
+#[test]
+fn a_connection_without_a_radio_link_is_made_again() {
+    let rig = Rig::wpa();
+    rig.killed_before("con up", choose(SIX_ONLY));
+    rig.world().connect(HOME, LOW);
+    rig.world().fails.push(("iw dev wlan0 link", "no link"));
+    let up = Box::new(|world: &mut World| world.fails.clear());
+    rig.world().before.push(("con up", up));
+    rig.world().log.clear();
+    rig.restarts().unwrap();
+    assert_eq!((rig.ran("con down"), rig.ran("con up")), (1, 1));
+    assert_eq!(rig.world().on().unwrap().0, HOME);
+}
+
+/// Turning a policy off was all done but for the connection.
+#[test]
+fn the_guard_brings_back_the_connection_a_finished_change_still_owes() {
+    let rig = Rig::iwd().with(PREFER);
+    rig.world().autoconnects = None;
+    rig.killed_before("UUID,TYPE con show", choose(OFF));
+    assert_eq!(rig.journal().unwrap()["iwd_restarted"], true);
+    assert_eq!(rig.world().on(), None);
+    assert_eq!(rig.timer(), 0);
+    assert_eq!(rig.world().on().map(|(uuid, _)| uuid), Some(HOME));
+    assert_eq!(rig.ran("try-restart"), 1);
+
+    let rig = Rig::wpa().with(SIX_ONLY);
+    rig.killed_before("con up", choose(OFF));
+    assert_eq!(rig.world().on(), None);
+    assert_eq!(rig.timer(), 0);
+    assert_eq!(rig.world().on().map(|(uuid, _)| uuid), Some(HOME));
+    assert_eq!(
+        (rig.world().home().band.as_str(), rig.policy()),
+        ("", json!(OFF))
+    );
+}
+
+/// The way systemd starts it, down to the exit code the plugin waits for.
+#[test]
+fn the_guards_own_entry_answers_the_probe() {
+    assert_eq!(super::super::guard(&["--probe".into()]), 0);
+    assert_eq!(super::super::guard(&[]), 2);
+}
+
+#[test]
+fn the_guards_log_says_how_it_ended() {
+    for (joining, code, level) in [(1, 0, "info"), (99, 1, "error")] {
+        let rig = Rig::wpa();
+        rig.killed_before("con up", choose(SIX_ONLY));
+        rig.world().joining = Duration::from_secs(joining);
+        assert_eq!(rig.timer(), code);
+        let logged = rig.env.diag.find("watchdog_recovery_finished").unwrap();
+        assert_eq!(logged["level"], level);
+        assert_eq!(logged["context"]["returncode"], code);
+        assert_eq!(logged["context"]["pending"], code != 0);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_journal_that_cannot_be_looked_at_is_refused_not_taken_for_none() {
+    use std::os::unix::fs::PermissionsExt;
+    let rig = Rig::iwd();
+    rig.scratch
+        .write("var/lib/legiongo2companion-wifi", "a file");
+    assert_eq!(rig.guard(&args()), 2);
+
+    // in a folder that is fine, but no file: refused before the lock is taken
+    let rig = Rig::iwd();
+    let journal = rig.env.root.path(&args()[1]);
+    std::fs::create_dir_all(&journal).unwrap();
+    for folder in [journal.as_path(), journal.parent().unwrap()] {
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    assert_eq!(rig.guard(&args()), 2);
+    assert!(!rig.env.root.path("run/wifi-optimizer-go2").exists());
+}
