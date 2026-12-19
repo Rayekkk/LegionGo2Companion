@@ -43,7 +43,7 @@ bool number(const QVariant &value) {
     return type==QMetaType::Int || type==QMetaType::UInt || type==QMetaType::LongLong
         || type==QMetaType::ULongLong || (type==QMetaType::Double && std::isfinite(value.toDouble()));
 }
-// Backend rows were sanitized by diagnostics_reader.normalize_event; this process
+// Backend rows were sanitized by backend/src/report/logs.rs; this process
 // writes no context or error details, so local rows keep fixed fields only.
 QVariantMap record(const QVariant &value, bool local=false) {
     const auto input=value.toMap();

@@ -19,7 +19,6 @@ interface WifiOperation {
   error?: string;
   message?: string;
   detail?: string;
-  reconnected?: boolean;
   frequency?: number | null;
 }
 type WifiResult = Result<WifiOperation>;

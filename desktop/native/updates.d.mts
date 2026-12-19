@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Types of updates.mjs for the Decky panel (the Desktop app imports the module from QML).
-/** The state of a successful updates_check (dk_update's fields). */
+/** The state of a successful updates_check (dk::update's fields). */
 export interface UpdateCheck {
   current_version: string;
   latest_version?: string;

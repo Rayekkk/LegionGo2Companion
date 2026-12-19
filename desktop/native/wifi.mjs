@@ -24,7 +24,7 @@ export const savedPolicy = status => status?.settings?.band_policy ?? "off";
 // A status read the backend answered (a refusal has no settings, and neither does the Desktop app before its first read).
 const read = status => !!status?.settings;
 const backendOf = status => { const b = status?.live?.wifi_backend; return b === "iwd" || b === "wpa_supplicant" ? b : ""; };
-// Every Legion Go (wifi_backend.LEGION_GO_FAMILIES) with the MT7922 driver.
+// Every Legion Go (is_supported_family in backend/src/wifi.rs) with the MT7922 driver.
 const supported = status => ["legion_go", "legion_go_s", "legion_go_2"].includes(status?.settings?.device_family) && status.settings.driver === "mt7921e";
 
 /** A saved policy the active backend cannot use (iwd choices under WPA, or 6 GHz only under iwd). */

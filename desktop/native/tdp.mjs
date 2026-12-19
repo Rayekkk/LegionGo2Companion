@@ -8,8 +8,8 @@
 // slider position breaks FPPT >= SPPT >= SPL or the ceilings. A tuning is {spl, spptOff, fpptOff} in watts;
 // caps are {spl, sppt, fppt}.
 const OFFSET_MAX = { sppt: 15, fppt: 15 };
-// Placeholders until get_caps() answers with this console's firmware ceilings (the Legion Go 2's numbers,
-// FALLBACK_STD_W in tdp_backend.py). Nothing after that answer uses them.
+// Placeholders until get_caps() answers with this console's firmware ceilings (the Legion Go 2's numbers).
+// Nothing after that answer uses them.
 export const FALLBACK_STD = { spl: 35, sppt: 37, fppt: 45 };
 // With Extras only the boosts go higher; the firmware keeps sustained power (SPL) at its own ceiling.
 export const FALLBACK_MAX = { spl: 35, sppt: 50, fppt: 50 };

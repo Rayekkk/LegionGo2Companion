@@ -200,9 +200,8 @@ const LGoVibeControl = ({ strengthOnly = false }: { strengthOnly?: boolean }) =>
     return () => removeEventListener<[DriverStatus]>("device", onDevice);
   }, []);
 
-  // Still re-checked on open, as the backstop for the cases no event covers:
-  // without pyudev there is no hotplug monitor at all, and a plugin reload
-  // starts with whatever the hardware already is.
+  // Still re-checked on open, as the backstop for the case no event covers:
+  // a plugin reload starts with whatever the hardware already is.
   useEffect(() => {
     if (loading || loadError || setupErr) return;
     const initialRead = initialDriverReadRef.current;

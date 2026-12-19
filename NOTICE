@@ -101,11 +101,6 @@ Battery and IMU controls use the existing Linux kernel power-supply and
 hid-lenovo-go interfaces. These external kernel drivers are not bundled or
 modified. See SOURCE.md for interface references.
 
-OpenSSL (external system executable, not bundled)
-https://www.openssl.org/
-Experimental controller firmware preparation calls the system OpenSSL verifier
-for RSA-PSS signatures. No OpenSSL binary or library is redistributed here.
-
 ================================================================================
 Artwork
 ================================================================================
