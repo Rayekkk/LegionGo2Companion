@@ -603,3 +603,37 @@ fn a_panic_while_choices_come_back_or_hardware_is_given_back_ends_with_an_error(
         assert!(status["error"].as_str().unwrap().contains(CRASHED));
     });
 }
+
+#[test]
+fn a_panic_while_stopping_still_gives_the_hardware_back_in_time() {
+    run(async {
+        for method in ["unload", "uninstall", "withdraw", "resume"] {
+            let fakes = started().await;
+            let wifi = fakes.module(Name::Wifi);
+            if method == "withdraw" {
+                // only what is still to be given back is withdrawn at the stop
+                wifi.fails("withdraw", "Busy.");
+                fakes.switch("wifi", false).await.unwrap();
+            }
+            wifi.on(method, |_, _| async { panic!("a bug") });
+            fakes.did();
+            let began = Instant::now();
+            fakes.core.unload().await;
+            fakes.core.uninstall().await;
+            assert!(began.elapsed() < Duration::from_secs(1), "{method}");
+            let did = fakes.did();
+            let last = match method {
+                "withdraw" => "wifi.withdraw",
+                _ => "wifi.uninstall",
+            };
+            assert!(has(&did, last), "{method}: {did:?}");
+            assert_eq!(ending(&did, ".uninstall") + ending(&did, ".withdraw"), 9);
+            let logged = match method {
+                "withdraw" => "module_recovery_failed",
+                "resume" => "band_policy_not_kept",
+                _ => "module_stage_failed",
+            };
+            assert_eq!(event(&fakes, logged)["component"], "wifi", "{method}");
+        }
+    });
+}

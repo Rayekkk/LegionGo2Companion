@@ -309,7 +309,7 @@ impl Core {
             return result;
         }
         let error = self.crashed(name);
-        let _ = caught(self.stop_module(name)).await; // nobody knows what it left
+        let _ = self.stop_module(name).await; // nobody knows what it left
         Err(error)
     }
 
@@ -396,11 +396,8 @@ impl Core {
     /// End the module's work (its queue is held).
     pub(super) async fn stop_module(&self, name: Name) -> Result<(), Error> {
         self.slot(name).running.set(false);
-        let unloaded = self
-            .slot(name)
-            .module
-            .unload(self.op(name, Kind::Cleanup))
-            .await;
+        let module = &self.slot(name).module;
+        let unloaded = no_panic(module.unload(self.op(name, Kind::Cleanup))).await;
         self.env.shared.drain(name).await; // threads outlive the task that waited for them
         unloaded?;
         self.env.diag.event(name.as_str(), "module_stopped").log();
@@ -412,7 +409,7 @@ impl Core {
     pub(super) async fn withdraw(&self, name: Name, event: &str) {
         let slot = self.slot(name);
         let resume = slot.choice().resume;
-        let result = caught(async {
+        let result = no_panic(async {
             self.stop_module(name).await?;
             let done = slot.module.withdraw(self.op(name, Kind::Cleanup)).await;
             self.env.shared.drain(name).await;
@@ -426,7 +423,7 @@ impl Core {
             self.choose(name, off).await
         })
         .await;
-        if let Err(error) = result.unwrap_or_else(|| Err(panicked())) {
+        if let Err(error) = result {
             self.env
                 .diag
                 .event(name.as_str(), event)
@@ -590,6 +587,11 @@ async fn caught<T>(work: impl Future<Output = T>) -> Option<T> {
         polled.map_or(Poll::Ready(None), |done| done.map(Some))
     })
     .await
+}
+
+/// A panic is an error like any other: what comes after the work is still done.
+pub(super) async fn no_panic<T>(work: impl Future<Output = Result<T, Error>>) -> Result<T, Error> {
+    caught(work).await.unwrap_or_else(|| Err(panicked()))
 }
 
 fn seconds(since: Instant) -> f64 {

@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use tokio::time::{Instant, timeout_at};
 
+use super::switch::no_panic;
 use super::{Choice, Core, Held, join};
 use crate::core::work::{Kind, PAUSED, PAUSED_TEXT, spawn};
 use crate::core::{Name, Stop};
@@ -166,7 +167,7 @@ impl Core {
         if name == Name::Wifi {
             self.keep_band().await;
         }
-        let gone = slot.module.uninstall(self.op(name, Kind::Cleanup)).await;
+        let gone = no_panic(slot.module.uninstall(self.op(name, Kind::Cleanup))).await;
         self.env.shared.drain(name).await;
         self.finish_stage(name, "_uninstall", gone);
     }
@@ -184,7 +185,7 @@ impl Core {
                 waits if !waits.is_empty() => waits,
                 _ => {
                     let op = self.op(Name::Wifi, Kind::Cleanup);
-                    slot.module.resume(op).await?
+                    no_panic(slot.module.resume(op)).await?
                 }
             };
             let kept = Choice {
