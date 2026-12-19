@@ -67,3 +67,6 @@ Differences that are intended:
 - Errors in the log have no traceback locations; the runtime record has no `python` field.
 - Module choices that cannot be read (not only damaged ones) keep every module off until the next start.
 - The button remapping status has no `inputplumber_version`: no interface read it. The device report still names the version.
+- A fan reading that fails because `/dev/port` is missing does not name the file: errors in the panel have no paths.
+- An empty `resume` of a module that is off is not saved; 2.5.0 reads a missing one as empty.
+- `nmcli` is asked for more fields at once, and the device report asks `journalctl` in another order. Both only read.
