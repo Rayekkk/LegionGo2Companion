@@ -30,7 +30,7 @@ reason instead of Install).
   polling.
 - The feed often answers in ~0.2 s but on 2026-10-17 a third to a half of its replies
   were HTTP 500 after 10 s. Each request has 3 s and is retried on server errors and
-  timeouts within an 85 s budget for the whole check (90 s parent deadline).
+  timeouts within an 85 s budget for the whole check.
 
 ## Steps
 

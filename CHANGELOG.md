@@ -51,6 +51,8 @@ All notable changes to Legion Go 2 Companion, newest first.
 **Display**
 - Changing to another screen no longer shows the HDR fix and brightness of the one before.
 - When the HDR fix cannot be switched, the page says why.
+- Turning the module off after the plugin restarted in Desktop Mode asks you to finish in Gaming Mode when the HDR fix
+  could not be undone, instead of saying it was.
 
 **Controller firmware**
 - RGB, vibration, button mapping and gyro now also wait for a firmware update that Steam or Discover starts while the

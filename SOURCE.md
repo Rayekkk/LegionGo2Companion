@@ -115,8 +115,10 @@ ownership metadata and a marker adopted by the worker. At 85°C no software
 handover occurs. High-temperature behavior is tested with injected/model samples;
 the physical console is not heated to 100°C. Fault, disable, unload and suspend
 still restore firmware automatic; native thermal/emergency protections remain.
-Custom control does not automatically re-enable after a sensor, watchdog, thermal
-or suspend fault. It requires explicit user activation after the fault clears.
+After suspend or a plugin restart the curve starts again by itself. A transient error,
+such as a slow sensor read, starts a new session at most three times in ten minutes.
+After a fault (a stalled fan, a foreign override, a failed readback) or more transient
+errors than that, custom control stays off until the user turns it on.
 
 Rise is up to 2000 RPM per 250ms sample; descent requires a 2°C temperature fall
 and five seconds of dwell, then steps down by 300 RPM at most once per two

@@ -61,9 +61,9 @@ Copyright (C) 2018-2024 Jiaxun Yang and contributors
 https://github.com/FlyGoat/RyzenAdj
 License: GNU Lesser General Public License v3
 
-RyzenAdj is not distributed in the release archive. On supported devices, the
-TDP backend checks for the pinned official binary locally and downloads it over
-HTTPS in the background if it is missing, or when Extras is retried. Firmware
+RyzenAdj is not distributed in the release archive. The TDP backend downloads the
+pinned official binary over HTTPS when "Allow up to 50 W" is turned on or retried,
+and at startup only if that option is on and the binary is missing. Firmware
 controls can start before the download finishes. The helper is invoked as a
 separate process.
 
