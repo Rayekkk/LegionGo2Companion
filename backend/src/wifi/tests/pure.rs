@@ -87,6 +87,33 @@ fn iwds_file_is_read_edited_and_restored_as_in_2_5_0() {
     }
 }
 
+/// Only `\n` ends a line for the reader, so a last line with a lone `\r` is still open.
+#[test]
+fn a_key_added_after_a_lone_carriage_return_gets_its_own_line() {
+    for (text, after) in [
+        (
+            "[Rank]\nBandModifier5GHz=1\r",
+            "[Rank]\nBandModifier5GHz=1\r\nBandModifier2_4GHz=0.01\n",
+        ),
+        (
+            "[General]\nCountry=PL\r",
+            "[General]\nCountry=PL\r\n\n[Rank]\nBandModifier2_4GHz=0.01\n",
+        ),
+    ] {
+        let rig = super::fake::Rig::iwd();
+        rig.scratch.write("etc/iwd/main.conf", text);
+        let before = rig.net().iwd_snapshot();
+        rig.net().set_iwd_modifier(Some("0.01"), false).unwrap();
+        assert_eq!(rig.conf().as_deref(), Some(after));
+        let now = rig.net().iwd_snapshot();
+        assert_eq!(now.modifier_value, "0.01");
+        assert_eq!(now.five_modifier_value, before.five_modifier_value);
+        rig.net().restore_iwd_modifier(&before).unwrap();
+        assert_eq!(rig.conf().unwrap().trim_end(), text.trim_end());
+        assert_eq!(rig.net().iwd_snapshot(), before);
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn iwds_file_keeps_its_mode_and_is_never_written_through_a_link() {

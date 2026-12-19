@@ -85,13 +85,15 @@ fn config() -> impl Strategy<Value = (String, Option<String>)> {
         "[Network]",
         ";x",
         "odd line",
+        "a\rb",
         "[broken",
     ]);
     let others = || prop::collection::vec(other.clone(), 0..5);
     let modifier = prop::option::of(("[0-9.]{1,5}", select(vec!["", " "])));
     let rank = prop::option::of((modifier, prop::option::of("[0-9.]{1,5}")));
-    (others(), rank, others(), any::<bool>(), any::<bool>()).prop_map(
-        |(before, rank, after, crlf, end)| {
+    let ending = select(vec!["", "\r", "\n"]);
+    (others(), rank, others(), any::<bool>(), ending).prop_map(
+        |(before, rank, after, crlf, ending)| {
             let mut lines: Vec<String> = before.into_iter().map(str::to_owned).collect();
             let mut value = None;
             if let Some((modifier, five)) = rank {
@@ -106,7 +108,8 @@ fn config() -> impl Strategy<Value = (String, Option<String>)> {
             }
             lines.extend(after.into_iter().map(str::to_owned));
             let eol = if crlf { "\r\n" } else { "\n" };
-            let text = lines.join(eol) + if end && !lines.is_empty() { eol } else { "" };
+            let ending = if ending == "\n" { eol } else { ending };
+            let text = lines.join(eol) + if lines.is_empty() { "" } else { ending };
             (text, value)
         },
     )
@@ -264,6 +267,8 @@ proptest! {
         let found = iwd_rank_snapshot_from_str(&set, true, false);
         prop_assert!(found.modifier_present && !found.ambiguous);
         prop_assert_eq!(&found.modifier_value, &new);
+        let five = iwd_rank_snapshot_from_str(&text, true, false).five_modifier_value;
+        prop_assert_eq!(found.five_modifier_value, five);
         let others = |text: &str| {
             let lines = text.lines().map(str::trim_end).filter(|line| {
                 !line.is_empty() && !line.trim_start().starts_with(KEYS[0]) && *line != "[Rank]"

@@ -629,7 +629,6 @@ pub(crate) fn edit_iwd_rank_modifier(
             None => {
                 if let Some(last) = lines.last_mut()
                     && !last.ends_with('\n')
-                    && !last.ends_with('\r')
                 {
                     last.push_str(newline);
                 }
@@ -644,7 +643,6 @@ pub(crate) fn edit_iwd_rank_modifier(
             Some(_) => {
                 if let Some(prev) = lines.get_mut(rank_end.saturating_sub(1))
                     && !prev.ends_with('\n')
-                    && !prev.ends_with('\r')
                 {
                     prev.push_str(newline);
                 }
