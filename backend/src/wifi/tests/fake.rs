@@ -104,6 +104,8 @@ pub struct World {
     /// The 2.4 GHz modifier iwd runs with: the file is read only at its start.
     pub running_modifier: String,
     iwd_scanned: bool,
+    /// How many more times iwd says that it is scanning.
+    pub scanning: usize,
     /// How long an activation takes.
     pub joining: Duration,
     /// Commands with this text fail, with this reason.
@@ -511,7 +513,12 @@ impl World {
                 self.iwd_scanned = true;
                 done("")
             }
-            ["get-property", _, STATION, _, "Scanning"] => done("b false\n"),
+            ["get-property", _, STATION, _, "Scanning"] => {
+                let on = self.scanning > 0;
+                self.iwd_scanned |= on;
+                self.scanning = self.scanning.saturating_sub(1);
+                done(format!("b {on}\n"))
+            }
             _ => panic!("busctl {args:?}"),
         }
     }
@@ -626,6 +633,7 @@ impl Rig {
             joins_at: None,
             running_modifier: String::new(),
             iwd_scanned: false,
+            scanning: 0,
             joining: Duration::from_secs(2),
             fails: vec![],
             before: vec![],

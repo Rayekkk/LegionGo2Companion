@@ -216,6 +216,21 @@ fn files_are_private_and_links_are_never_followed() {
     assert_eq!(store.get("a").unwrap_err().name(), UNSAFE);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_settings_folder_that_is_a_link_is_never_used() {
+    let root = Scratch::new();
+    std::fs::create_dir(root.0.join("elsewhere")).unwrap();
+    std::os::unix::fs::symlink(root.0.join("elsewhere"), root.0.join("settings")).unwrap();
+    let (store, diag) = open(&root);
+    assert_eq!(store.set("hue", 1).unwrap_err().name(), UNSAFE);
+    assert_eq!(store.commit().unwrap_err().name(), UNSAFE);
+    let path = root.0.join("settings/journal.json");
+    let error = write_file(&diag, &path, b"{}", Replace::default()).unwrap_err();
+    assert_eq!(error.name(), UNSAFE);
+    assert!(names(&root).is_empty());
+}
+
 #[test]
 fn journals_keep_their_format() {
     let root = Scratch::new();

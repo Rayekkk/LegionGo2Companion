@@ -385,4 +385,13 @@ fn locking_extras_lowers_every_saved_target() {
             (&json!(45_000), &json!("custom"))
         );
     });
+    // a preset inside the firmware's range keeps its name
+    run(async {
+        let mut global = values([16, 25, 30], "balanced");
+        global["extras_unlocked"] = json!(true);
+        let bench = Bench::new("83N0").with_helper();
+        let bench = bench.saved_as(json!({"settings": global})).started().await;
+        bench.call("set_extras_unlocked", json!([false])).await;
+        assert_eq!(bench.file()["settings"]["active_preset"], "balanced");
+    });
 }

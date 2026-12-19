@@ -84,7 +84,7 @@ pub(crate) trait ControllerHw: Send + Sync {
 
 pub(crate) struct RealHw;
 
-fn virtual_target(console: Console) -> Option<(u16, &'static str)> {
+pub(super) fn virtual_target(console: Console) -> Option<(u16, &'static str)> {
     match console {
         Console::Go1 => Some((0x12FE, "Legion Go Controller")),
         Console::Go2 => Some((0x12FB, "Legion Go 2 Controller")),
@@ -92,7 +92,7 @@ fn virtual_target(console: Console) -> Option<(u16, &'static str)> {
     }
 }
 
-fn is_hidraw_name(name: &str) -> bool {
+pub(super) fn is_hidraw_name(name: &str) -> bool {
     name.strip_prefix("hidraw")
         .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
 }

@@ -743,6 +743,57 @@ fn a_stop_ends_a_check_before_the_next_attribute() {
 }
 
 #[test]
+fn every_setting_reaches_the_pad_and_the_reset_takes_them_all_back() {
+    run(async {
+        let rig = Rig::go2();
+        rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+        let attr = |name: &str| rig.hw.lock().unwrap().attrs[name].clone();
+        let pad = || {
+            [
+                "rumble_intensity",
+                "left_handle/rumble_mode",
+                "right_handle/rumble_mode",
+                "touchpad/vibration_intensity",
+                "touchpad/vibration_enabled",
+            ]
+            .map(attr)
+        };
+        let before = pad();
+        let defaults = rig.call("vibe_get_settings", vec![]).await["settings"].clone();
+        for (rpc, value, field) in [
+            ("vibe_set_intensity", json!(3), "level"),
+            ("vibe_set_rumble_mode", json!(1), "mode"),
+            ("vibe_set_touchpad_intensity", json!(3), "touchpadIntensity"),
+            ("vibe_set_touchpad_enabled", json!(false), "touchpadEnabled"),
+        ] {
+            let answer = rig.call(rpc, vec![value.clone()]).await;
+            assert_eq!(answer["ok"], true, "{rpc}: {answer}");
+            assert_eq!(answer["state"]["settings"][field], value, "{rpc}");
+        }
+        assert_eq!(pad(), ["high", "racing", "racing", "high", "false"]);
+        rig.hw.lock().unwrap().writes.clear();
+        for (rpc, value) in [
+            ("vibe_set_intensity", json!("3")),
+            ("vibe_set_rumble_mode", json!(true)),
+            ("vibe_set_touchpad_intensity", Value::Null),
+            ("vibe_set_touchpad_enabled", json!(1)),
+        ] {
+            assert_eq!(rig.call(rpc, vec![value]).await["ok"], false, "{rpc}");
+        }
+        let elsewhere = vec![json!("42"), json!("42")];
+        let refused = rig.call("vibe_reset_to_default", elsewhere).await;
+        assert_eq!(refused["ok"], false, "another game's page");
+        assert!(rig.writes().is_empty());
+
+        let answer = rig.call("vibe_reset_to_default", vec![]).await;
+        assert_eq!(answer["ok"], true, "{answer}");
+        assert_eq!(answer["state"]["settings"], defaults);
+        assert_eq!(pad(), before);
+        rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+    });
+}
+
+#[test]
 fn a_full_profile_list_takes_edits_but_no_new_game() {
     run(async {
         let rig = Rig::go2();

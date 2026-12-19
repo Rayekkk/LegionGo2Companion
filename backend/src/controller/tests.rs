@@ -1016,6 +1016,32 @@ mod diagnostics {
 }
 
 #[test]
+fn the_module_turned_off_and_on_again_has_its_choices_back() {
+    run(async {
+        let rig = Rig::new();
+        rig.start().await;
+        rig.choose("combined").await.unwrap();
+        let sleep = vec![json!(30)];
+        rig.call("controller_set_sleep_time", sleep).await.unwrap();
+        let saved = rig.module.resume(rig.op()).await.unwrap();
+        assert_eq!(json!(saved), json!({"source": "combined", "sleep": 30}));
+        rig.withdraw().await.unwrap();
+        assert_eq!(rig.state().bypass(), [false, false]);
+        rig.module.restore(rig.op(), saved).await.unwrap();
+        assert_eq!(rig.state().bypass(), [true, true]);
+        assert_eq!(rig.hw().pads.map(|pad| pad.sleep), [30, 30]);
+
+        // what a damaged file could hold is not sent to the pads
+        rig.writes();
+        let odd = json!({"source": "system", "sleep": 7});
+        let odd = odd.as_object().unwrap().clone();
+        rig.module.restore(rig.op(), odd).await.unwrap();
+        assert!(rig.writes().is_empty());
+        rig.unload().await;
+    });
+}
+
+#[test]
 fn battery_levels_are_kept_15_seconds_and_a_firmware_update_reads_them_anew() {
     run(async {
         let rig = Rig::new();
@@ -1042,6 +1068,24 @@ fn battery_levels_are_kept_15_seconds_and_a_firmware_update_reads_them_anew() {
         assert_eq!(fresh()["reason"], text);
         rig.unload().await;
     });
+}
+
+#[test]
+fn only_hidraw_nodes_with_a_number_count_and_each_console_has_its_virtual_pad() {
+    for (name, node) in [
+        ("hidraw0", true),
+        ("hidraw12", true),
+        ("hidraw", false),
+        ("hidraw1a", false),
+        ("hiddev0", false),
+    ] {
+        assert_eq!(super::hw::is_hidraw_name(name), node, "{name}");
+    }
+    let go2 = Some((0x12FB, "Legion Go 2 Controller"));
+    assert_eq!(super::hw::virtual_target(Console::Go2), go2);
+    let go1 = Some((0x12FE, "Legion Go Controller"));
+    assert_eq!(super::hw::virtual_target(Console::Go1), go1);
+    assert_eq!(super::hw::virtual_target(Console::GoS), None);
 }
 
 #[test]

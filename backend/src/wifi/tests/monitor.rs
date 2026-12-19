@@ -53,6 +53,22 @@ fn it_moves_up_to_five_ghz_then_once_more_to_six() {
 }
 
 #[test]
+fn a_scan_iwd_is_doing_already_serves_and_a_refused_one_does_not() {
+    const SCAN: &str = "call net.connman.iwd /net/connman/iwd/0/3 net.connman.iwd.Station";
+    for (scanning, reached) in [(3, 5180), (0, 2412)] {
+        let (rig, mut watch) = on_low();
+        rig.world()
+            .fails
+            .push((SCAN, "Operation already in progress"));
+        rig.world().scanning = scanning;
+        looks(&rig, &mut watch, 1);
+        assert_eq!(rig.world().on(), Some((HOME, reached)));
+        assert_eq!(rig.world().scanning, 0, "waited until it ended");
+        rig.assert_closed();
+    }
+}
+
+#[test]
 fn six_ghz_that_iwd_does_not_take_is_tried_once() {
     let (rig, mut watch) = on_low();
     rig.world().ap(SIX).seen = Seen::Broad;

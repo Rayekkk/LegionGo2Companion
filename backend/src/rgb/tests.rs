@@ -376,6 +376,58 @@ fn power_led_model_gates_and_dsdt_layouts() {
     assert_eq!(power_led_layout("Wrong", "83N0", "LNVNB161216", &dev), None);
 }
 
+/// Each way a DSDT can differ from the layout closes the light's control, and only the models named open it.
+#[test]
+fn the_power_led_is_written_only_where_everything_matches() {
+    let good = make_dsdt(POWER_LED_GO2);
+    let changed = |at: usize, value: u8| {
+        let mut dsdt = good.clone();
+        dsdt[at] = value;
+        dsdt
+    };
+    let region = 36 + 2 + 4 + 1; // the DWord of the base, then the Word of the length
+    let mut short = good.clone();
+    short[region + 6..region + 8].copy_from_slice(&0x10u16.to_le_bytes());
+    let mut longer = good.clone();
+    longer.push(0);
+    let mut twice = good.clone();
+    let field = good[good.len() - 25..].to_vec(); // the whole Field, once more
+    twice.extend_from_slice(&field);
+    let total = (twice.len() as u32).to_le_bytes();
+    twice[4..8].copy_from_slice(&total);
+    for (dsdt, what) in [
+        (changed(0, b'S'), "another table"),
+        (longer, "a length the header does not give"),
+        (changed(region + 1, 0x01), "another base"),
+        (short, "a region that ends at the byte"),
+        (changed(good.len() - 6, 0x10), "another bit"),
+        (twice, "the field twice"),
+    ] {
+        assert!(!power_led_layout_ok(&dsdt, POWER_LED_GO2), "{what}");
+    }
+    assert!(!power_led_layout_ok(&good[..6], POWER_LED_GO2));
+    assert_eq!((POWER_LED_GO2.mask(), POWER_LED_GO1.mask()), (0x40, 0x20));
+    assert_eq!(POWER_LED_GO1.address(), 0xFE0B_0352);
+
+    let on = |model: &str| Device {
+        model: model.into(),
+        ..Device::default()
+    };
+    for (family, product, board, model, layout) in [
+        ("Legion Go 8AHP2", "83N1", "", "83N1", Some(POWER_LED_GO2)),
+        ("Legion Go S", "83N1", "", "83N1", None),
+        ("", "83N6", "", "83N6", Some(POWER_LED_GOS)),
+        ("", "83L3", "", "83L3", Some(POWER_LED_GOS)),
+        ("", "83E1", "", "83E1", Some(POWER_LED_GO1)),
+        ("", "83L3", "", "83N6", None),
+        ("", "83Q2", "", "83Q2", None),
+        ("", "", "", "", None),
+    ] {
+        let found = power_led_layout(family, product, board, &on(model));
+        assert_eq!(found, layout, "{family} {product} {model}");
+    }
+}
+
 #[test]
 fn enabling_control_takes_over_and_restore_returns_original() {
     run(async {
@@ -761,6 +813,97 @@ fn the_older_led_interface_works_and_an_unknown_one_is_refused() {
                 "{attr}"
             );
         }
+    });
+}
+
+#[test]
+fn every_ring_setting_reaches_its_attribute_and_turning_off_gives_the_rings_back() {
+    run(async {
+        let rig = Rig::go2();
+        rig.call("rgb_set_control_enabled", vec![json!(true)]).await;
+        for (rpc, args, attr, value) in [
+            ("rgb_set_effect", vec![json!("Chroma")], "effect", "chroma"),
+            (
+                "rgb_set_color",
+                vec![json!(120), json!(100)],
+                "multi_intensity",
+                "0 255 0",
+            ),
+            ("rgb_set_brightness", vec![json!(70)], "brightness", "70"),
+            ("rgb_set_speed", vec![json!(15)], "speed", "15"),
+            (
+                "rgb_set_rings_enabled",
+                vec![json!(false)],
+                "enabled",
+                "false",
+            ),
+            (
+                "rgb_set_rings_enabled",
+                vec![json!(true)],
+                "enabled",
+                "true",
+            ),
+        ] {
+            let answer = rig.call(rpc, args).await;
+            assert_eq!(answer["ok"], true, "{rpc}: {answer}");
+            assert_eq!(rig.attr(attr), value, "{rpc}");
+        }
+        rig.written();
+        let before = rig.call("rgb_get_status", vec![]).await["settings"].clone();
+        for (rpc, args) in [
+            ("rgb_set_control_enabled", vec![json!(0)]),
+            ("rgb_set_rings_enabled", vec![json!("true")]),
+            ("rgb_set_effect", vec![json!("disco")]),
+            ("rgb_set_color", vec![json!(360), json!(50)]),
+            ("rgb_set_color", vec![json!(-1), json!(50)]),
+            ("rgb_set_color", vec![json!(10), json!(101)]),
+            ("rgb_set_color", vec![json!(10)]),
+            ("rgb_set_brightness", vec![json!(101)]),
+            ("rgb_set_brightness", vec![json!(-1)]),
+            ("rgb_set_speed", vec![json!(101)]),
+            ("rgb_set_speed", vec![json!("5")]),
+            ("rgb_set_power_led", vec![]),
+        ] {
+            let answer = rig.call(rpc, args.clone()).await;
+            assert_eq!(answer["ok"], false, "{rpc} {args:?}");
+            assert_eq!(answer["state"]["settings"], before, "{rpc} {args:?}");
+        }
+        assert!(rig.written().is_empty());
+
+        let answer = rig
+            .call("rgb_set_control_enabled", vec![json!(false)])
+            .await;
+        assert_eq!(answer["ok"], true, "{answer}");
+        assert_eq!(answer["state"]["settings"]["control_enabled"], false);
+        let given_back = [
+            "profile",
+            "effect",
+            "multi_intensity",
+            "brightness",
+            "speed",
+        ];
+        assert_eq!(
+            given_back.map(|attr| rig.attr(attr)),
+            ["1", "monocolor", "128 64 32", "80", "40"]
+        );
+    });
+}
+
+#[test]
+fn a_change_the_rings_refuse_puts_the_previous_colors_back() {
+    run(async {
+        let rig = Rig::go2();
+        rig.call("rgb_set_control_enabled", vec![json!(true)]).await;
+        rig.call("rgb_set_color", vec![json!(0), json!(100)]).await;
+        rig.hw.lock().unwrap().ignore_write_attr = Some("effect".into());
+        let answer = rig.call("rgb_set_effect", vec![json!("rainbow")]).await;
+        assert_eq!(answer["ok"], false);
+        assert_eq!(answer["state"]["settings"]["effect"], "monocolor");
+        assert_eq!(rig.attr("effect"), "monocolor");
+        assert_eq!(rig.attr("multi_intensity"), "255 0 0");
+        rig.hw.lock().unwrap().ignore_write_attr = None;
+        let answer = rig.call("rgb_set_effect", vec![json!("rainbow")]).await;
+        assert_eq!(answer["ok"], true, "nothing is left to recover: {answer}");
     });
 }
 

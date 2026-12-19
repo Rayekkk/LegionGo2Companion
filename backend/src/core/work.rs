@@ -534,6 +534,43 @@ mod tests {
     }
 
     #[test]
+    fn a_stopped_monitor_has_ended_and_waits_end_with_the_stop() {
+        struct Ends(Arc<AtomicUsize>);
+        impl Drop for Ends {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        run(async {
+            let env = env(&Scratch::new());
+            let (work, stop) = op(&env, Name::Tdp, Kind::Work);
+            let ended = Arc::new(AtomicUsize::new(0));
+            let ends = Ends(ended.clone());
+            let monitor = work.monitor(|op| async move {
+                let _ends = ends;
+                op.sleep(Duration::from_secs(3600)).await
+            });
+            tokio::task::yield_now().await;
+            assert_eq!(ended.load(Ordering::SeqCst), 0);
+            monitor.stop().await;
+            assert_eq!(ended.load(Ordering::SeqCst), 1);
+
+            assert!(!stop.sleep(Duration::from_millis(1)));
+            stop.request();
+            assert!(stop.sleep(Duration::from_secs(60)));
+            let began = tokio::time::Instant::now();
+            let minute = Duration::from_secs(60);
+            assert!(work.sleep(minute).await.is_err());
+            assert_eq!(began.elapsed(), Duration::ZERO);
+            // what gives the hardware back keeps its pauses
+            let (cleanup, stop) = op(&env, Name::Tdp, Kind::Cleanup);
+            stop.request();
+            cleanup.sleep(minute).await.unwrap();
+            assert!(began.elapsed() >= minute);
+        });
+    }
+
+    #[test]
     fn maintenance_closes_the_controllers_only() {
         let env = env(&Scratch::new());
         let (old, _) = op(&env, Name::Rgb, Kind::Work);

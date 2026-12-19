@@ -345,6 +345,36 @@ fn turning_off_six_ghz_is_finished_by_the_guard_not_undone() {
 }
 
 #[test]
+fn six_ghz_only_ends_with_a_plugin_that_is_gone() {
+    let rig = Rig::wpa().with(SIX_ONLY);
+    rig.killed_before("con mod", choose(OFF));
+    assert_eq!(rig.world().home().band, "6GHz");
+    std::fs::remove_dir_all(&rig.env.plugin).unwrap();
+    assert_eq!(rig.timer(), 0);
+    assert_eq!(rig.world().home().band, "");
+    assert_eq!(rig.policy(), OFF);
+    assert_eq!(rig.world().on().unwrap().0, HOME);
+    assert_eq!(rig.journal(), None);
+}
+
+/// It does not say what to undo, so nothing is tried and the settings stay closed.
+#[test]
+fn a_failed_rollback_without_its_changes_is_left_to_the_user() {
+    let rig = Rig::iwd();
+    let settings = rig.env.settings.join("wifi_settings.json");
+    rig.save_journal(json!({
+        "schema": 1, "phase": "rollback_failed", "settings_file": settings.to_string_lossy(),
+        "rollback_conflicts": ["a reason"],
+    }));
+    let journal = rig.journal();
+    rig.world().log.clear();
+    assert_eq!(rig.guard(&args()), 1);
+    assert_eq!(rig.restarts(), Err(vec!["a reason".to_owned()]));
+    assert_eq!(rig.world().log.len(), 0);
+    assert_eq!(rig.journal(), journal);
+}
+
+#[test]
 fn journals_of_2_5_0_are_finished_in_every_phase() {
     let settings = |rig: &Rig| {
         let file = rig.env.settings.join("wifi_settings.json");

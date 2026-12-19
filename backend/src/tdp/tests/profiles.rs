@@ -184,6 +184,12 @@ fn a_charger_half_saved_on_battery_runs_on_the_charger() {
         assert_eq!(bench.wrote(), [""; 0]);
         let event = bench.event("ac_profile_saved");
         assert_eq!(event["context"]["enabled"], true);
+        let saved = &bench.file()["game_profiles"]["7"];
+        assert_eq!(saved["ac_preset"], "performance");
+        // on battery the sliders set what runs, not the charger half
+        bench.set("7", BALANCED, "balanced").await;
+        assert_eq!(bench.firmware(), BALANCED);
+        bench.set("7", SILENT, "silent").await;
         bench.charger(true);
         bench.pass_after(5).await;
         assert_eq!(bench.firmware(), PERFORMANCE);
@@ -230,6 +236,7 @@ fn a_profile_turned_off_is_kept_and_one_deleted_is_gone() {
         bench
             .call("set_game_profile_active", json!(["8", true]))
             .await;
+        assert_eq!(bench.firmware(), SILENT, "the game in front goes on");
         let rows = bench.call("list_game_profiles", json!([])).await;
         let row = |app, spl, preset| {
             json!({"app_id": app, "active": true, "ac_separate": false, "preset": preset, "spl": spl,

@@ -351,6 +351,34 @@ fn turning_off_without_inputplumber_works_unless_it_only_stalls() {
 }
 
 #[test]
+fn the_module_turned_off_gives_the_buttons_back_and_on_again_takes_them() {
+    run(async {
+        let rig = Rig::new();
+        rig.start().await;
+        assert_eq!(rig.module.resume(rig.op()).await.unwrap()["enabled"], false);
+        rig.enable(true).await;
+        rig.set("page", "f12").await;
+        let saved = rig.module.resume(rig.op()).await.unwrap();
+        assert_eq!(saved["enabled"], true);
+
+        rig.down(Some(STALLED));
+        let refused = rig.module.withdraw(rig.op()).await.unwrap_err();
+        assert_eq!(refused.message(), STALLED);
+        rig.down(None);
+        rig.module.withdraw(rig.op()).await.unwrap();
+        assert_eq!(rig.profile(), BASELINE_YAML);
+
+        rig.down(Some(STALLED));
+        assert!(rig.module.restore(rig.op(), saved.clone()).await.is_err());
+        rig.down(None);
+        rig.module.restore(rig.op(), saved).await.unwrap();
+        assert!(rig.profile().contains("KeyF12"));
+        rig.enable(false).await;
+        rig.unload().await;
+    });
+}
+
+#[test]
 fn turning_off_needs_the_profile_confirmed_not_the_same_bytes() {
     run(async {
         let rig = Rig::new();

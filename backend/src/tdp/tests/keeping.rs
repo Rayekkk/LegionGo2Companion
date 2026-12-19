@@ -552,6 +552,35 @@ fn a_target_the_hardware_never_reaches_is_accepted_after_three_tries() {
     });
 }
 
+/// The attributes keep what was written: only RyzenAdj tells that the processor runs something else.
+#[test]
+fn limits_the_attributes_hide_are_tried_three_times_for_each_cause() {
+    run(async {
+        let bench = Bench::new("83N0").with_helper().started().await;
+        let tries = async |info| {
+            bench.state().info = Some((0, info));
+            let mut tries = 0;
+            for _ in 0..6 {
+                bench.wrote();
+                bench.pass_after(31).await;
+                tries += usize::from(!bench.wrote().is_empty());
+                bench.pass_after(5).await;
+                assert_eq!(bench.wrote(), [""; 0], "not asked again so soon");
+            }
+            tries
+        };
+        let near = "| STAPM LIMIT | 9 |\n| PPT LIMIT SLOW | 26 |\n| PPT LIMIT FAST | 29 |";
+        assert_eq!(tries(near).await, 0);
+        let slow = "| STAPM LIMIT | 16 |\n| PPT LIMIT SLOW | 27 |\n| PPT LIMIT FAST | 30 |";
+        assert_eq!(tries(slow).await, 3);
+        let fast = "| STAPM LIMIT | 16 |\n| PPT LIMIT SLOW | 25 |\n| PPT LIMIT FAST | 45 |";
+        assert_eq!(tries(fast).await, 3);
+        assert_eq!(tries(near).await, 0);
+        assert_eq!(tries(fast).await, 3);
+        bench.unload().await;
+    });
+}
+
 // ---- wake, panel ----
 
 #[test]
@@ -687,9 +716,15 @@ fn every_part_is_given_back_even_when_one_fails() {
             bench.machine.put(&epp, "power");
         }
         bench.state().refused = vec!["profile=balanced"];
-        let error = bench.uninstall().await.unwrap_err();
         let text = "TDP: Balanced firmware profile was not confirmed";
+        let error = bench.uninstall().await.unwrap_err();
         assert_eq!(error.message(), text);
+        // a write that is accepted and changes nothing is no success either
+        bench.state().refused.clear();
+        bench.state().ignored = vec!["profile=balanced"];
+        let error = bench.uninstall().await.unwrap_err();
+        assert_eq!(error.message(), text);
+        bench.state().ignored.clear();
         assert_eq!(bench.cpu(), ("1".into(), "balance_performance".into()));
         for policy in 0..2 {
             bench.machine.put(&format!("{POLICY}{policy}/boost"), "0");

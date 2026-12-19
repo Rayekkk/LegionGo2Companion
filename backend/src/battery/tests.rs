@@ -660,6 +660,22 @@ fn resume_and_restore_round_trip() {
 }
 
 #[test]
+fn a_mode_the_kernel_stopped_offering_is_not_written() {
+    run(async {
+        let rig = Rig::new();
+        rig.call("battery_set_enabled", vec![json!(true)]).await;
+        rig.faults.lock().unwrap().writes.clear();
+        std::fs::write(&rig.charge_types, "Standard [Long_Life]").unwrap();
+        let answer = rig.call("battery_set_enabled", vec![json!(false)]).await;
+        assert_eq!(answer["ok"], json!(false));
+        let text = "The original charging mode is no longer supported by the kernel.";
+        assert!(answer["error"].as_str().unwrap().contains(text), "{answer}");
+        assert!(rig.writes().is_empty());
+        assert_eq!(rig.saved()["state"]["requested_enabled"], json!(true));
+    });
+}
+
+#[test]
 fn unsafe_paths_outside_sysfs_and_directories_are_rejected() {
     let rig = Rig::new();
     let real = RealSysfs;
@@ -669,6 +685,21 @@ fn unsafe_paths_outside_sysfs_and_directories_are_rejected() {
     let outside = rig.scratch.0.join("outside");
     std::fs::write(&outside, "x").unwrap();
     assert!(real.read_attr(&rig.env, None, &outside).is_err());
+    let (op, _) = rig.op(Kind::Work);
+    let root = &rig.env.root;
+    for path in [&dir, &outside] {
+        assert!(real.write_mode(root, &op, path, "Standard").is_err());
+    }
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "x");
+    let before = std::fs::read_to_string(&rig.charge_types).unwrap();
+    let refused = real.write_mode(root, &op, &rig.charge_types, "Bypass");
+    assert_eq!(refused.unwrap_err().message(), "Unsupported battery mode.");
+    assert_eq!(std::fs::read_to_string(&rig.charge_types).unwrap(), before);
+    std::fs::write(&rig.charge_types, "").unwrap(); // a kernel attribute takes one write, a file keeps its rest
+    real.write_mode(root, &op, &rig.charge_types, "Long_Life")
+        .unwrap();
+    let written = std::fs::read_to_string(&rig.charge_types).unwrap();
+    assert_eq!(written, "Long_Life\n");
 }
 
 #[test]
