@@ -104,7 +104,7 @@ run(async()=>{
    get_extras_unlocked:()=>false,
    get_settings:{enabled:true,spl:20000,sppt:21000,fppt:22000,
      active_preset:'custom',advanced_tdp_control:false},
-   get_caps:{min:5,std:{spl:35,sppt:37,fppt:45},max:{spl:50,sppt:50,fppt:50},
+   get_caps:{min:5,std:{spl:35,sppt:37,fppt:45},max:{spl:35,sppt:50,fppt:50},
      extras:true,presets:{silent:{spl:8,sppt:15,fppt:20},
        balanced:{spl:16,sppt:25,fppt:30},performance:{spl:20,sppt:32,fppt:35},
        max:{spl:35,sppt:37,fppt:45}}},
@@ -129,11 +129,11 @@ run(async()=>{
    [35000,37000,45000]);
  find(simple.render(),'Allow up to 50 W').props.onChange(true);await settle();
  simplePage=simple.render();
- assert.equal(find(simplePage,'Sustained power · 35 W').props.max,50);
- find(simplePage,'Sustained power · 35 W').props.onChange(50);
+ assert.equal(find(simplePage,'Sustained power · 35 W').props.max,35,'only the boosts go above the firmware');
+ find(simplePage,'Sustained power · 35 W').props.onChange(35);
  await findButton(simple.render(),'Apply').props.onClick();await settle();
  assert.deepEqual(simple.calls.filter(x=>x.name==='apply_tdp').at(-1).args.slice(0,3),
-   [50000,50000,50000]);
+   [35000,45000,50000]);
  find(simple.render(),'Separate boost limits').props.onChange(true);await settle();
  simplePage=simple.render();
  assert.equal(sliderLabels(simplePage).filter(x=>x.startsWith('Slow boost')||x.startsWith('Fast boost')).length,2);

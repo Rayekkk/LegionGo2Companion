@@ -3,8 +3,10 @@
 // Exercise the real TDP page with delayed responses and game/visibility changes.
 const { assert, run, settle: wait, mount: load, find, label: field, button, component, nodes } = require('./legion_harness.cjs');
 const settle = () => wait(24);
-const caps = { min: 5, std: { spl: 35, sppt: 37, fppt: 45 }, max: { spl: 50, sppt: 50, fppt: 50 },
+const caps = { min: 5, std: { spl: 35, sppt: 37, fppt: 45 }, max: { spl: 35, sppt: 50, fppt: 50 },
   wmi: true, extras: true, tdp_available: true, helper_retry_available: false };
+// Without the helper the range is the firmware's own.
+const noHelper = { ...caps, max: caps.std, extras: false };
 const profile = (spl, ac = false) => ({ exists: true,
   profile: { spl: spl * 1000, sppt: (spl + 3) * 1000, fppt: (spl + 8) * 1000, preset: 'custom' },
   ac_separate: ac, ac_profile: { spl: (spl + 2) * 1000, sppt: (spl + 5) * 1000,
@@ -67,14 +69,14 @@ run(async () => {
     h.unmount();
   });
   await test('capability changes cannot complete an unadopted global read', async () => {
-    const h = mount({game:111,responses:{get_caps:{...caps,extras:false,helper_retry_available:true}}}); await ready(h);
+    const h = mount({game:111,responses:{get_caps:{...noHelper,helper_retry_available:true}}}); await ready(h);
     h.defer('get_settings'); await h.game(null); const old = h.pending('get_settings');
     h.defer('get_settings', 2);
-    h.responses.get_caps = {...caps,extras:false,wmi:false,tdp_available:false,helper_retry_available:true};
+    h.responses.get_caps = {...noHelper,wmi:false,tdp_available:false,helper_retry_available:true};
     h.fire('interval',5000); await settle(); h.render(); await settle();
     assert.equal(cpu(h.render()),undefined);
     const unavailable = h.calls.filter(c=>c.name==='get_settings'&&c.resolve&&!c.settled).at(-1);
-    h.responses.get_caps = {...caps,extras:false,helper_retry_available:true};
+    h.responses.get_caps = {...noHelper,helper_retry_available:true};
     h.fire('interval',5000); await settle(); h.render(); await settle();
     assert.equal(cpu(h.render()),undefined);
     const fresh = h.calls.filter(c=>c.name==='get_settings'&&c.resolve&&!c.settled).at(-1);
@@ -87,14 +89,14 @@ run(async () => {
     h.unmount();
   });
   await test('game CPU context and helper recovery are available without Extras', async () => {
-    const h = mount({game:111,responses:{get_caps:{...caps,extras:false,helper_retry_available:true},get_extras_unlocked:true}});
+    const h = mount({game:111,responses:{get_caps:{...noHelper,helper_retry_available:true},get_extras_unlocked:true}});
     const view = await ready(h);
     assert.equal(field(view,'Could not load profile'),undefined); assert.equal(cpu(view).props.appId,'111');
     const recovery=button(view,'Retry helper download'); assert.equal(recovery.props.disabled,false);
     h.responses.get_caps=caps; recovery.props.onClick(); await settle(); assert.equal(count(h,'retry_extras'),1); h.unmount();
   });
   await test('helper recovery remains available after profile read failure', async () => {
-    const h=mount({game:111,responses:{get_caps:{...caps,extras:false,helper_retry_available:true},get_extras_unlocked:true,
+    const h=mount({game:111,responses:{get_caps:{...noHelper,helper_retry_available:true},get_extras_unlocked:true,
       get_game_profile:()=>{throw Error('profile read offline');}}}); await ready(h);
     assert.ok(field(h.render(),'Could not load profile')); assert.equal(cpu(h.render()),undefined);
     const recovery=button(h.render(),'Retry helper download'); assert.equal(recovery.props.disabled,false);
@@ -151,7 +153,7 @@ run(async () => {
     const h = mount({ game: 111 }); await ready(h); h.defer('get_settings');
     chooseScope(h, 'global'); await settle(); const old = h.pending('get_settings');
     await h.game(222); const before = JSON.stringify(h.render());
-    h.resolve(old, { enabled: true, spl: 49000, sppt: 50000, fppt: 50000 }); await settle();
+    h.resolve(old, { enabled: true, spl: 34000, sppt: 50000, fppt: 50000 }); await settle();
     assert.equal(JSON.stringify(h.render()), before); h.unmount();
   });
   for (const failure of [false, true]) await test(`old preset ${failure ? 'failure' : 'success'} cannot restore old sliders or status`, async () => {
@@ -165,7 +167,7 @@ run(async () => {
     const h = mount({ game: 111 }); await ready(h);
     h.defer('get_settings'); field(h.render(), 'Separate boost limits').props.onChange(true); await settle();
     const oldRead = h.pending('get_settings'); await h.game(222); const before = JSON.stringify(h.render());
-    h.resolve(oldRead, { enabled: true, spl: 49000, sppt: 50000, fppt: 50000 }); await settle();
+    h.resolve(oldRead, { enabled: true, spl: 34000, sppt: 50000, fppt: 50000 }); await settle();
     assert.equal(JSON.stringify(h.render()), before);
     h.defer('set_game_ac_profile'); chooseScope(h, 'game'); await settle();
     const oldAc = h.pending('set_game_ac_profile'); await h.game(111); const next = JSON.stringify(h.render()), toasts = h.toasts.length;
@@ -189,7 +191,7 @@ run(async () => {
   });
   await test('old initial snapshot is discarded and the new game initializes from a fresh snapshot', async () => {
     const h = mount({ game: 111 }); h.defer('get_settings'); h.render(); await settle(); const old = h.pending('get_settings');
-    await h.game(222); h.resolve(old, { enabled: true, spl: 49000, sppt: 50000, fppt: 50000 }); await settle();
+    await h.game(222); h.resolve(old, { enabled: true, spl: 34000, sppt: 50000, fppt: 50000 }); await settle();
     h.render(); await settle(); const view = h.render();
     assert.ok(field(view, 'Sustained power · 22 W')); assert.equal(count(h, 'is_ready'), 2); h.unmount();
   });
@@ -199,7 +201,7 @@ run(async () => {
     h.resolve(old, { ac: true }); await settle(); assert.equal(JSON.stringify(h.render()), before); h.unmount();
   });
   await test('unavailable TDP disables writes but exposes fresh-profile helper retry and CPU game scope', async () => {
-    const unavailable = { ...caps, wmi: false, extras: false, tdp_available: false,
+    const unavailable = { ...noHelper, wmi: false, tdp_available: false,
       tdp_error: 'No firmware interface; helper download failed: offline', helper_retry_available: true };
     const h = mount({ game: 111, responses: { get_caps: unavailable } }); await ready(h);
     let view = h.render(); assert.equal(field(view, 'Enable TDP control').props.disabled, true);
@@ -220,7 +222,7 @@ run(async () => {
     assert.equal(field(h.render(), 'Enable TDP control').props.disabled, false); h.unmount();
   });
   await test('background helper capability is adopted by one visible read and hidden reads are ignored', async () => {
-    const unavailable = { ...caps, wmi: false, extras: false, tdp_available: false, helper_retry_available: true };
+    const unavailable = { ...noHelper, wmi: false, tdp_available: false, helper_retry_available: true };
     const h = mount({ responses: { get_caps: unavailable } }); await ready(h);
     h.defer('get_caps'); h.fire('interval', 5000); h.fire('interval', 5000); await settle();
     assert.equal(count(h, 'get_caps'), 2); const old = h.pending('get_caps'); h.visible(false);
@@ -233,7 +235,7 @@ run(async () => {
   await test('legacy capability replies retain compatible availability', async () => {
     const legacy = mount({ responses: { get_caps: {} } }); await ready(legacy);
     assert.equal(field(legacy.render(), 'Enable TDP control').props.disabled, false); legacy.unmount();
-    const missing = mount({ responses: { get_caps: { ...caps, tdp_available: undefined, wmi: false, extras: false } } });
+    const missing = mount({ responses: { get_caps: { ...noHelper, tdp_available: undefined, wmi: false } } });
     await ready(missing); assert.equal(field(missing.render(), 'Enable TDP control').props.disabled, true); missing.unmount();
   });
   await test('pending game profile blocks stale Apply and accepts the fresh saved profile', async () => {
@@ -279,7 +281,7 @@ run(async () => {
     assert.ok(field(h.render(), 'Sustained power · 22 W')); assert.ok(cpu(h.render())); h.unmount();
   });
   await test('CPU battery and AC profile selection works without a TDP provider', async () => {
-    const h = mount({ game: 222, responses: { get_caps: { ...caps, tdp_available: false, wmi: false, extras: false } } });
+    const h = mount({ game: 222, responses: { get_caps: { ...noHelper, tdp_available: false, wmi: false } } });
     let view = await ready(h);
     assert.equal(scopeMenu(view).props.selectedOption, 'game_ac');
     const source = () => field(h.render(), 'Edit settings for');
@@ -313,11 +315,11 @@ run(async () => {
     const h = mount({ game: 111 }); h.defer('get_game_profile'); await ready(h);
     const old = h.pending('get_game_profile'); await h.game(222); await h.game(111);
     const before = JSON.stringify(h.render()), applies = count(h, 'apply_tdp');
-    h.resolve(old, profile(49)); await settle();
+    h.resolve(old, profile(29)); await settle();
     assert.equal(JSON.stringify(h.render()), before); assert.equal(count(h, 'apply_tdp'), applies);
     h.defer('get_game_profile'); await h.game(222); const pending = h.pending('get_game_profile');
     h.unmount(); const writes = h.writes, mutations = count(h, 'apply_tdp');
-    h.resolve(pending, profile(49)); await settle();
+    h.resolve(pending, profile(29)); await settle();
     assert.equal(h.writes, writes); assert.equal(count(h, 'apply_tdp'), mutations);
   });
   await test('missing profile plus failed global read stays blocked until fresh retry', async () => {
@@ -344,7 +346,7 @@ run(async () => {
     field(h.render(), 'Allow up to 50 W').props.onChange(false); await settle();
     assert.equal(h.modals.length, 1, 'turning 50 W off needs no confirmation');
     assert.deepEqual(h.calls.filter(c => c.name === 'set_extras_unlocked').map(c => c.args[0]), [true, false]);
-    const missing = mount({ responses: { get_caps: { ...caps, extras: false, helper_retry_available: true } } }); await ready(missing);
+    const missing = mount({ responses: { get_caps: { ...noHelper, helper_retry_available: true } } }); await ready(missing);
     field(missing.render(), 'Allow up to 50 W').props.onChange(true);
     assert.match(missing.modals.at(-1).props.strDescription, /Companion first downloads the verified RyzenAdj helper from GitHub\.$/);
     h.unmount(); missing.unmount();
@@ -510,7 +512,7 @@ run(async () => {
     reopened.fire('interval', 10000); await settle();
     assert.equal(field(reopened.render(), 'Separate battery presets').props.checked, false);
     reopened.unmount();
-    const h = mount({ responses: { get_caps: { ...caps, wmi: false, extras: false, tdp_available: false } } });
+    const h = mount({ responses: { get_caps: { ...noHelper, wmi: false, tdp_available: false } } });
     assert.equal(field(await ready(h), 'Separate battery presets'), undefined); h.unmount();
   });
   await test('every page ends with Show details', async () => {
@@ -565,7 +567,7 @@ run(async () => {
     // Retry helper download only while TDP or the 50 W unlock is missing the helper.
     const ok = T.capsState({ ...caps, helper_retry_available: true });
     assert.equal(T.helperRetryShown(ok, true), false);
-    const paused = T.capsState({ ...caps, extras: false, helper_retry_available: true });
+    const paused = T.capsState({ ...noHelper, helper_retry_available: true });
     assert.equal(T.helperRetryShown(paused, false), false);
     assert.equal(T.helperRetryShown(paused, true), true);
     assert.equal(T.tdpNotice(paused, true)[0], '50 W paused');
