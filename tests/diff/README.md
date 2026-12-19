@@ -66,3 +66,4 @@ Differences that are intended:
 
 - Errors in the log have no traceback locations; the runtime record has no `python` field.
 - Module choices that cannot be read (not only damaged ones) keep every module off until the next start.
+- The button remapping status has no `inputplumber_version`: no interface read it. The device report still names the version.

@@ -54,7 +54,6 @@ struct FakeState {
     tree: String,
     name: String,
     caps: Vec<String>,
-    version: String,
     stopping: bool,
     load_calls: usize,
     fail_bus: Option<String>,
@@ -74,7 +73,6 @@ impl Default for FakeState {
                 "Gamepad:Button:Keyboard".to_owned(),
                 "Gamepad:Button:QuickAccess2".to_owned(),
             ],
-            version: "inputplumber 0.55.0".to_owned(),
             stopping: false,
             load_calls: 0,
             fail_bus: None,
@@ -139,10 +137,6 @@ impl RemapHw for FakeHw {
             Some("call") if args.get(4) == Some(&"GetConnectionUnixProcessID") => Ok(json!([0])),
             _ => Err(remap_err(format!("unexpected busctl_json: {args:?}"))),
         }
-    }
-
-    fn inputplumber_version(&self) -> String {
-        self.state.lock().unwrap().version.clone()
     }
 
     fn system_stopping(&self) -> bool {

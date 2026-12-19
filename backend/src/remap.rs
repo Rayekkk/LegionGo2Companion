@@ -33,10 +33,7 @@ use profile::{
     source_button, source_for_block, valid_profile,
 };
 
-const INPUTPLUMBER: &str = "/usr/bin/inputplumber";
 const SYSTEMCTL: &str = "/usr/bin/systemctl";
-const VERSION_CACHE_TTL: Duration = Duration::from_secs(300);
-const VERSION_RETRY: Duration = Duration::from_secs(10);
 const EXPECTED_NAME: &str = "Lenovo Legion Go 2";
 const REQUIRED_CAPABILITIES: [&str; 2] = ["Gamepad:Button:Keyboard", "Gamepad:Button:QuickAccess2"];
 const CHECK_INTERVAL: Duration = Duration::from_secs(60);
@@ -60,7 +57,6 @@ fn is_absent(msg: &str) -> bool {
 trait RemapHw: Send + Sync {
     fn busctl_text(&self, args: &[&str], timeout: Duration) -> Result<String, Error>;
     fn busctl_json(&self, args: &[&str]) -> Result<Value, Error>;
-    fn inputplumber_version(&self) -> String;
     fn system_stopping(&self) -> bool;
 }
 
@@ -73,13 +69,6 @@ impl RemapHw for RealHw {
 
     fn busctl_json(&self, args: &[&str]) -> Result<Value, Error> {
         inputplumber::json_value(args)
-    }
-
-    fn inputplumber_version(&self) -> String {
-        match inputplumber::run_cmd(INPUTPLUMBER, &["--version"], Duration::from_secs(3)) {
-            Ok(out) if out.code == 0 => out.stdout.trim().to_owned(),
-            _ => String::new(),
-        }
     }
 
     fn system_stopping(&self) -> bool {
@@ -96,7 +85,6 @@ struct Inner {
     device_path: String,
     last_error: String,
     service_watch: ProcessWatch,
-    version_cache: Option<(String, Instant)>,
 }
 
 impl Inner {
@@ -107,7 +95,6 @@ impl Inner {
             device_path: String::new(),
             last_error: String::new(),
             service_watch: ProcessWatch::default(),
-            version_cache: None,
         }
     }
 }
@@ -294,23 +281,6 @@ impl Worker {
         self.get_profile(path)
     }
 
-    fn cached_version(&self) -> String {
-        let now = Instant::now();
-        if let Some((val, until)) = &self.lock().version_cache
-            && now < *until
-        {
-            return val.clone();
-        }
-        let value = self.hw.inputplumber_version();
-        let ttl = if value.is_empty() {
-            VERSION_RETRY
-        } else {
-            VERSION_CACHE_TTL
-        };
-        self.lock().version_cache = Some((value.clone(), now + ttl));
-        value
-    }
-
     fn capture_service(&self, env: &Env) {
         let hw = self.hw.clone();
         let watch = self.lock().service_watch.clone();
@@ -448,12 +418,10 @@ impl Worker {
         out.insert("desktop_action".into(), json!(state.desktop_action));
         out.insert("page_action".into(), json!(state.page_action));
         out.insert("actions".into(), actions_json());
-        out.insert("inputplumber_version".into(), json!(""));
         out.insert("profile_name".into(), json!(""));
         out.insert("reason".into(), json!(""));
         out.insert("error".into(), json!(last_error));
 
-        out.insert("inputplumber_version".into(), json!(self.cached_version()));
         match self
             .find_device()
             .and_then(|(path, _)| self.get_profile(&path))
