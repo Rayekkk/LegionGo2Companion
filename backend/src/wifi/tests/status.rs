@@ -123,3 +123,26 @@ fn the_monitor_serves_only_a_preference_of_this_module() {
         assert!(!Net::prefers_high_bands(&other), "{key}");
     }
 }
+
+#[test]
+fn a_look_for_a_better_band_is_shown_only_on_iwd_and_while_it_lasts() {
+    for (backend, looking, shown) in [
+        ("iwd", true, true),
+        ("iwd", false, false),
+        ("wpa_supplicant", true, false),
+    ] {
+        let rig = Rig::new(backend);
+        rig.net().memory().discovering = looking;
+        let pending = live(&rig)["high_band_discovery_pending"].clone();
+        assert_eq!(pending, shown, "{backend} {looking}");
+    }
+}
+
+#[test]
+fn a_card_that_does_not_answer_is_still_the_known_one() {
+    let rig = Rig::iwd();
+    rig.world().driver = "unknown";
+    let shown = rig.net().status().unwrap()["settings"]["driver"].clone();
+    let saved = rig.net().load_settings().unwrap()["driver"].clone();
+    assert_eq!((shown, saved), (json!("mt7921e"), json!("mt7921e")));
+}

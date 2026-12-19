@@ -66,6 +66,7 @@ fn a_scan_iwd_is_doing_already_serves_and_a_refused_one_does_not() {
         looks(&rig, &mut watch, 1);
         assert_eq!(rig.world().on(), Some((HOME, reached)));
         assert_eq!(rig.world().scanning, 0, "waited until it ended");
+        assert_eq!(rig.ran("con down"), usize::from(scanning > 0));
         rig.assert_closed();
     }
 }
@@ -413,4 +414,62 @@ fn a_network_an_undone_change_dropped_is_waited_for() {
     looks(&rig, &mut watch, 1);
     assert_eq!(rig.journal(), None);
     assert_eq!(rig.world().on().map(|(uuid, _)| uuid), Some(OTHER));
+}
+
+#[test]
+fn iwds_scan_is_waited_for_also_when_it_starts_late() {
+    let (rig, mut watch) = on_low();
+    let starts = Box::new(|world: &mut World| world.scanning = 3);
+    rig.world().before.push(("Scanning", Box::new(|_| {})));
+    rig.world().before.push(("Scanning", starts));
+    looks(&rig, &mut watch, 1);
+    assert_eq!(rig.ran("Scanning"), 5, "not yet, three times, and the end");
+    assert_eq!(rig.world().on(), Some((HOME, 5180)));
+}
+
+/// iwd scans, and the radio needs no second scan.
+#[test]
+fn a_move_to_six_ghz_during_iwds_scan_ends_the_look() {
+    let (rig, mut watch) = on_low();
+    let roams = Box::new(|world: &mut World| world.roam(SIX));
+    rig.world().before.push(("Scanning", roams));
+    looks(&rig, &mut watch, 1);
+    assert_eq!((rig.ran(" scan "), rig.ran("con down")), (0, 0));
+    assert_eq!(rig.world().on(), Some((HOME, 5955)));
+}
+
+#[test]
+fn a_connection_that_cannot_be_told_apart_is_left_alone() {
+    const PATH: &str = "/org/freedesktop/NetworkManager/ActiveConnection/";
+    for (uuid, number) in [(HOME, "x"), ("not-a-uuid", "1")] {
+        let (rig, mut watch) = on_low();
+        let shown = format!("100 (connected)\n{uuid}\n{PATH}{number}\n");
+        rig.world().says.push(("GENERAL.CON-PATH", shown));
+        looks(&rig, &mut watch, 1);
+        assert_eq!(rig.ran(ASKS), 0, "{uuid} {number}");
+    }
+}
+
+#[test]
+fn a_radio_that_is_off_is_looked_at_again_after_the_rest() {
+    let (rig, mut watch) = on_low();
+    rig.scratch.write("sys/class/net/wlan0/operstate", "down\n");
+    looks(&rig, &mut watch, 1);
+    rig.world().link = None;
+    watch.step(&rig.net()).unwrap();
+    rig.world().log.clear();
+    rig.env.clock.advance(IDLE);
+    watch.step(&rig.net()).unwrap();
+    assert!(rig.ran("device show") > 0);
+}
+
+#[test]
+fn a_stop_during_a_look_is_no_failure() {
+    let (rig, _) = on_low();
+    let stop = rig.stop.clone();
+    let stops = Box::new(move |_: &mut World| stop.request());
+    rig.world().before.push(("Station Scan", stops));
+    let ended = run(monitor::run(rig.op.clone(), rig.net()));
+    assert_eq!(ended.unwrap_err().name(), STOPPED);
+    assert!(rig.env.diag.find("automatic_discovery_failed").is_none());
 }

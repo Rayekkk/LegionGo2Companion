@@ -168,3 +168,19 @@ fn a_space_inside_a_value_is_no_control_character() {
     assert!(!ambiguous(" "));
     assert!(ambiguous("\u{1f}") && ambiguous("\u{7f}"));
 }
+
+#[test]
+fn only_a_whole_uuid_names_a_profile() {
+    let good = "11111111-aaaa-BBBB-0000-123456789abc";
+    assert!(is_valid_uuid(good));
+    for wrong in [
+        "",
+        "--",
+        &good[1..],
+        &good.replace('-', "0"),
+        &good.replace('a', "g"),
+        &format!("{good}0"),
+    ] {
+        assert!(!is_valid_uuid(wrong), "{wrong:?}");
+    }
+}

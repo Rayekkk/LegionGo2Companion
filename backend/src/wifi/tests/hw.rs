@@ -117,3 +117,35 @@ fn the_running_program_is_read_whole() {
     let own = std::fs::read(std::env::current_exe().unwrap()).unwrap();
     assert!(System.program().unwrap() == own);
 }
+
+/// The guard runs as root: its copy is never written to where a link points.
+#[cfg(unix)]
+#[test]
+fn the_guards_copy_is_not_written_through_a_link() {
+    let rig = Rig::iwd();
+    let folder = rig.net().private_folder(FOLDER).unwrap();
+    rig.scratch.write("victim", "untouched");
+    let victim = rig.scratch.0.join("victim");
+    std::os::unix::fs::symlink(victim, folder.join("wifi-guard")).unwrap();
+    assert!(rig.net().install_guard().is_err());
+    assert_eq!(rig.scratch.read("victim"), "untouched");
+}
+
+/// So a full disk does not stand in the way of a file that is right already.
+#[cfg(unix)]
+#[test]
+fn iwds_file_is_written_only_for_another_value() {
+    use dk::fs::fault;
+    let rig = Rig::iwd();
+    let text = "[Rank]\nBandModifier2_4GHz=0.01\n";
+    rig.scratch.write("etc/iwd/main.conf", text);
+    let set = |value| {
+        fault::fail_at_step(0, fault::EIO);
+        let written = rig.net().set_iwd_modifier(Some(value), false);
+        fault::clear();
+        written.is_ok()
+    };
+    assert!(set("0.01"));
+    assert!(!set("0.0"));
+    assert_eq!(rig.conf().as_deref(), Some(text));
+}

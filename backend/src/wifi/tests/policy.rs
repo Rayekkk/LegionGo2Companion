@@ -13,6 +13,7 @@ const OFF: &str = "off";
 const PREFER: &str = "five_six_no_24";
 const STRICT: &str = "five_six_only";
 const SIX_ONLY: &str = "six_ghz_only";
+const OFFICE: &str = "aa:bb:cc:00:00:99";
 
 #[test]
 fn prefer_writes_the_file_restarts_iwd_once_and_comes_back_on_a_high_band() {
@@ -719,6 +720,80 @@ fn a_link_on_another_band_does_not_count() {
     }
 }
 
+#[test]
+fn prefer_does_not_replace_a_band_the_user_set() {
+    let rig = Rig::iwd();
+    rig.world().home().band = "a".into();
+    let answer = rig.set(PREFER);
+    assert_eq!(answer["error"], "external_band_configuration", "{answer}");
+    assert_eq!((rig.conf(), rig.ran("systemd-run")), (None, 0));
+    assert_eq!(rig.world().home().band, "a");
+}
+
+#[test]
+fn only_6_can_be_replaced_by_only_5_6_after_a_switch_to_iwd() {
+    let rig = Rig::wpa().with(SIX_ONLY);
+    rig.world().backend = "iwd";
+    let answer = rig.set(STRICT);
+    assert_eq!(answer["success"], true, "{answer}");
+    assert_eq!(rig.world().home().band, "");
+    assert_eq!(rig.policy(), STRICT);
+}
+
+/// Its band is in one profile: replaced from another network, it would stay there for good.
+#[test]
+fn only_6_is_replaced_only_on_its_own_network() {
+    let rig = Rig::wpa().with(SIX_ONLY);
+    rig.world().profiles.push(Profile::new(OTHER, "Office"));
+    rig.world().backend = "iwd";
+    rig.world().connect(OTHER, OFFICE);
+    let answer = rig.set(PREFER);
+    assert_eq!(answer["error"], "managed_profile_not_active", "{answer}");
+    assert_eq!((rig.policy(), rig.conf()), (json!(SIX_ONLY), None));
+
+    // iwd's value is for every network
+    let rig = Rig::iwd().with(STRICT);
+    rig.world().profiles.push(Profile::new(OTHER, "Office"));
+    rig.world().connect(OTHER, OFFICE);
+    let answer = rig.set(PREFER);
+    assert_eq!(answer["success"], true, "{answer}");
+}
+
+#[test]
+fn prefer_is_turned_off_also_when_its_first_network_was_forgotten() {
+    let rig = Rig::iwd().with(PREFER);
+    rig.world().profiles = vec![Profile::new(OTHER, "Office")];
+    rig.world().connect(OTHER, OFFICE);
+    let answer = rig.set(OFF);
+    assert_eq!(answer["success"], true, "{answer}");
+    assert_eq!((rig.conf(), rig.policy()), (None, json!(OFF)));
+    assert_eq!(rig.world().on().unwrap().0, OTHER);
+}
+
+#[test]
+fn the_connection_is_kept_when_the_backend_changes_before_it_is_dropped() {
+    let rig = Rig::wpa();
+    let switches = Box::new(|world: &mut World| world.backend = "iwd");
+    rig.world().before.push(("con mod", switches));
+    let answer = rig.set(SIX_ONLY);
+    let reason = "The WiFi backend changed during the operation.";
+    assert_eq!(answer["message"], reason, "{answer}");
+    assert_eq!(answer["rolled_back"], true, "{answer}");
+    assert_eq!(rig.ran("con down"), 0);
+    assert_eq!(rig.world().home().band, "");
+    assert_eq!(rig.world().on(), Some((HOME, 2412)));
+}
+
+#[test]
+fn a_value_that_is_gone_already_costs_no_restart() {
+    let rig = Rig::iwd().with(PREFER);
+    std::fs::remove_file(rig.env.root.path("etc/iwd/main.conf")).unwrap();
+    let answer = rig.set(OFF);
+    assert_eq!(answer["success"], true, "{answer}");
+    assert_eq!((rig.ran("try-restart"), rig.ran("con down")), (0, 0));
+    assert_eq!((rig.conf(), rig.policy()), (None, json!(OFF)));
+}
+
 // ---- the one-time reconnection ----
 
 #[test]
@@ -796,6 +871,21 @@ fn a_failed_reconnection_clears_its_choice_and_returns_to_the_old_network() {
     assert_eq!(answer["connection_recovered"], true);
     assert_eq!(rig.world().home().bssid, "");
     assert_eq!(rig.policy(), PREFER);
+    rig.assert_closed();
+}
+
+#[test]
+fn a_reconnection_that_ends_on_another_access_point_is_not_a_success() {
+    let rig = Rig::wpa();
+    let moves = Box::new(|world: &mut World| world.roam(SIX));
+    rig.world().before.push(("con mod", Box::new(|_| {})));
+    rig.world().before.push(("con mod", moves));
+    let answer = rig.high();
+    let reason = "The selected radio link changed while clearing the temporary selection";
+    assert_eq!(answer["message"], reason, "{answer}");
+    assert_eq!(answer["rolled_back"], true, "{answer}");
+    assert_eq!(answer["connection_recovered"], true, "{answer}");
+    assert_eq!(rig.world().home().bssid, "");
     rig.assert_closed();
 }
 

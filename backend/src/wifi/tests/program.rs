@@ -62,3 +62,23 @@ fn a_program_that_may_not_run_is_not_called_missing() {
     assert!(!ran.success);
     assert!(ran.stderr.contains("Permission denied"), "{}", ran.stderr);
 }
+
+/// The kernel keeps a program that ended until somebody asks how: the plugin runs for weeks.
+#[test]
+fn nothing_is_left_of_a_program_that_was_ended() {
+    let root = Scratch::new();
+    root.write(
+        "tool",
+        "echo $$ > \"$0.new\"; mv \"$0.new\" \"$0.pid\"; exec tail -f \"$0\"",
+    );
+    let pid = root.0.join("tool.pid");
+    // one that dies at once, before anybody looks, would hide it
+    for _ in 0..5 {
+        let stopped = run_tool(&root, &[], LONG, &|| pid.exists());
+        assert_eq!(stopped.stderr, "Command cancelled");
+        let number = root.read("tool.pid");
+        let left = std::path::Path::new("/proc").join(number.trim());
+        assert!(!left.exists(), "{left:?}");
+        std::fs::remove_file(&pid).unwrap();
+    }
+}

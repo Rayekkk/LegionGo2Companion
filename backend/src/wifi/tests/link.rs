@@ -10,6 +10,7 @@ use super::fake::{HOME, OTHER, Profile, Rig, World};
 
 const UNSURE: &str = "Saved WiFi profiles could not be verified before restarting iwd.";
 const LINK: &str = "iw dev wlan0 link";
+const STATE: &str = "GENERAL.STATE,GENERAL.CON-UUID";
 
 #[test]
 fn without_a_setting_the_one_running_program_is_the_backend() {
@@ -58,6 +59,10 @@ fn profiles_that_do_not_add_up_are_not_trusted() {
         format!("{home}\n{office}802-11-wireless.hidden:no\n"),
     ] {
         assert_eq!(conflict(&wrong), UNSURE, "{wrong}");
+    }
+    for nameless in ["", "--"] {
+        let shown = format!("{}\n{office}", record(HOME, nameless));
+        assert_eq!(conflict(&shown), UNSURE, "{nameless:?}");
     }
 }
 
@@ -164,4 +169,87 @@ fn a_profile_without_a_radio_link_has_not_come_back() {
     rig.world().before.push(("con up", gone));
     let text = "The requested WiFi profile did not obtain a radio link before timeout.";
     assert_eq!(reconnect(&rig, true).0, Err(text.into()));
+}
+
+/// Connected for NetworkManager alone, or with a radio link to a network it is still joining.
+#[test]
+fn half_a_connection_is_not_online() {
+    let rig = Rig::iwd();
+    assert!(rig.net().online());
+    rig.world().fails.push((LINK, "no link"));
+    assert!(!rig.net().online());
+    rig.world().fails.clear();
+    let connecting = format!("50 (connecting)\n{HOME}\n");
+    rig.world().says.push((STATE, connecting));
+    assert!(!rig.net().online());
+}
+
+#[test]
+fn a_network_that_works_is_not_held_up_by_its_second_profile() {
+    let rig = Rig::iwd();
+    rig.world().profiles.push(Profile::new(OTHER, "Home"));
+    assert_eq!(reconnect(&rig, false), (Ok(()), Duration::ZERO));
+    let other = rig.net().reconnect(OTHER, false, ACTIVATION, None, true);
+    assert!(other.is_ok(), "another one that works will do");
+    assert_eq!(rig.ran("con up"), 0);
+}
+
+/// NetworkManager answers before the old connection is gone.
+#[test]
+fn the_old_connection_is_not_taken_for_the_new_one() {
+    let rig = Rig::wpa();
+    {
+        let mut world = rig.world();
+        world.says.push(("con down", String::new()));
+        world.before.push((STATE, Box::new(|_| {})));
+        let gone = Box::new(|world: &mut World| world.link = None);
+        world.before.push((STATE, gone));
+    }
+    assert_eq!(reconnect(&rig, true).0, Ok(()));
+    assert_eq!(rig.ran("con up"), 1);
+}
+
+/// The guard's timer does not wait, and iwd may still connect by itself.
+#[test]
+fn an_activation_that_hangs_ends_before_the_limit() {
+    let rig = Rig::iwd();
+    rig.world().autoconnects = Some(Duration::from_secs(24));
+    rig.world().joining = Duration::from_secs(99);
+    rig.world().restart_iwd();
+    let (result, took) = reconnect(&rig, false);
+    assert_eq!(result, Ok(()));
+    assert!(took <= Duration::from_secs(25), "{took:?}");
+}
+
+#[test]
+fn networkmanager_gets_time_to_take_over_what_iwd_joined() {
+    let rig = Rig::iwd();
+    rig.world().home().refused_by_nm = true;
+    rig.world().says.push(("Network Connect", String::new()));
+    rig.world().autoconnects = Some(Duration::from_secs(12));
+    rig.world().restart_iwd();
+    assert_eq!(reconnect(&rig, false).0, Ok(()));
+    assert_eq!(rig.ran("Network Connect"), 1);
+    assert_eq!(rig.ran("con up"), 1, "not asked again meanwhile");
+}
+
+/// Also when it takes nearly all the time left, and with other saved networks in reach.
+#[test]
+fn iwd_joins_the_one_network_it_is_asked_for() {
+    let rig = Rig::iwd();
+    rig.world().profiles.push(Profile::new(OTHER, "Office"));
+    rig.world().home().refused_by_nm = true;
+    rig.world().autoconnects = None;
+    rig.world().joining = Duration::from_secs(14);
+    rig.world().restart_iwd();
+    assert_eq!(reconnect(&rig, false).0, Ok(()));
+    assert_eq!(rig.ran("Network Connect"), 1);
+    assert_eq!(rig.world().on().map(|(uuid, _)| uuid), Some(HOME));
+}
+
+#[test]
+fn a_failure_without_a_reason_is_still_told() {
+    let rig = Rig::wpa();
+    rig.world().fails.push(("con up", ""));
+    assert_eq!(reconnect(&rig, true).0, Err("WiFi reconnect failed".into()));
 }

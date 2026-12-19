@@ -947,3 +947,60 @@ fn a_journal_that_cannot_be_looked_at_is_refused_not_taken_for_none() {
     assert_eq!(rig.guard(&args()), 2);
     assert!(!rig.env.root.path("run/wifi-optimizer-go2").exists());
 }
+
+/// The plugin holds the lock for a whole change, which can wait for slow programs; nobody else would undo it.
+#[cfg(unix)]
+#[test]
+fn the_guard_waits_for_a_long_change_to_let_go() {
+    let rig = Rig::iwd();
+    rig.killed_before("try-restart iwd", choose(PREFER));
+    let held = rig.net().lock(Duration::ZERO).unwrap().unwrap();
+    let began = rig.env.clock.now();
+    assert_eq!(rig.guard(&args()), 1);
+    let waited = rig.env.clock.now() - began;
+    assert!(waited >= Duration::from_secs(3 * 15 * 60), "{waited:?}");
+    assert!(rig.conf().is_some(), "nothing was touched");
+    drop(held);
+    assert_eq!(rig.guard(&args()), 0);
+    assert_eq!(rig.conf(), None);
+}
+
+/// A damaged journal asks for a value that does not read back the same.
+#[test]
+fn a_restored_value_is_read_back() {
+    let rig = Rig::iwd();
+    rig.killed_before("try-restart iwd", choose(PREFER));
+    let mut journal = rig.journal().unwrap();
+    journal["iwd_before"]["modifier_present"] = json!(true);
+    journal["iwd_before"]["modifier_value"] = json!("0.5#1");
+    rig.save_journal(Value::Object(journal));
+    let conflicts = rig.restarts().unwrap_err();
+    assert_eq!(conflicts, ["iwd restore could not be verified"]);
+    assert_eq!(rig.journal().unwrap()["phase"], "rollback_failed");
+    assert_eq!(rig.world().on().unwrap().0, HOME);
+}
+
+#[test]
+fn a_network_still_connecting_is_owed_once_iwd_restarts() {
+    let rig = Rig::iwd();
+    rig.world().profiles.push(Profile::new(OTHER, "Office"));
+    rig.killed_before("try-restart iwd", choose(PREFER));
+    let connecting = format!("50 (connecting)\n{OTHER}\n");
+    let state = "GENERAL.STATE,GENERAL.CON-UUID";
+    rig.world().says.push((state, connecting));
+    rig.killed_before("try-restart iwd", |net| drop(net.recover()));
+    assert_eq!(rig.journal().unwrap()["rollback_owed_uuid"], OTHER);
+}
+
+/// One attempt of 25 seconds: the start of the plugin waits for it.
+#[test]
+fn the_operations_own_network_is_not_waited_for_twice() {
+    let rig = Rig::iwd();
+    rig.killed_before("try-restart iwd", choose(PREFER));
+    rig.world().autoconnects = None;
+    rig.world().joining = Duration::from_secs(99);
+    let began = rig.env.clock.now();
+    assert_eq!(rig.restarts().unwrap_err().len(), 1);
+    let took = rig.env.clock.now() - began;
+    assert!(took < Duration::from_secs(40), "{took:?}");
+}
