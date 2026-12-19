@@ -4,6 +4,8 @@
 mod fake;
 mod monitor;
 mod policy;
+#[cfg(target_os = "linux")]
+mod program;
 mod pure;
 mod random;
 mod recovery;
