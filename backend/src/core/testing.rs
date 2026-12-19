@@ -80,6 +80,14 @@ pub fn in_use(path: &std::path::Path) -> bool {
     })
 }
 
+/// This test program with only the ignored test `name`: for what reads the environment or ends the process.
+#[cfg(unix)]
+pub fn alone(name: &str) -> std::process::Command {
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command.args(["--exact", name, "--ignored", "--nocapture"]);
+    command
+}
+
 /// Who owns the test's home folder: never root, as on a console.
 #[cfg(unix)]
 fn home_owner(home: &std::path::Path) -> (u32, u32) {

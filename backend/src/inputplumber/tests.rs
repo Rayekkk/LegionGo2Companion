@@ -155,11 +155,13 @@ mod the_watch {
     #[test]
     fn restarts_inputplumber_once_for_a_loss_that_holds() {
         run(async {
+            let before = restart_count();
             let w = Watched::new(true);
             w.ops.cures.store(true, Ordering::SeqCst);
             w.until(3600).await;
             assert_eq!(w.checks(), [12, 17, 29]);
             assert_eq!(w.restarts(), [17]);
+            assert!(restart_count() > before, "the device report counts it");
             assert!(w.logged("controller_recovered_after_restart"));
         });
     }
@@ -244,6 +246,33 @@ mod the_watch {
                 assert!(w.checks().is_empty());
                 assert!(w.restarts().is_empty());
             }
+        });
+    }
+
+    /// Paused as during a firmware update, so that nothing of this machine is asked or restarted.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn runs_on_the_console_until_the_plugin_stops() {
+        run(async {
+            let scratch = Scratch::go2();
+            let env = Env {
+                root: Root::system(),
+                ..env(&scratch)
+            };
+            env.shared.pause();
+            let modules = Rc::new(Absent::default());
+            let core = core_of(&env, Name::Rgb, modules.clone());
+            let task = tokio::task::spawn_local(watch(core.clone()));
+            let told = async {
+                while modules.0.borrow().is_empty() {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+            };
+            let told = tokio::time::timeout(Duration::from_secs(3600), told).await;
+            assert!(told.is_ok(), "the modules never heard of the start");
+            assert!(!task.is_finished());
+            core.closing().request();
+            task.await.unwrap();
         });
     }
 
@@ -423,6 +452,138 @@ fn process_watch_detects_exit_and_pid_reuse() {
     );
     assert!(watch.consume_exit(&scratch.root()));
     assert!(!watch.consume_exit(&scratch.root()));
+}
+
+/// What the bus says of InputPlumber: its connection and that one's process.
+fn bus(owner: &str, pid: u64) -> impl Fn(&[&str]) -> Result<Value, Error> {
+    move |args| match args.contains(&"GetNameOwner") {
+        true => Ok(json!([owner])),
+        false => Ok(json!([pid])),
+    }
+}
+
+/// InputPlumber's two processes, 42 and then 43.
+fn processes() -> Scratch {
+    let scratch = Scratch::new();
+    for pid in [0, 42, 43] {
+        let stat = format!("{pid} (x) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 12345 0 0\n");
+        scratch.write(&format!("proc/{pid}/stat"), &stat);
+    }
+    scratch
+}
+
+fn exits(scratch: &Scratch, pid: u32) {
+    std::fs::remove_dir_all(scratch.0.join(format!("proc/{pid}"))).unwrap();
+}
+
+#[test]
+fn process_watch_follows_inputplumber_to_its_new_process() {
+    let scratch = processes();
+    let root = scratch.root();
+    let watch = ProcessWatch::default();
+    watch.capture(&root, bus(":1.10", 42), None);
+    // it is known already: nothing is asked again
+    let no_question = |_: &[&str]| -> Result<Value, Error> { panic!("asked again") };
+    watch.capture(&root, no_question, None);
+    watch.capture(&root, no_question, Some(":1.10"));
+    watch.capture(&root, bus(":1.11", 43), Some(":1.11"));
+    exits(&scratch, 42);
+    assert!(!watch.consume_exit(&root), "the old one");
+    exits(&scratch, 43);
+    assert!(watch.consume_exit(&root));
+}
+
+#[test]
+fn process_watch_forgets_a_cleared_process() {
+    let scratch = processes();
+    let watch = ProcessWatch::default();
+    watch.capture(&scratch.root(), bus(":1.10", 42), None);
+    watch.clear();
+    exits(&scratch, 42);
+    assert!(!watch.consume_exit(&scratch.root()));
+}
+
+/// The bus is asked without the lock: an answer that was overtaken does not count.
+#[test]
+fn process_watch_keeps_the_newest_of_two_captures() {
+    let scratch = processes();
+    let root = scratch.root();
+    let watch = ProcessWatch::default();
+    let overtaken = |args: &[&str]| {
+        watch.capture(&root, bus(":1.11", 43), Some(":1.11"));
+        bus(":1.10", 42)(args)
+    };
+    watch.capture(&root, overtaken, Some(":1.10"));
+    exits(&scratch, 42);
+    assert!(!watch.consume_exit(&root), "the older answer");
+    exits(&scratch, 43);
+    assert!(watch.consume_exit(&root));
+}
+
+#[test]
+fn process_watch_takes_only_the_number_of_a_process() {
+    for pid in [0, (1 << 32) + 42] {
+        let scratch = processes();
+        let watch = ProcessWatch::default();
+        watch.capture(&scratch.root(), bus(":1.10", pid), None);
+        exits(&scratch, 0);
+        exits(&scratch, 42);
+        assert!(!watch.consume_exit(&scratch.root()), "{pid}");
+    }
+}
+
+/// With what busctl answers without a bus.
+#[test]
+fn busctl_gives_its_output_or_the_reason_of_its_failure() {
+    let long = Duration::from_secs(20);
+    let version = run_busctl(&["--version"], long);
+    let refused = run_busctl(&["--no-such-option"], long).unwrap_err();
+    assert_eq!(refused.name(), "InputPlumberError");
+    if Path::new(BUSCTL).is_file() {
+        assert!(version.unwrap().starts_with("systemd "));
+        assert!(refused.message().contains("no-such-option"), "{refused:?}");
+    } else {
+        let text = "InputPlumber control interface is unavailable.";
+        assert_eq!(version.unwrap_err().message(), text);
+        assert_eq!(refused.message(), text);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_bus_that_does_not_answer_counts_as_a_running_update() {
+    let mut test = crate::core::testing::alone("inputplumber::tests::without_a_bus");
+    let done = test
+        .env("DBUS_SYSTEM_BUS_ADDRESS", NO_BUS)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&done.stdout);
+    assert!(done.status.success() && text.contains("1 passed"), "{text}");
+}
+
+#[cfg(unix)]
+const NO_BUS: &str = "unix:path=/nowhere/bus";
+
+#[cfg(unix)]
+#[test]
+#[ignore = "started by the test above"]
+fn without_a_bus() {
+    // never this machine's fwupd
+    assert_eq!(std::env::var("DBUS_SYSTEM_BUS_ADDRESS").unwrap(), NO_BUS);
+    assert!(fwupd_busy());
+    let root = Scratch::new();
+    assert!(RealOps.updating_or_fwupd_busy(&root.root()));
+}
+
+#[test]
+fn a_programs_output_is_read_to_its_end_and_kept_up_to_four_mebibytes() {
+    use std::io::Read;
+    // one byte first: no read ends exactly at the limit
+    let most = 4 << 20;
+    let output = std::io::repeat(b'a').take(1);
+    let output = output.chain(std::io::repeat(b'b').take(most + 100_000));
+    let kept = drain_pipe(Some(output)).join().unwrap();
+    assert_eq!(kept.len() as u64, most);
 }
 
 #[test]

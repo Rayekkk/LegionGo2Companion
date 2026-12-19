@@ -120,3 +120,44 @@ fn account() -> Option<Account> {
 fn account() -> Option<Account> {
     None
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use crate::core::testing::{Scratch, alone};
+
+    #[test]
+    fn the_backend_serves_decky_only_with_its_folders() {
+        let start = |folders: Option<&Scratch>| {
+            let mut test = alone("tests::the_backend_alone");
+            test.env_remove("DECKY_PLUGIN_DIR")
+                .env_remove("DECKY_PLUGIN_SETTINGS_DIR");
+            if let Some(folders) = folders {
+                test.env("DECKY_PLUGIN_DIR", &folders.0)
+                    .env("DECKY_PLUGIN_SETTINGS_DIR", &folders.0)
+                    // it ends here, before the first step of a start
+                    .env("DRL_PLUGIN_SOCKET", folders.0.join("none/socket"));
+            }
+            let done = test.output().unwrap();
+            let text = [done.stdout, done.stderr].concat();
+            String::from_utf8_lossy(&text).into_owned()
+        };
+        let text = start(None);
+        assert!(text.contains("the backend returned 1"), "{text}");
+        assert!(text.contains("Decky did not say where"), "{text}");
+        let text = start(Some(&Scratch::new()));
+        assert!(text.contains("cannot serve"), "{text}");
+        assert!(!text.contains("the backend returned"), "{text}");
+    }
+
+    #[test]
+    #[ignore = "started by the test above"]
+    fn the_backend_alone() {
+        // never with a socket it could serve: it would start on this machine
+        if let Some(socket) = std::env::var_os("DRL_PLUGIN_SOCKET") {
+            assert!(!std::path::Path::new(&socket).parent().unwrap().exists());
+        } else {
+            assert!(std::env::var_os("DECKY_PLUGIN_DIR").is_none());
+        }
+        println!("the backend returned {}", super::backend());
+    }
+}
