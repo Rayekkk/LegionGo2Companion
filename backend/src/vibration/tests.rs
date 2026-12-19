@@ -2,7 +2,9 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Portions copyright (c) 2026 piyush-tyagi-13 and M4ttiA, MIT - see LICENSE.MIT
 
+mod profiles;
 mod random;
+mod watch;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -32,6 +34,8 @@ struct FakeState {
     hhd: bool,
     ff_node: Option<PathBuf>,
     rumble_calls: Vec<(u16, u16)>,
+    /// Done once, when the pad is looked for.
+    on_search: Option<Box<dyn FnOnce() + Send>>,
 }
 
 struct FakeHw {
@@ -84,12 +88,11 @@ impl FakeHw {
 
 impl VibeHw for FakeHw {
     fn discover_go2(&self, _root: &Root) -> Option<(PathBuf, &'static str)> {
-        self.state
-            .lock()
-            .unwrap()
-            .dev_dir
-            .clone()
-            .map(|p| (p, "fake"))
+        let mut st = self.state.lock().unwrap();
+        if let Some(then) = st.on_search.take() {
+            then();
+        }
+        st.dev_dir.clone().map(|p| (p, "fake"))
     }
 
     fn discover_go_s(&self, _root: &Root) -> Option<PathBuf> {
@@ -1158,5 +1161,76 @@ mod real_files {
         let link = scratch.0.join("dev/link");
         symlink(null, &link).unwrap();
         assert!(RealHw.go_s_send(&link, "1:3", &frame).is_err());
+    }
+
+    #[test]
+    fn a_go_s_node_that_nobody_reads_is_refused_at_once() {
+        let scratch = Scratch::new();
+        let pipe = scratch.0.join("hidraw4");
+        nix::unistd::mkfifo(&pipe, nix::sys::stat::Mode::S_IRWXU).unwrap();
+        let (done, answer) = std::sync::mpsc::channel();
+        // In a thread: opened without O_NONBLOCK it would wait for a reader for ever.
+        std::thread::spawn(move || {
+            let sent = RealHw.go_s_send(&pipe, "240:4", &[0; GO_S_FRAME_SIZE]);
+            done.send(sent.is_err())
+        });
+        assert_eq!(answer.recv_timeout(Duration::from_secs(10)), Ok(true));
+    }
+
+    #[test]
+    fn a_hidraw_node_without_a_proper_name_and_number_is_not_used() {
+        for (name, number, ours) in [
+            ("hidraw4", "240:4", true),
+            ("hidraw", "240:4", false),
+            ("hidraw4x", "240:4", false),
+            ("hidraw4", "240", false),
+            ("hidraw4", ":4", false),
+            ("hidraw4", "240:", false),
+            ("hidraw4", "x:4", false),
+            ("hidraw4", "240:x", false),
+        ] {
+            let scratch = Scratch::new();
+            scratch.write(&format!("pad/hidraw/{name}/dev"), &format!("{number}\n"));
+            let found = RealHw.go_s_hidraw(&scratch.root(), &scratch.0.join("pad"));
+            assert_eq!(found.is_some(), ours, "{name} {number}");
+        }
+    }
+
+    #[test]
+    fn the_drivers_files_are_read_and_written_as_they_are() {
+        let scratch = Scratch::new();
+        scratch.write("pad/rumble_intensity", "medium\n");
+        let file = scratch.0.join("pad/rumble_intensity");
+        let none = scratch.0.join("pad/none");
+        assert!(RealHw.attr_exists(&file) && !RealHw.attr_exists(&none));
+        assert_eq!(RealHw.read_attr(&file).unwrap(), "medium");
+        RealHw.write_attr(&file, "low").unwrap();
+        assert_eq!(scratch.read("pad/rumble_intensity"), "low\n");
+        assert!(RealHw.read_attr(&none).is_err() && RealHw.write_attr(&none, "low").is_err());
+        assert!(!none.exists());
+    }
+
+    #[test]
+    fn only_a_running_hhd_is_one() {
+        let scratch = Scratch::new();
+        assert!(!RealHw.hhd_running(&scratch.root()));
+        scratch.write("proc/7/comm", "hhd-ui\n");
+        assert!(!RealHw.hhd_running(&scratch.root()));
+        scratch.write("proc/8/comm", "hhd\n");
+        assert!(RealHw.hhd_running(&scratch.root()));
+    }
+
+    #[test]
+    fn a_node_that_is_no_input_device_gets_no_test_rumble() {
+        let scratch = Scratch::new();
+        scratch.write("dev/input/event5", "");
+        for (file, id) in [("vendor", "17ef"), ("product", "61eb")] {
+            scratch.write(&format!("sys/class/input/event5/device/id/{file}"), id);
+        }
+        let want = ("17ef".to_owned(), "61eb".to_owned());
+        assert_eq!(RealHw.find_ff_device(&scratch.root(), &want), None);
+        let node = scratch.0.join("dev/input/event5");
+        assert!(RealHw.play_rumble(&node, &want, 100, 1).is_err());
+        assert_eq!(scratch.read("dev/input/event5"), "");
     }
 }
