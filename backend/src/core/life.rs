@@ -142,6 +142,8 @@ struct Slot {
     running: Cell<bool>,
     /// Why its last start failed, "" when it did not or there was none.
     failure: RefCell<String>,
+    /// Why turning it on last failed. It is still said once the hardware is given back, until the user turns it off.
+    reason: RefCell<String>,
     /// How many times it was asked to be on or off: an older request that still waits is dropped.
     asked: Cell<u64>,
     /// Held while turning it off is being saved, which may go on beside a start.
@@ -238,6 +240,7 @@ impl Core {
                 starting: Cell::default(),
                 running: Cell::default(),
                 failure: RefCell::default(),
+                reason: RefCell::default(),
                 asked: Cell::default(),
                 marking: Queue::default(),
                 applies: Cell::default(),

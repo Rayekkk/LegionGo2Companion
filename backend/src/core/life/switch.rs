@@ -315,6 +315,7 @@ impl Core {
 
     /// Turning the module on failed: it is off, and its cleanup has to be confirmed before the next try.
     async fn give_up(&self, name: Name, choice: &Choice, error: &Error) {
+        *self.slot(name).reason.borrow_mut() = shown(error);
         self.keep_pending(name, choice.resume.clone(), error).await;
         if self.slot(name).running.get()
             && let Err(error) = self.stop_module(name).await
@@ -416,11 +417,13 @@ impl Core {
             let done = slot.module.withdraw(self.op(name, Kind::Cleanup)).await;
             self.env.shared.drain(name).await;
             done?;
-            let off = Choice {
-                resume: resume.clone(),
-                ..Choice::default()
+            let off = |_| {
+                Some(Choice {
+                    resume: resume.clone(),
+                    ..Choice::off(&slot.reason.borrow())
+                })
             };
-            self.choose(name, |_| Some(off)).await
+            self.choose(name, off).await
         })
         .await;
         if let Err(error) = result.unwrap_or_else(|| Err(panicked())) {
@@ -565,6 +568,7 @@ impl Core {
             ..Choice::default()
         };
         self.choose(name, |_| Some(off)).await?;
+        slot.reason.take();
         self.publish();
         Ok(())
     }

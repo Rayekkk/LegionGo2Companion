@@ -172,6 +172,49 @@ fn choices_a_pause_cut_short_come_back_after_it() {
 }
 
 #[test]
+fn a_module_that_did_not_come_back_on_says_why_until_the_user_turns_it_off() {
+    run(async {
+        let fakes = rgb_off().await;
+        let rgb = fakes.module(Name::Rgb);
+        rgb.fails("restore", "No rings.");
+        fakes.switch("rgb", true).await.unwrap_err();
+        // also when giving the hardware back works only the second time
+        rgb.fails("withdraw", "Still lit.");
+        for (pending, error) in [(true, "Still lit."), (false, "No rings.")] {
+            drop(fakes.core.maintenance().await.unwrap());
+            seconds(1).await;
+            let status = fakes.status("rgb");
+            assert_eq!(status["pending"], pending);
+            assert_eq!(status["error"], error);
+            rgb.works("withdraw");
+        }
+        let resume = json!({"control_enabled": true});
+        let off = json!({"enabled": false, "resume": resume, "error": "No rings."});
+        assert_eq!(fakes.saved("rgb"), off);
+        let fakes = fakes.restart();
+        fakes.core.start().await;
+        assert_eq!(fakes.status("rgb")["error"], "No rings.");
+
+        fakes.switch("rgb", true).await.unwrap();
+        assert_eq!(fakes.status("rgb")["error"], "");
+        assert_eq!(fakes.saved("rgb"), json!({"enabled": true}));
+
+        // turned off by the user it has no reason any more, whatever comes after
+        let fakes = rgb_off().await;
+        let rgb = fakes.module(Name::Rgb);
+        rgb.fails("start", "Busy.");
+        fakes.switch("rgb", true).await.unwrap_err();
+        rgb.fails("withdraw", "Still lit.");
+        fakes.switch("rgb", false).await.unwrap();
+        rgb.works("withdraw");
+        drop(fakes.core.maintenance().await.unwrap());
+        seconds(1).await;
+        assert_eq!(fakes.status("rgb")["error"], "");
+        assert_eq!(fakes.status("rgb")["pending"], false);
+    });
+}
+
+#[test]
 fn a_start_a_pause_cut_short_is_made_again_after_it() {
     run(async {
         for own in [false, true] {
