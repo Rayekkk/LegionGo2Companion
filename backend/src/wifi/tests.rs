@@ -51,6 +51,8 @@ fn the_module_starts_changes_the_policy_and_ends_with_the_systems_settings() {
         assert_eq!(kept, saved(PREFER));
         module.unload(rig.op.clone()).await.unwrap();
         assert!(module.monitor.borrow().is_none());
+        // as the core does: the monitor's thread may still hold the lock
+        rig.env.shared.drain(Name::Wifi).await;
         let (cleanup, _) = op(&rig.env, Name::Wifi, Kind::Cleanup);
         module.uninstall(cleanup).await.unwrap();
         assert!(module.monitor.borrow().is_none(), "unloaded");
