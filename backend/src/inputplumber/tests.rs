@@ -200,6 +200,7 @@ mod the_watch {
             w.until(3 * 3600).await;
             assert!(w.restarts().is_empty());
             assert_eq!(w.checks().len(), 2 * 31);
+            assert_eq!(w.checks()[..6], [12, 17, 77, 82, 142, 147]); // a minute apart
             assert_eq!(w.events(), [12]);
             assert!(w.logged("recovery_held_too_long"));
             w.ops.busy.store(false, Ordering::SeqCst);
@@ -323,6 +324,22 @@ mod the_watch {
                 assert_eq!(w.events().len(), told + 1, "a later try is no event");
             }
             assert!(w.logged("restart_limited"));
+        });
+    }
+
+    #[test]
+    fn restarts_again_when_the_ten_minutes_are_just_over() {
+        run(async {
+            let w = Watched::new(true);
+            w.ops.cures.store(true, Ordering::SeqCst);
+            w.until(60).await;
+            w.ops.lost.store(true, Ordering::SeqCst);
+            let first = w.ops.restarts.lock().unwrap()[0];
+            // the event settles and the loss is confirmed right then
+            tokio::time::sleep_until(first + RESTART_SPACING - SETTLE - CONFIRM).await;
+            w.wake.notify_one();
+            w.until(900).await;
+            assert_eq!(w.restarts(), [17, 617]);
         });
     }
 
@@ -454,6 +471,22 @@ fn process_watch_detects_exit_and_pid_reuse() {
     assert!(!watch.consume_exit(&scratch.root()));
 }
 
+#[test]
+fn a_processes_state_is_read_from_a_whole_line_of_its_own() {
+    let read = |line: &str| {
+        let scratch = Scratch::new();
+        scratch.write("proc/42/stat", line);
+        read_process(&scratch.root(), 42)
+    };
+    // up to its start time, which is the twentieth field after the name
+    let line = "42 (x) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 12345";
+    let found = Some(("S".to_owned(), 12345));
+    assert_eq!(read(line), found);
+    assert_eq!(read(line.rsplit_once(' ').unwrap().0), None);
+    assert_eq!(read(&format!("{line:<4096}")), found);
+    assert_eq!(read(&format!("{line:<4097}")), None);
+}
+
 /// What the bus says of InputPlumber: its connection and that one's process.
 fn bus(owner: &str, pid: u64) -> impl Fn(&[&str]) -> Result<Value, Error> {
     move |args| match args.contains(&"GetNameOwner") {
@@ -520,6 +553,37 @@ fn process_watch_keeps_the_newest_of_two_captures() {
     assert!(watch.consume_exit(&root));
 }
 
+/// It ends while the bus is still asked about it.
+#[test]
+fn process_watch_takes_no_answer_from_before_it_was_cleared() {
+    let scratch = processes();
+    let root = scratch.root();
+    let watch = ProcessWatch::default();
+    let cleared = |args: &[&str]| {
+        watch.clear();
+        bus(":1.10", 42)(args)
+    };
+    watch.capture(&root, cleared, Some(":1.10"));
+    exits(&scratch, 42);
+    assert!(!watch.consume_exit(&root));
+}
+
+#[test]
+fn process_watch_takes_no_older_answer_after_an_exit() {
+    let scratch = processes();
+    let root = scratch.root();
+    let watch = ProcessWatch::default();
+    let overtaken = |args: &[&str]| {
+        watch.capture(&root, bus(":1.11", 43), Some(":1.11"));
+        exits(&scratch, 43);
+        assert!(watch.consume_exit(&root));
+        bus(":1.10", 42)(args)
+    };
+    watch.capture(&root, overtaken, Some(":1.10"));
+    exits(&scratch, 42);
+    assert!(!watch.consume_exit(&root), "the older answer");
+}
+
 #[test]
 fn process_watch_takes_only_the_number_of_a_process() {
     for pid in [0, (1 << 32) + 42] {
@@ -573,6 +637,23 @@ fn without_a_bus() {
     assert!(fwupd_busy());
     let root = Scratch::new();
     assert!(RealOps.updating_or_fwupd_busy(&root.root()));
+}
+
+/// Nothing is asked then: the driver comes first.
+#[test]
+fn without_its_driver_a_controller_is_not_lost() {
+    let root = Scratch::go2();
+    assert_eq!(RealOps.lost_controller(&root.root()), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_killed_program_is_no_success_and_a_hanging_one_is_ended() {
+    let shell = |script: &str, limit| run_cmd("/bin/sh", &["-c", script], limit);
+    let killed = shell("kill -9 $$", Duration::from_secs(20)).unwrap();
+    assert_eq!(killed.code, -1);
+    let late = shell("exec sleep 30", Duration::from_millis(50));
+    assert_eq!(late.err().unwrap().name(), "TimeoutError");
 }
 
 #[test]

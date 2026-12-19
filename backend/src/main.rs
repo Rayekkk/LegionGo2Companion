@@ -150,6 +150,50 @@ mod tests {
     }
 
     #[test]
+    fn an_unknown_argument_starts_nothing() {
+        let done = alone("tests::the_program_alone").output().unwrap();
+        let text = String::from_utf8_lossy(&done.stderr);
+        assert_eq!(done.status.code(), Some(2), "{text}");
+        assert!(text.contains("unknown argument"), "{text}");
+    }
+
+    #[test]
+    #[ignore = "started by the test above"]
+    fn the_program_alone() {
+        // the first argument is one of the test's
+        assert!(std::env::args().nth(1).is_some());
+        super::main();
+    }
+
+    #[test]
+    fn files_are_for_deckys_user_and_never_for_root() {
+        for (user, known) in [
+            (Some("nobody"), true),
+            (Some("root"), false),
+            (Some("no such user"), false),
+            (None, false),
+        ] {
+            let mut test = alone("tests::the_account_alone");
+            match user {
+                Some(user) => test.env("DECKY_USER", user),
+                None => test.env_remove("DECKY_USER"),
+            };
+            let done = test.output().unwrap();
+            let text = String::from_utf8_lossy(&done.stdout);
+            let expected = format!("account: {:?}", user.filter(|_| known));
+            assert!(text.contains(&expected), "{expected}: {text}");
+        }
+    }
+
+    #[test]
+    #[ignore = "started by the test above"]
+    fn the_account_alone() {
+        let account = super::account();
+        assert!(account.as_ref().is_none_or(|account| account.uid > 0));
+        println!("account: {:?}", account.map(|account| account.name));
+    }
+
+    #[test]
     #[ignore = "started by the test above"]
     fn the_backend_alone() {
         // never with a socket it could serve: it would start on this machine
