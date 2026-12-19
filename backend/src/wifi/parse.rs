@@ -525,6 +525,10 @@ fn parse_ini_kv<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     Some(no_comment)
 }
 
+fn has_control(value: &str) -> bool {
+    value.bytes().any(|b| b < 0x20 || b == 0x7f)
+}
+
 pub(crate) fn iwd_rank_snapshot_from_str(
     text: &str,
     exists: bool,
@@ -564,7 +568,11 @@ pub(crate) fn iwd_rank_snapshot_from_str(
             }
         }
     }
-    snap.ambiguous = unsafe_file || snap.rank_section_count > 1 || snap.modifier_count > 1;
+    // a value that could not be written back must not be replaced either
+    snap.ambiguous = unsafe_file
+        || snap.rank_section_count > 1
+        || snap.modifier_count > 1
+        || has_control(&snap.modifier_value);
     snap
 }
 
@@ -576,7 +584,7 @@ pub(crate) fn edit_iwd_rank_modifier(
     cleanup_created_rank: bool,
 ) -> Result<Option<String>, Error> {
     if let Some(v) = value
-        && v.bytes().any(|b| b < 0x20 || b == 0x7f)
+        && has_control(v)
     {
         return Err(Error::refusal(
             "Refusing an iwd band modifier value with control characters",

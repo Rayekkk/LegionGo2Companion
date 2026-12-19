@@ -348,6 +348,22 @@ fn a_refusal_names_the_first_reason_and_changes_nothing() {
     }
 }
 
+/// The value could not be written back, so nothing may replace it.
+#[test]
+fn a_band_value_that_could_not_be_put_back_is_never_replaced() {
+    let text = "[Rank]\nBandModifier2_4GHz=1\rBandModifier5GHz=2\n";
+    for mode in [PREFER, STRICT] {
+        let rig = Rig::iwd();
+        rig.scratch.write("etc/iwd/main.conf", text);
+        let answer = rig.set(mode);
+        assert_eq!(answer["error"], "preflight_failed", "{answer}");
+        assert_eq!(rig.conf().as_deref(), Some(text));
+        assert_eq!((rig.ran("systemd-run"), rig.ran("try-restart")), (0, 0));
+        assert_eq!(rig.policy(), OFF);
+        rig.assert_closed();
+    }
+}
+
 #[test]
 fn a_disabled_second_profile_of_the_network_does_not_stand_in_the_way() {
     let rig = Rig::iwd();

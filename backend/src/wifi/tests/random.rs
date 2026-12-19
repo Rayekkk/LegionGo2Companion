@@ -74,6 +74,15 @@ fn told<T>(rig: &Rig, text: &str, read: impl FnOnce(&Net) -> T) -> T {
     read(&Net::of(&rig.op, &rig.memory, &runner))
 }
 
+/// A band key's value, now and then with a control character inside.
+fn band_value() -> impl Strategy<Value = String> {
+    prop_oneof![
+        4 => "[0-9.]{1,5}",
+        1 => "[0-9.]{1,2}[\r\t\u{1}\u{7f}][0-9.]{1,2}",
+        1 => Just("1\rBandModifier5GHz=2".to_owned()),
+    ]
+}
+
 /// An iwd configuration with at most one [Rank], its lines as a user may write them.
 fn config() -> impl Strategy<Value = (String, Option<String>)> {
     let other = select(vec![
@@ -89,8 +98,8 @@ fn config() -> impl Strategy<Value = (String, Option<String>)> {
         "[broken",
     ]);
     let others = || prop::collection::vec(other.clone(), 0..5);
-    let modifier = prop::option::of(("[0-9.]{1,5}", select(vec!["", " "])));
-    let rank = prop::option::of((modifier, prop::option::of("[0-9.]{1,5}")));
+    let modifier = prop::option::of((band_value(), select(vec!["", " "])));
+    let rank = prop::option::of((modifier, prop::option::of(band_value())));
     let ending = select(vec!["", "\r", "\n"]);
     (others(), rank, others(), any::<bool>(), ending).prop_map(
         |(before, rank, after, crlf, ending)| {
@@ -250,8 +259,9 @@ proptest! {
     fn iwds_configuration_gives_the_rank_keys((text, value) in config(), damage in damage(), twice in "[0-9.]{1,4}") {
         let found = iwd_rank_snapshot_from_str(&text, true, false);
         prop_assert_eq!(found.modifier_present, value.is_some());
-        prop_assert_eq!(&found.modifier_value, &value.unwrap_or_default());
-        prop_assert!(!found.ambiguous);
+        let value = value.unwrap_or_default();
+        prop_assert_eq!(&found.modifier_value, &value);
+        prop_assert_eq!(found.ambiguous, value.contains(char::is_control), "only the key that is written counts");
         prop_assert!(iwd_rank_snapshot_from_str(&text, true, true).ambiguous, "a file that cannot be trusted");
         let two = format!("[Rank]\n{0}={twice}\n{0}={twice}\n", KEYS[0]);
         prop_assert!(iwd_rank_snapshot_from_str(&two, true, false).ambiguous);
@@ -260,10 +270,14 @@ proptest! {
         prop_assert_eq!(damaged.modifier_present, damaged.modifier_count > 0);
     }
 
-    /// A value set is the value read; taking it away gives every line back that was there.
+    /// A value set is the value read; taking it away gives every line back that was there. What can be changed can be
+    /// put back.
     #[test]
     fn a_changed_configuration_keeps_every_other_line((text, value) in config(), new in "[0-9.]{1,5}", bad in "[0-9]\u{1}") {
-        let set = edit_iwd_rank_modifier(&text, true, Some(&new), false).unwrap().unwrap();
+        let changed = edit_iwd_rank_modifier(&text, true, Some(&new), false);
+        prop_assert_eq!(changed.is_err(), value.iter().any(|value| value.contains(char::is_control)));
+        let Ok(set) = changed else { return Ok(()) };
+        let set = set.unwrap();
         let found = iwd_rank_snapshot_from_str(&set, true, false);
         prop_assert!(found.modifier_present && !found.ambiguous);
         prop_assert_eq!(&found.modifier_value, &new);
@@ -280,7 +294,11 @@ proptest! {
         prop_assert_eq!(others(&back), others(&text));
         prop_assert!(!iwd_rank_snapshot_from_str(&back, true, false).modifier_present);
         prop_assert_eq!(back.contains("[Rank]"), text.contains("[Rank]"));
-        if value.is_none() {
+        if let Some(value) = &value {
+            let restored = edit_iwd_rank_modifier(&set, true, Some(value), false).unwrap().unwrap();
+            prop_assert_eq!(&iwd_rank_snapshot_from_str(&restored, true, false).modifier_value, value);
+            prop_assert_eq!(others(&restored), others(&text));
+        } else {
             prop_assert_eq!(edit_iwd_rank_modifier(&text, true, None, false).unwrap(), Some(text.clone()));
         }
         prop_assert!(edit_iwd_rank_modifier(&text, true, Some(&bad), false).is_err());
