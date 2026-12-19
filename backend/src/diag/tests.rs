@@ -169,6 +169,22 @@ fn a_polled_state_is_logged_when_it_changes() {
 }
 
 #[test]
+fn a_first_state_is_kept_back_only_when_it_is_good_and_expected() {
+    let (diag, ..) = log();
+    let state = |key| diag.transition("tdp", key, "state");
+    state("a").baseline().log();
+    assert!(diag.records().is_empty());
+    state("b").log();
+    state("c").baseline().warning().log();
+    let logged: Vec<Value> = diag
+        .records()
+        .into_iter()
+        .map(|r| r["event"].clone())
+        .collect();
+    assert_eq!(logged, ["b", "c"]);
+}
+
+#[test]
 fn a_record_is_one_bounded_line_of_ascii() {
     let (diag, ..) = log();
     let mut event = diag.event("plugin", "long");
@@ -290,6 +306,46 @@ fn the_end_waits_for_the_thread_that_writes() {
     writer.close();
     assert!(told.load(Ordering::SeqCst));
     thread.join().unwrap();
+}
+
+#[test]
+fn the_end_is_told_also_to_a_thread_behind_with_a_full_queue() {
+    // Again for a machine that let the one second of patience pass.
+    let told = (0..5).any(|_| {
+        let (queue, lines) = std::sync::mpsc::sync_channel::<Option<String>>(1);
+        let (end, ended) = std::sync::mpsc::channel();
+        let (closing, close) = std::sync::mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            close.recv().unwrap();
+            std::thread::sleep(Duration::from_millis(50));
+            let told = lines.iter().any(|line| line.is_none());
+            let _ = end.send(());
+            told
+        });
+        let dropped = Arc::default();
+        let writer = Writer {
+            queue,
+            dropped,
+            ended,
+        };
+        writer.emit("{}".into());
+        closing.send(()).unwrap();
+        writer.close();
+        thread.join().unwrap()
+    });
+    assert!(told);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_that_took_the_place_of_the_log_is_not_written_through() {
+    let root = Scratch::new();
+    root.write("victim", "untouched");
+    let log = root.0.join("events.jsonl");
+    std::os::unix::fs::symlink(root.0.join("victim"), &log).unwrap();
+    assert!(file::open_append(&log).is_err());
+    std::fs::remove_file(&log).unwrap();
+    assert_eq!(file::open_append(&log).unwrap().1, 0);
 }
 
 #[test]

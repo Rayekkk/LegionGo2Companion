@@ -241,7 +241,7 @@ pub struct Fakes {
     pub root: Scratch,
     pub core: Rc<Core>,
     pub log: Rc<RefCell<Vec<String>>>,
-    modules: Vec<Rc<Fake>>,
+    pub modules: Vec<Rc<Fake>>,
     /// The events sent to the panel.
     pub sent: Arc<Mutex<Vec<(String, Value)>>>,
 }

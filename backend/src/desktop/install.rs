@@ -84,7 +84,7 @@ impl DesktopInstall {
     }
 
     /// Root's or the user's, and nobody else can change it.
-    fn safe(&self, info: &nix::sys::stat::FileStat) -> bool {
+    pub(super) fn safe(&self, info: &nix::sys::stat::FileStat) -> bool {
         (info.st_uid == 0 || info.st_uid == self.uid) && info.st_mode & 0o022 == 0
     }
 

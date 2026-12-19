@@ -15,7 +15,7 @@ use tokio::sync::Semaphore;
 
 use super::{Bridge, Desktop, MAX_CLIENTS, RPC_LIMIT, new_token, same};
 use crate::core::testing::{Fakes, run};
-use crate::core::{Name, Source};
+use crate::core::{Core, Module, Name, Source};
 
 /// The started plugin and its bridge.
 struct Served {
@@ -287,6 +287,27 @@ fn the_app_reads_the_log_until_the_plugin_stops() {
 }
 
 #[test]
+fn only_the_plugin_on_the_real_system_opens_its_bridge() {
+    run(async {
+        for real in [true, false] {
+            let plugin = Fakes::new();
+            #[cfg(unix)]
+            install::payload(&plugin.root, "one");
+            let mut env = plugin.core.env.clone();
+            if real {
+                env.root = crate::core::root::Root::system();
+            }
+            let modules = plugin.modules.iter().map(|m| m.clone() as Rc<dyn Module>);
+            let core = Core::new(env, modules.collect());
+            let desktop = Desktop::new(&core.env);
+            desktop.start(&core).await;
+            assert_eq!(desktop.bridge.lock().await.is_some(), real);
+            desktop.close().await;
+        }
+    });
+}
+
+#[test]
 fn a_slow_client_is_told_and_one_that_leaves_holds_nothing() {
     run(async {
         let app = served().await;
@@ -301,6 +322,14 @@ fn a_slow_client_is_told_and_one_that_leaves_holds_nothing() {
         let endless = "x".repeat(super::MAX_HEADERS);
         assert_eq!(app.send(&endless).await.0, 400);
         assert_eq!(app.events(), ["request_deadline", "malformed_request"]);
+        // the headers may take up all they are allowed, and no more
+        let body = r#"{"method":"desktop_context","args":[]}"#;
+        let empty = app.request(body, &[("X-Pad", "x")]).len() - body.len() - 1;
+        for (over, status) in [(0, 200), (1, 400)] {
+            let pad = "x".repeat(super::MAX_HEADERS + over - empty);
+            let request = app.request(body, &[("X-Pad", &pad)]);
+            assert_eq!(app.send(&request).await.0, status, "{over}");
+        }
         // as many connections as it takes, and the next is closed at once
         let mut clients = vec![];
         for _ in 0..MAX_CLIENTS {
@@ -589,11 +618,34 @@ mod install {
         let copy = home.path(PRIVATE).join(APP);
         fs::remove_file(&copy).unwrap();
         nix::unistd::mkfifo(&copy, Mode::S_IRWXU).unwrap();
+        // nobody at its other end, unless the install waits for one
+        let (done, finished) = std::sync::mpsc::channel::<()>();
+        let end = copy.clone();
+        let rescue = std::thread::spawn(move || {
+            let waited = finished.recv_timeout(Duration::from_secs(30)).is_err();
+            waited.then(|| fs::OpenOptions::new().read(true).write(true).open(end))
+        });
+        let refused = home.install().unwrap_err();
+        assert_eq!(refused.name(), dk::fs::UNSAFE_PATH, "{refused}");
+        let _ = done.send(());
+        assert!(rescue.join().unwrap().is_none(), "it waited");
         // held open, so that a read would find no end
         let mut open = fs::OpenOptions::new();
         let _pipe = open.read(true).write(true).open(&copy).unwrap();
         let refused = home.install().unwrap_err();
         assert_eq!(refused.name(), dk::fs::UNSAFE_PATH, "{refused}");
+    }
+
+    #[test]
+    fn a_folder_is_safe_only_as_roots_or_the_users() {
+        let home = Home::new();
+        let (app, user) = (home.app(), home.account().uid);
+        let mut info = nix::sys::stat::stat(&home.path("home/deck")).unwrap();
+        info.st_mode = 0o40755;
+        for (owner, safe) in [(0, true), (user, true), (user + 1, false)] {
+            info.st_uid = owner;
+            assert_eq!(app.safe(&info), safe, "{owner}");
+        }
     }
 
     #[test]
