@@ -169,7 +169,8 @@ impl Core {
             && !slot.choice().resume.is_empty()
         {
             // the user's new choice replaces the one that still waits to be brought back
-            self.choose(Name::Wifi, Choice::on()).await?;
+            self.choose(Name::Wifi, |now| now.wanted().then(Choice::on))
+                .await?;
         }
         Ok(answer)
     }

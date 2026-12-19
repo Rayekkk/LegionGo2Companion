@@ -24,7 +24,7 @@ use super::device::updater_busy;
 use super::work::{Kind, Op, Stop, spawn};
 use super::{Device, Env, Module, Name, Store};
 use crate::desktop::Desktop;
-use crate::diag::Key;
+use crate::diag::{Key, shown};
 use crate::firmware::Firmware;
 use crate::report::Report;
 use crate::updates::Updates;
@@ -63,6 +63,11 @@ struct Choice {
 }
 
 impl Choice {
+    /// The user wants it on.
+    fn wanted(&self) -> bool {
+        self.enabled && !self.pending
+    }
+
     fn on() -> Self {
         Self {
             enabled: true,
@@ -155,8 +160,7 @@ impl Slot {
     }
 
     fn enabled(&self) -> bool {
-        let choice = self.choice();
-        choice.enabled && !choice.pending
+        self.choice().wanted()
     }
 
     fn failed(&self) -> bool {
@@ -616,9 +620,8 @@ impl Core {
         (self.env.emit)("companion_guard", self.status());
     }
 
-    /// Save every module's choice as it is now.
-    async fn save(&self) -> Result<(), Error> {
-        let _one = self.saving.lock().await;
+    /// Write every module's choice; `saving` is held.
+    async fn write_choices(&self) -> Result<(), Error> {
         let store = self.store.borrow().clone();
         let store = store.ok_or_else(|| Error::refusal(LOST_CHOICES))?;
         let modules: Map<String, Value> = self
@@ -636,15 +639,43 @@ impl Core {
         .await
     }
 
-    /// Change a module's choice and save it; after an error it is what it was.
-    async fn choose(&self, name: Name, choice: Choice) -> Result<(), Error> {
+    /// Change a module's choice and save it; after an error it is what it was. Changes are made one after another, each
+    /// from what the one before left: `change` gets that, and `None` leaves it.
+    async fn choose(
+        &self,
+        name: Name,
+        change: impl FnOnce(Choice) -> Option<Choice>,
+    ) -> Result<(), Error> {
+        let _one = self.saving.lock().await;
         let slot = self.slot(name);
+        let Some(choice) = change(slot.choice()) else {
+            return Ok(());
+        };
         let before = slot.choice.replace(Some(choice));
-        let saved = self.save().await;
+        let saved = self.write_choices().await;
         if saved.is_err() {
             *slot.choice.borrow_mut() = before;
         }
         saved
+    }
+
+    /// The hardware is not given back yet: that counts also when it cannot be saved, which is only noted.
+    async fn keep_pending(&self, name: Name, resume: Map<String, Value>, error: &Error) {
+        let _one = self.saving.lock().await;
+        *self.slot(name).choice.borrow_mut() = Some(Choice {
+            pending: true,
+            resume,
+            error: shown(error),
+            ..Choice::default()
+        });
+        if let Err(error) = self.write_choices().await {
+            self.env
+                .diag
+                .event(name.as_str(), "module_recovery_persist_failed")
+                .failure()
+                .error(&error)
+                .log();
+        }
     }
 }
 

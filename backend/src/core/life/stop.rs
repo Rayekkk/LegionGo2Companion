@@ -192,7 +192,7 @@ impl Core {
                 resume,
                 ..Choice::on()
             };
-            self.choose(Name::Wifi, kept).await
+            self.choose(Name::Wifi, |_| Some(kept)).await
         };
         if let Err(error) = kept.await {
             self.env

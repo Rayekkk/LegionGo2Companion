@@ -292,3 +292,40 @@ fn a_module_whose_turn_comes_while_the_scan_fails_starts_after_a_clean_one() {
         assert_eq!(fakes.did(), ["tdp.start"]);
     });
 }
+
+/// Wi-Fi with a band policy that an update left to be brought back.
+fn updated() -> Fakes {
+    let fakes = Fakes::new();
+    let resume = json!({"band_policy": "6ghz"});
+    fakes.save_choices(json!({"wifi": {"enabled": true, "update": true, "resume": resume}}));
+    fakes
+}
+
+#[test]
+fn a_failed_save_leaves_the_newer_choice() {
+    run(async {
+        let fakes = updated();
+        takes(&fakes, Name::Wifi, "restore", 1);
+        fakes.core.start().await;
+        let saving = fakes.core.saving.lock().await;
+        seconds(2).await; // the policy is back, and that waits to be saved
+        let (settings, away) = (fakes.root.0.join("settings"), fakes.root.0.join("away"));
+        std::fs::rename(&settings, &away).unwrap();
+        fakes.root.write("settings", "a full disk");
+        let core = fakes.core.clone();
+        let room = tokio::task::spawn_local(async move {
+            let _second = core.saving.lock().await;
+            std::fs::remove_file(&settings).unwrap();
+            std::fs::rename(&away, &settings).unwrap();
+        });
+        let (off, ()) = tokio::join!(fakes.switch("wifi", false), async {
+            seconds(1).await;
+            drop(saving);
+        });
+        off.unwrap();
+        room.await.unwrap();
+        seconds(60).await;
+        assert_eq!(fakes.saved("wifi")["enabled"], false);
+        assert_eq!(fakes.status("wifi")["enabled"], false);
+    });
+}

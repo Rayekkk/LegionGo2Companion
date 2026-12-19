@@ -273,8 +273,8 @@ impl Core {
             let op = self.op(name, Kind::Work);
             result = slot.module.restore(op, choice.resume.clone()).await;
         }
-        if goes_on && result.is_ok() && slot.enabled() {
-            result = self.choose(name, Choice::on()).await;
+        if goes_on && result.is_ok() {
+            result = self.choose(name, |now| now.wanted().then(Choice::on)).await;
         }
         slot.starting.set(false);
         if !slot.enabled() {
@@ -295,31 +295,13 @@ impl Core {
 
     /// Turning the module on failed: it is off, and its cleanup has to be confirmed before the next try.
     async fn give_up(&self, name: Name, choice: &Choice, error: &Error) {
-        let slot = self.slot(name);
-        *slot.choice.borrow_mut() = Some(Choice {
-            pending: true,
-            resume: choice.resume.clone(),
-            error: shown(error),
-            ..Choice::default()
-        });
-        self.save_noted(name).await;
-        if slot.running.get()
+        self.keep_pending(name, choice.resume.clone(), error).await;
+        if self.slot(name).running.get()
             && let Err(error) = self.stop_module(name).await
         {
             self.env
                 .diag
                 .event(name.as_str(), "module_recovery_stop_failed")
-                .failure()
-                .error(&error)
-                .log();
-        }
-    }
-
-    async fn save_noted(&self, name: Name) {
-        if let Err(error) = self.save().await {
-            self.env
-                .diag
-                .event(name.as_str(), "module_recovery_persist_failed")
                 .failure()
                 .error(&error)
                 .log();
@@ -373,7 +355,9 @@ impl Core {
             let op = self.op(Name::Wifi, Kind::Work);
             let mut result = slot.module.restore(op, choice.resume.clone()).await;
             if result.is_ok() {
-                result = self.choose(Name::Wifi, Choice::on()).await;
+                result = self
+                    .choose(Name::Wifi, |now| now.wanted().then(Choice::on))
+                    .await;
             }
             match result {
                 Ok(()) => {
@@ -423,7 +407,7 @@ impl Core {
                 resume: resume.clone(),
                 ..Choice::default()
             };
-            self.choose(name, off).await
+            self.choose(name, |_| Some(off)).await
         }
         .await;
         if let Err(error) = result {
@@ -433,13 +417,7 @@ impl Core {
                 .failure()
                 .error(&error)
                 .log();
-            *slot.choice.borrow_mut() = Some(Choice {
-                pending: true,
-                resume,
-                error: shown(&error),
-                ..Choice::default()
-            });
-            self.save_noted(name).await;
+            self.keep_pending(name, resume, &error).await;
         }
     }
 
@@ -500,7 +478,7 @@ impl Core {
             resume: choice.resume.clone(),
             ..Choice::on()
         };
-        self.choose(name, on.clone()).await?;
+        self.choose(name, |_| Some(on.clone())).await?;
         match self.start_in_turn(name, Some(held)).await {
             None => Ok(()), // it goes on alone: the status says "starting"
             Some((Ok(()), _held)) => self.bring_back(name).await,
@@ -567,7 +545,7 @@ impl Core {
             resume,
             ..Choice::default()
         };
-        self.choose(name, off).await?;
+        self.choose(name, |_| Some(off)).await?;
         self.publish();
         Ok(())
     }
