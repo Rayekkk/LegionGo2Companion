@@ -3,6 +3,7 @@
 
 mod power;
 mod random;
+mod rings;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -62,6 +63,10 @@ struct FakeState {
     out_of_range_profile: bool,
     stale_reads_left: HashMap<String, (usize, String)>,
     ignore_write_attr: Option<String>,
+    /// The error of every read of these.
+    read_errors: HashMap<String, i32>,
+    /// The driver takes all but the last byte.
+    short_write: bool,
     dsdt: Option<Vec<u8>>,
     dev_mem_ok: bool,
     mmio_bytes: HashMap<u64, u8>,
@@ -84,6 +89,8 @@ impl Default for FakeState {
             out_of_range_profile: false,
             stale_reads_left: HashMap::new(),
             ignore_write_attr: None,
+            read_errors: HashMap::new(),
+            short_write: false,
             dsdt: Some(make_dsdt(POWER_LED_GO2)),
             dev_mem_ok: true,
             mmio_bytes,
@@ -135,6 +142,9 @@ impl RgbHw for FakeHw {
             if st.out_of_range_profile && matches!(attr.as_str(), "profile" | "effect" | "speed") {
                 return Err(Error::os(Some(EINVAL), "Invalid argument"));
             }
+            if let Some(errno) = st.read_errors.get(&attr) {
+                return Err(Error::os(Some(*errno), "Read failed"));
+            }
             if let Some((left, stale)) = st.stale_reads_left.get_mut(&attr)
                 && *left > 0
             {
@@ -152,7 +162,7 @@ impl RgbHw for FakeHw {
             .unwrap_or_default()
             .to_owned();
         let text = String::from_utf8_lossy(payload).trim().to_owned();
-        {
+        let payload = {
             let mut st = self.state.lock().unwrap();
             st.writes.push((attr.clone(), text.clone()));
             if st.ignore_write_attr.as_deref() == Some(attr.as_str()) {
@@ -161,7 +171,8 @@ impl RgbHw for FakeHw {
             if attr == "profile" && matches!(text.as_str(), "1" | "2" | "3") {
                 st.out_of_range_profile = false;
             }
-        }
+            &payload[..payload.len() - usize::from(st.short_write)]
+        };
         std::fs::write(path, payload)?;
         Ok(payload.len())
     }
