@@ -803,7 +803,7 @@ impl Session<'_> {
 /// Read a changed override once more, writing nothing: one disturbed read of a port is no change of owner. Zero twice:
 /// the firmware took the fan back by itself, which is safe, so another session may try. Any other value: a foreign
 /// writer.
-fn confirm_change(
+pub(super) fn confirm_change(
     ec: &mut Ec,
     sample: &mut Option<Status>,
     first: i64,

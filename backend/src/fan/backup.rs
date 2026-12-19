@@ -185,7 +185,11 @@ impl Backup<'_> {
 /// Full speed at 100 °C whatever the guardian does. The EC's lock covers the owned target and both writers; the marker
 /// lets the guardian take the new target over before it compares its old one. An unknown override is a fault, never
 /// overwritten.
-fn independent_hard_max(ec: &mut Ec, files: &Files, temperature: f64) -> Result<(), Error> {
+pub(super) fn independent_hard_max(
+    ec: &mut Ec,
+    files: &Files,
+    temperature: f64,
+) -> Result<(), Error> {
     if temperature < HARD_MAX_C || !files.has("armed") {
         return Ok(());
     }

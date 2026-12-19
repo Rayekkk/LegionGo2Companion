@@ -8,17 +8,19 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
+use std::process::Command;
 use std::sync::mpsc;
 
 use dk::{Error, Map, Value, json};
 use nix::sys::socket::{ControlMessage, MsgFlags, sendmsg};
 
 use super::bench::{Bench, until};
-use super::pure::{cases, same};
+use super::pure::{ModelPorts, cases, model, same};
 use crate::core::testing::env;
+use crate::fan::backup::independent_hard_max;
 use crate::fan::client::{accepted, recovered};
-use crate::fan::ec::{Ports, outcome_of};
-use crate::fan::guardian::check_awake;
+use crate::fan::ec::{Ec, Ports, outcome_of};
+use crate::fan::guardian::{check_awake, confirm_change, stop_release};
 use crate::fan::hw::{
     Channel, Console, DevPort, Files, Host, Sensors, ec_port_claims, last_session, own_fan,
     remember_firmware, validated_firmware,
@@ -123,6 +125,15 @@ fn the_processes_run_this_very_program() {
     assert!(command.get_args().eq(["fan-backup", "3"]));
 }
 
+/// Nothing is opened before that.
+#[test]
+fn the_processes_need_what_only_the_plugin_passes_on() {
+    for args in [vec![], vec!["x".to_owned()]] {
+        assert_eq!(crate::fan::guardian(&args), 2);
+        assert_eq!(crate::fan::backup(&args), 2);
+    }
+}
+
 #[test]
 fn the_owners_lock_is_ours_alone() {
     let bench = Bench::new();
@@ -157,6 +168,76 @@ fn the_owners_lock_is_ours_alone() {
         "RuntimeError",
         "Unsafe fan runtime directory.",
     );
+}
+
+#[test]
+fn the_backup_sets_full_speed_only_over_the_speed_of_a_running_session() {
+    let bench = Bench::new();
+    let diag = env(&bench.scratch).diag;
+    let _held = own_fan(&bench.root()).unwrap();
+    let files = Files::create(&bench.root()).unwrap();
+    let model = model(1800);
+    let mut ec = Ec::new(Box::new(ModelPorts(model.clone())), &diag, None);
+    let mut hard_max = |temperature| independent_hard_max(&mut ec, &files, temperature);
+    let speed = || {
+        let memory = &model.lock().unwrap().memory;
+        u16::from_le_bytes([memory[&0xC6C8], memory[&0xC6C9]])
+    };
+    files
+        .write("owned-target.json", json!({"rpm": 1800}))
+        .unwrap();
+    hard_max(100.0).unwrap(); // the fan is with the firmware
+    files.mark("armed").unwrap();
+    hard_max(99.9).unwrap();
+    files.mark("stop").unwrap();
+    hard_max(100.0).unwrap(); // the release has begun: no target any more, and no fault
+    assert_eq!((speed(), files.has("hard-max")), (1800, false));
+    files.unmark("stop").unwrap();
+    hard_max(100.0).unwrap();
+    assert_eq!((speed(), files.has("hard-max")), (4800, true));
+    assert_eq!(files.owned_target(), Ok(4800));
+    model.lock().unwrap().memory.insert(0xC6C9, 0x09);
+    let text = "Fan ownership changed before independent hard maximum.";
+    fails(hard_max(100.0), "RuntimeError", text);
+    assert_eq!(speed(), 0x09C0);
+}
+
+/// What was read first, what is read now, and how it counts when 1800 is expected.
+#[test]
+fn only_two_zeros_mean_that_the_firmware_took_the_fan_back() {
+    let bench = Bench::new();
+    let (root, diag) = (bench.root(), env(&bench.scratch).diag);
+    for (first, now, name) in [
+        (0, 1800, None),
+        (2400, 1800, None),
+        (0, 0, Some("Retry")),
+        (2400, 0, Some("RuntimeError")),
+        (0, 2400, Some("RuntimeError")),
+    ] {
+        let mut ec = Ec::new(Box::new(ModelPorts(model(now))), &diag, None);
+        let seen = ec.transaction(|ec| confirm_change(ec, &mut None, first, 1800, &root, &diag));
+        match name {
+            None => assert_eq!(seen.unwrap().override_, 1800),
+            Some(name) => assert_eq!(seen.unwrap_err().name(), name, "{first} {now}"),
+        }
+    }
+    assert!(diag.find("override_misread").is_some());
+}
+
+#[test]
+fn a_release_that_never_works_says_why_once() {
+    let bench = Bench::new();
+    let diag = env(&bench.scratch).diag;
+    let _held = own_fan(&bench.root()).unwrap();
+    let files = Files::create(&bench.root()).unwrap();
+    files.mark("armed").unwrap();
+    bench.poke_override(1800);
+    bench.mark("release-fails", "1000");
+    let mut ec = Ec::new(bench.host().ports().unwrap(), &diag, None);
+    let released = stop_release(&mut ec, &files, "why", "pause", true);
+    let text = "EC recovery is pending: Transient EC error";
+    fails(released, "RuntimeError", text);
+    assert!(files.has("stop"));
 }
 
 #[test]
@@ -230,6 +311,35 @@ fn a_sleep_shows_as_a_gap_between_two_clocks() {
     *before.as_mut().unwrap() -= 1.0;
     let text = "Suspend/resume detected; firmware automatic restored.";
     fails(check_awake(&mut before), "Pause", text);
+}
+
+/// Only a sleep during the session counts.
+#[test]
+fn a_console_that_slept_before_is_awake() {
+    // a time namespace whose clocks are as far apart as after a sleep
+    let slept = |program: &Path, args: &[&str]| {
+        let mut command = Command::new("unshare");
+        command.args(["--user", "--map-root-user", "--time", "--boottime", "1000"]);
+        command.arg(program).args(args).output()
+    };
+    if !slept(Path::new("true"), &[]).is_ok_and(|done| done.status.success()) {
+        eprintln!("skipped: no time namespaces here");
+        return;
+    }
+    let test = "fan::tests::system::awake_after_a_sleep";
+    let program = std::env::current_exe().unwrap();
+    let done = slept(&program, &["--exact", test, "--ignored"]).unwrap();
+    let text = String::from_utf8_lossy(&done.stdout);
+    assert!(done.status.success() && text.contains("1 passed"), "{text}");
+}
+
+#[test]
+#[ignore = "started by the test above"]
+fn awake_after_a_sleep() {
+    let mut before = None;
+    check_awake(&mut before).unwrap();
+    assert!(before > Some(900.0), "{before:?}");
+    check_awake(&mut before).unwrap();
 }
 
 // ---- the sensors
@@ -498,6 +608,10 @@ fn serve(
                 bus.write_all(&owner_changed(":1.99"))?; // a signal for someone else
             }
             "GetNameOwner" => {
+                let mut late = vec![];
+                text(&mut late, ":1.6");
+                let fields = [(7, ":1.6"), (8, "s")];
+                bus.write_all(&message(2, &fields, serial + 100, 0, &late))?; // answers another call
                 text(&mut words, if odd == Odd::NoOwner { "" } else { ":1.5" });
                 bus.write_all(&reply("s", &words))?;
             }
@@ -546,6 +660,9 @@ fn the_inhibitor_is_held_as_long_as_the_session() {
         "Get",
     ];
     assert_eq!(members, order);
+    // each call has a number of its own, never 0
+    let serials = asked.iter().map(|(_, data)| data[8..12].to_vec());
+    assert!(serials.eq((1..=6u32).map(|n| n.to_le_bytes().to_vec())));
     let mut arguments = vec![];
     let why = "Release custom fan override before sleep";
     for argument in ["sleep", "LegionGo2Companion", why, "delay"] {
@@ -588,6 +705,22 @@ fn no_protection_no_fan() {
         assert_eq!(error.name(), "PermissionError", "{error}");
     }
     assert!(Login::open(Path::new("/nowhere/bus")).is_err());
+}
+
+#[test]
+fn a_refusal_of_the_bus_keeps_its_cause() {
+    for (name, errno, outcome) in [
+        ("org.freedesktop.DBus.Error.ServiceUnknown", 113, "fault"),
+        ("org.freedesktop.DBus.Error.NameHasNoOwner", 6, "fault"),
+        ("org.freedesktop.DBus.Error.NoReply", 110, "retry"),
+        ("org.freedesktop.DBus.Error.Timeout", 110, "retry"),
+        ("org.freedesktop.DBus.Error.Failed", 5, "fault"),
+    ] {
+        let bus = FakeBus::new(Odd::Refuses("Inhibit", name));
+        let error = bus.open().err().unwrap();
+        let text = format!("[Errno {errno}] Fan suspend protection is unavailable.");
+        assert_eq!((error.message(), outcome_of(&error)), (&*text, outcome));
+    }
 }
 
 #[test]

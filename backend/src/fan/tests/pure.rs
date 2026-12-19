@@ -213,6 +213,16 @@ pub struct Model {
 
 pub struct ModelPorts(pub Arc<Mutex<Model>>);
 
+/// A console at 45 °C with this override.
+pub fn model(own: u16) -> Arc<Mutex<Model>> {
+    let [low, high] = own.to_le_bytes();
+    Arc::new(Mutex::new(Model {
+        selectors: [0xAA, 0x12, 0xC6, 0xC9],
+        memory: HashMap::from([(0xC307, 45), (0xC6C8, low), (0xC6C9, high)]),
+        ..Model::default()
+    }))
+}
+
 impl Model {
     fn access(&mut self) -> Result<(), Error> {
         self.count += 1;

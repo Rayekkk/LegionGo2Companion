@@ -6,16 +6,19 @@
 //! the limits between processes.
 
 use std::os::unix::fs::symlink;
+use std::process::Command;
 use std::sync::Arc;
 
-use dk::{Map, Value, json};
+use dk::{Error, Map, Value, json};
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 
-use super::bench::{Bench, CURVE, flat, until};
+use super::bench::{Bench, CURVE, flat, stat, until};
+use crate::core::Root;
 use crate::core::testing::env;
 use crate::fan::client::{Client, Local};
-use crate::fan::hw::{fan_unowned, monotonic, sleep};
+use crate::fan::ec::{Ports, fault};
+use crate::fan::hw::{Channel, Host, fan_unowned, monotonic, sleep};
 use crate::fan::policy::{BALANCED, HARD_MAX_C};
 use crate::fan::{Hardware, Watchdog};
 
@@ -77,7 +80,15 @@ fn a_killed_plugin_gives_the_fan_back() {
 fn a_silent_plugin_loses_nothing() {
     let bench = Bench::new();
     let client = bench.running();
+    let backup = pid(&client, "backup_pid");
+    let worked = || {
+        let stat = stat(backup.as_raw()).unwrap();
+        stat[11].parse::<u32>().unwrap() + stat[12].parse::<u32>().unwrap()
+    };
+    let before = worked();
     sleep(3.5); // longer than the backup waits for the guardian
+    // hundredths of a second of the processor: it sleeps between its looks
+    assert!(worked() - before < 35, "{}", worked() - before);
     reports(&client, 1.0, |state| {
         state["sampled_at"].as_f64() > Some(monotonic() - 1.0)
     });
@@ -183,10 +194,13 @@ fn a_guardian_killed_between_two_bytes_is_recovered() {
         let bench = Bench::new();
         let client = bench.running_at(&flat(from, 4800));
         bench.mark("kill-after-write", &position.to_string());
+        let backup = pid(&client, "backup_pid");
+        bench.send(backup, Signal::SIGSTOP).unwrap(); // else it may set full speed first
         // 100 °C: at once to 4800, from 1500 over a value in between
         bench.heat(100, 60);
+        assert!(until(4.0, || client.gone()));
+        kill(backup, Signal::SIGCONT).unwrap();
         bench.released(4.0);
-        assert!(until(1.0, || client.gone()));
     }
 }
 
@@ -210,6 +224,22 @@ fn sigterm_releases_after_the_transaction() {
     send(&client, "backup_pid", Signal::SIGTERM);
     assert_eq!(bench.released(3.0)["outcome"], "pause");
     assert!(!bench.marked(&format!("inhibitor-{backup}")));
+    bench.no_fault();
+}
+
+/// It takes no fault for what is none, and does not kill a guardian that can still end by itself.
+#[test]
+fn a_backup_told_to_end_releases_the_fan() {
+    let bench = Bench::new();
+    let client = bench.running();
+    let guardian = pid(&client, "guardian_pid");
+    bench.send(guardian, Signal::SIGSTOP).unwrap();
+    send(&client, "backup_pid", Signal::SIGTERM);
+    assert!(until(4.0, || bench.inhibitors() == [guardian.as_raw()]));
+    assert_eq!(bench.override_(), 0);
+    kill(guardian, Signal::SIGCONT).unwrap();
+    assert_eq!(ended(&client, 3.0).0, "pause");
+    assert_eq!(client.returncode(), Some(0));
     bench.no_fault();
 }
 
@@ -400,6 +430,41 @@ fn a_hundred_degrees_is_full_speed_whatever_the_curve_says() {
     client.close().unwrap();
 }
 
+/// The backup's target is no foreign one: the guardian takes it over, and goes on from there.
+#[test]
+fn full_speed_set_by_the_backup_is_taken_over() {
+    let bench = Bench::new();
+    let client = bench.running();
+    let session = client.snapshot()["session"].as_str().unwrap().to_owned();
+    bench.full_speed(&session);
+    reports(&client, 4.0, |state| state["target"] == 4800);
+    assert!(!bench.run(&session).join("hard-max").exists());
+    assert_eq!(client.snapshot()["active"], true);
+    client.close().unwrap();
+    bench.no_fault();
+}
+
+#[test]
+fn a_curve_set_at_a_hundred_degrees_starts_with_full_speed() {
+    let bench = Bench::new();
+    let client = bench.running_at(&flat(1500, 2000));
+    let [guardian, backup] = ["guardian_pid", "backup_pid"].map(|which| pid(&client, which));
+    for process in [backup, guardian] {
+        bench.send(process, Signal::SIGSTOP).unwrap(); // the command is the first thing it sees then
+    }
+    bench.heat(HARD_MAX_C as i64, 60);
+    let channel = client.channel().unwrap();
+    let curve = flat(1600, 2000);
+    let command = json!({"op": "configure", "enabled": true, "curve": curve, "revision": 2});
+    channel.send(&command).unwrap();
+    kill(guardian, Signal::SIGCONT).unwrap();
+    let answer = until_packet(&channel, |packet| packet["kind"] == "configured");
+    assert_eq!(answer["revision"], 2);
+    assert_eq!(answer["target"], 4800);
+    kill(backup, Signal::SIGCONT).unwrap();
+    client.close().unwrap();
+}
+
 #[test]
 fn the_backup_cools_beside_a_frozen_guardian() {
     let bench = Bench::new();
@@ -428,13 +493,102 @@ fn a_fan_that_does_not_turn_is_given_back() {
     }
 }
 
+/// The rotor coasts: that is neither a fault yet nor a stop already.
+#[test]
+fn a_fan_gets_its_time_to_stop() {
+    let bench = Bench::new();
+    bench.mark("tach", "900");
+    let client = bench.running_at(&flat(0, 4800));
+    let first = client.snapshot()["samples"].as_i64().unwrap();
+    reports(&client, 10.0, |state| {
+        state["samples"].as_i64() >= Some(first + 4)
+    });
+    let state = client.snapshot();
+    assert_eq!(state["active"], true);
+    assert_eq!(state["stop_verified"], false);
+    bench.poke(0xC6C0, &[0, 0]);
+    reports(&client, 4.0, |state| state["stop_verified"] == true);
+    client.close().unwrap();
+    bench.no_fault();
+}
+
+/// Without any cooling, each time the curve changes.
+#[test]
+fn a_lower_curve_slows_the_fan() {
+    let bench = Bench::new();
+    let client = bench.running();
+    assert_eq!(client.snapshot()["writes"], 1);
+    client.configure(true, &flat(3000, 4800)).unwrap();
+    reports(&client, 4.0, |state| state["target"] == 3000);
+    assert_eq!(client.snapshot()["writes"], 2);
+    client.configure(true, &flat(1500, 4800)).unwrap();
+    reports(&client, 15.0, |state| state["target"].as_i64() < Some(3000));
+    client.close().unwrap();
+}
+
+/// The first packet of this kind.
+#[track_caller]
+fn until_packet(channel: &Channel, wanted: impl Fn(&Value) -> bool) -> Value {
+    for _ in 0..50 {
+        assert!(channel.readable(5.0).unwrap(), "silent");
+        let packet = channel.receive().unwrap().expect("the end");
+        let packet = serde_json::from_slice(&packet).unwrap();
+        if wanted(&packet) {
+            return packet;
+        }
+    }
+    panic!("not among 50 packets");
+}
+
+/// The EC, the sensors, the socket and /run are used as often as planned, not as often as possible.
+#[test]
+fn a_session_keeps_its_pace() {
+    let bench = Bench::new();
+    let client = bench.started();
+    let channel = client.channel().unwrap();
+    let telemetry = |least: i64| {
+        until_packet(&channel, |packet| {
+            packet["kind"] == "telemetry" && packet["samples"].as_i64() >= Some(least)
+        })
+    };
+    // once a second without a curve
+    let first = telemetry(1);
+    let later = telemetry(first["samples"].as_i64().unwrap() + 2);
+    let at = |packet: &Value| packet["sampled_at"].as_f64().unwrap();
+    assert!(at(&later) - at(&first) > 1.999, "{first} {later}");
+    assert_eq!(later["stop_verified"], false); // it stands still by the firmware's will
+    // with one the EC and the report each half a second, the receipt each two
+    client.configure(true, &CURVE).unwrap();
+    while channel.receive().is_ok() {}
+    let (began, looks) = (monotonic(), bench.looks());
+    let (mut reports, mut receipts) = (0, vec![]);
+    let seen = until(20.0, || {
+        while channel.receive().is_ok() {
+            reports += 1;
+        }
+        let at = bench.json("last.json")["monotonic"].as_f64();
+        if let Some(at) = at.filter(|at| receipts.last() != Some(at)) {
+            receipts.push(at);
+        }
+        receipts.len() == 4
+    });
+    assert!(seen, "{receipts:?}");
+    let looks = bench.looks().wrapping_sub(looks);
+    let most = (monotonic() - began) / 0.5 + 2.0;
+    assert!(f64::from(reports) <= most, "{reports} reports, not {most}");
+    assert!(f64::from(looks) <= most, "{looks} readings, not {most}");
+    let spaced = receipts.windows(2).all(|pair| pair[1] - pair[0] > 1.999);
+    assert!(spaced, "{receipts:?}");
+    client.close().unwrap();
+}
+
 #[test]
 fn saving_again_and_again_does_not_put_off_the_check_of_a_stop() {
     let bench = Bench::new();
-    bench.mark("stop-settle", "1");
+    bench.mark("stop-settle", "1.5");
     bench.mark("tach", "900");
     let client = bench.running_at(&flat(0, 4800));
-    let gave_up = until(3.0, || {
+    let gave_up = until(10.0, || {
         sleep(0.3);
         client.configure(true, &flat(0, 4800)).is_err()
     });
@@ -603,6 +757,16 @@ fn an_owner_of_the_ports_keeps_them() {
 }
 
 #[test]
+fn owners_that_cannot_be_looked_up_are_not_a_foreign_one() {
+    let bench = Bench::new();
+    std::fs::remove_file(bench.path("proc/modules")).unwrap();
+    let seen = Local(bench.host()).read_automatic(&env(&bench.scratch).diag);
+    assert_eq!(seen["valid"], false);
+    assert_eq!(seen["ownership"]["blocked"], true);
+    assert_eq!(seen["ownership"]["state"], "unavailable");
+}
+
+#[test]
 fn what_a_killed_session_left_is_released_at_the_start() {
     let bench = Bench::new();
     bench.poke_override(1800);
@@ -673,6 +837,54 @@ fn a_new_bios_that_works_otherwise_is_refused() {
     }
 }
 
+/// The self-test never makes the fan slower than the firmware has it.
+#[test]
+fn the_self_test_asks_for_more_than_the_fan_runs_at() {
+    for (rpm, target) in [(2199u16, 3000), (2200, 4800)] {
+        let bench = Bench::new();
+        bench.scratch.write(NEW_BIOS.0, NEW_BIOS.1);
+        bench.poke(0xC6C0, &rpm.to_le_bytes());
+        bench.mark("tach", "100"); // goes on until it is stopped
+        let (client, start) = starting(&bench);
+        assert!(until(10.0, || bench.override_() == target), "{rpm}");
+        client.withdraw();
+        assert!(start.join().unwrap().is_err());
+        bench.released(2.0);
+    }
+}
+
+/// One reading may be chance, two in a row are enough.
+#[test]
+fn the_self_test_wants_the_target_followed_twice() {
+    for (readings, seconds, passes) in [("1", "1", false), ("2", "5", true)] {
+        let bench = Bench::new();
+        bench.scratch.write(NEW_BIOS.0, NEW_BIOS.1);
+        bench.mark("self-test", seconds);
+        bench.mark("follows-for", readings);
+        let client = bench.client();
+        assert_eq!(client.start().is_ok(), passes, "{readings}");
+        assert_eq!(bench.path(FIRMWARE).exists(), passes);
+        let _ = client.close();
+        bench.released(2.0);
+    }
+}
+
+/// The heat is the cause then, not the BIOS.
+#[test]
+fn full_speed_during_the_self_test_is_not_blamed_on_the_firmware() {
+    let bench = Bench::new();
+    bench.scratch.write(NEW_BIOS.0, NEW_BIOS.1);
+    bench.mark("tach", "100");
+    let (_, start) = starting(&bench);
+    assert!(until(10.0, || bench.override_() == 3000));
+    bench.heat(100, 60);
+    let error = start.join().unwrap().unwrap_err();
+    let text = "Fan override changed during the self-test.";
+    assert_eq!(error.message(), text);
+    assert_eq!(bench.released(2.0)["reason"], text);
+    assert!(!bench.path(FIRMWARE).exists());
+}
+
 #[test]
 fn an_unproven_interface_that_looks_wrong_gets_no_write() {
     let unknown = "Unknown fan override on this BIOS/EC version; Fan Control was not started.";
@@ -696,4 +908,128 @@ fn an_unproven_interface_that_looks_wrong_gets_no_write() {
     bench.poke(0xC301, &[17]);
     bench.poke_override(3000);
     bench.started().close().unwrap();
+}
+
+// ---- a guardian that only says what a script says
+
+/// Its socket is its standard input, its folder the one of the markers.
+struct Scripted(Arc<dyn Host>, String);
+
+impl Host for Scripted {
+    fn root(&self) -> Root {
+        self.0.root()
+    }
+
+    fn ports(&self) -> Result<Box<dyn Ports>, Error> {
+        self.0.ports()
+    }
+
+    fn program(&self, _role: &str, _args: &[String]) -> Command {
+        let mut command = Command::new("sh");
+        command.args(["-c", &self.1]);
+        command.current_dir(self.root().path("test"));
+        command
+    }
+}
+
+/// For the marker, but not for ever.
+const WAIT: &str = "i=0; until [ -e go ] || [ $((i+=1)) -gt 3000 ]; do sleep 0.02; done\n";
+const UNTIL_THE_END: &str = "cat <&0 >/dev/null\n";
+
+fn says(kind: &str, more: Value) -> String {
+    let mut packet = json!({"kind": kind, "session": "session-x", "active": false, "automatic": true, "error": ""});
+    let more = more.as_object().unwrap().clone();
+    packet.as_object_mut().unwrap().extend(more);
+    format!("printf %s '{packet}' >&0\n")
+}
+
+#[track_caller]
+fn scripted(bench: &Bench, script: &[&str]) -> Client {
+    let script = says("ready", json!({})) + &script.concat();
+    let client = Client::new(Arc::new(Scripted(bench.host(), script)));
+    client.start().unwrap();
+    client
+}
+
+#[test]
+fn one_look_takes_everything_that_was_reported() {
+    let bench = Bench::new();
+    let telemetry = |samples: i64| says("telemetry", json!({ "samples": samples }));
+    let (one, two, three) = (telemetry(1), telemetry(2), telemetry(3));
+    let script = [WAIT, &one, &two, &three, "touch said\n", UNTIL_THE_END];
+    let client = scripted(&bench, &script);
+    assert!(client.connected() && !client.gone());
+    bench.mark("go", "");
+    assert!(until(10.0, || bench.marked("said")));
+    client.pump().unwrap();
+    assert_eq!(client.snapshot()["samples"], 3);
+    // one client is one session
+    let error = client.start().unwrap_err();
+    assert_eq!(error.message(), "A fresh fan session is required.");
+    client.pump().unwrap();
+    assert!(client.close().is_err()); // it never said that the fan is back
+}
+
+/// It dies with our message unread, which the system reports as a reset before its last packet.
+#[test]
+fn the_last_words_of_a_dead_guardian_are_heard() {
+    let bench = Bench::new();
+    let closed =
+        json!({"error": "EC owner died", "outcome": "retry", "override": 0, "automatic_reads": 3});
+    let client = scripted(&bench, &[WAIT, &says("closed", closed)]);
+    client.channel().unwrap().send(&json!({})).unwrap();
+    bench.mark("go", "");
+    assert!(until(10.0, || client.gone()));
+    assert_eq!(client.pump().unwrap_err().message(), "EC owner died");
+    let state = client.snapshot();
+    assert_eq!(state["kind"], "closed");
+    assert_eq!(state["outcome"], "retry");
+    assert_eq!(client.close(), Ok(()));
+}
+
+/// /run can be full: then there is no receipt.
+#[test]
+fn the_last_packet_alone_decides_whether_the_fan_is_back() {
+    let pending = "EC recovery is pending: EC busy";
+    let proven = json!({"override": 0, "automatic_reads": 3});
+    let unproven = json!({"automatic": false, "error": pending});
+    for (last, result) in [(proven, Ok(())), (unproven, Err(fault(pending)))] {
+        let bench = Bench::new();
+        let client = scripted(&bench, &[UNTIL_THE_END, &says("closed", last)]);
+        assert_eq!(client.close(), result);
+        assert_eq!(client.snapshot()["kind"], "closed");
+        assert!(!client.connected());
+    }
+}
+
+#[test]
+fn a_full_socket_is_no_lost_connection() {
+    let bench = Bench::new();
+    let client = scripted(&bench, &[WAIT, UNTIL_THE_END]);
+    let channel = client.channel().unwrap();
+    while channel.send(&json!("x".repeat(4000))).is_ok() {}
+    let error = client.configure(true, &CURVE).unwrap_err();
+    assert_eq!(error.name(), "BlockingIOError");
+    assert!(client.connected());
+    channel.finish().unwrap(); // nothing can be sent any more
+    let error = client.configure(true, &CURVE).unwrap_err();
+    let lost = "Fan watchdog connection lost; recovery is being checked.";
+    assert_eq!((error.name(), error.message()), ("RuntimeError", lost));
+    assert!(!client.connected());
+    bench.mark("go", "");
+    assert!(client.close().is_err());
+}
+
+#[test]
+fn a_guardian_that_never_ends_is_not_waited_for_without_a_limit() {
+    let bench = Bench::new();
+    let client = Arc::new(scripted(&bench, &[WAIT]));
+    let same = client.clone();
+    let close = std::thread::spawn(move || same.close());
+    assert!(until(40.0, || close.is_finished())); // 9 s
+    let text = "Independent EC recovery is still running.";
+    assert_eq!(close.join().unwrap(), Err(fault(text)));
+    assert!(!client.gone());
+    bench.mark("go", "");
+    assert!(until(10.0, || client.gone()));
 }
