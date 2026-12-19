@@ -72,6 +72,8 @@ struct FakeState {
     script_user: Option<ScriptUser>,
     script_code: i32,
     script_calls: usize,
+    /// Done once, when the watcher asks whose display it is.
+    on_owner: Option<Box<dyn FnOnce() + Send>>,
 }
 
 struct FakeHw {
@@ -131,6 +133,10 @@ impl DisplayHw for FakeHw {
     }
 
     fn display_owner(&self, _root: &Root, _display: &str) -> Option<u32> {
+        let then = self.state.lock().unwrap().on_owner.take();
+        if let Some(then) = then {
+            then();
+        }
         Some(1000)
     }
 
@@ -652,6 +658,17 @@ fn a_new_file_is_never_given_the_old_original() {
 }
 
 #[test]
+fn giving_the_display_back_leaves_a_new_file_alone() {
+    let mut rig = Rig::new();
+    rig.pass();
+    std::fs::remove_file(&rig.edid_file).unwrap();
+    rig.publish("gamescope-edid.bin", &trimmed());
+    assert!(rig.restore());
+    assert_eq!(rig.published(), trimmed());
+    assert!(!rig.backup().exists());
+}
+
+#[test]
 fn a_file_replaced_while_it_is_restored_is_left_alone() {
     let rig = Rig::new();
     let partial = rig.interrupt();
@@ -678,6 +695,26 @@ fn recovery_waits_while_the_old_file_exists_and_ends_when_it_is_gone() {
     rig.pass();
     assert!(rig.saved("edid_write_pending").is_null());
     assert_eq!(rig.published(), trimmed());
+}
+
+/// Only a file that is surely gone needs no recovery.
+#[cfg(unix)]
+#[test]
+fn recovery_waits_while_the_old_file_cannot_be_looked_at() {
+    let mut rig = Rig::new();
+    let folder = rig.scratch.0.join("session");
+    std::fs::create_dir(&folder).unwrap();
+    rig.publish("session/edid", &original());
+    rig.interrupt();
+    let pending = rig.saved("edid_write_pending");
+    std::fs::remove_dir_all(&folder).unwrap();
+    std::fs::write(&folder, "a file in place of the folder").unwrap();
+    rig.publish("elsewhere", &original());
+    rig.reload();
+    rig.module.worker().session_props(&rig.env);
+    assert!(!rig.restore());
+    assert_eq!(rig.saved("edid_write_pending"), pending);
+    assert_eq!(std::fs::read(rig.backup()).unwrap(), original());
 }
 
 #[test]
@@ -858,6 +895,20 @@ fn desktop_mode_asks_xprop_rarely_and_gaming_mode_at_once() {
 }
 
 #[test]
+fn desktop_mode_asks_again_as_soon_as_the_wait_is_over() {
+    let rig = Rig::new();
+    let worker = rig.module.worker();
+    rig.hw().gamescope = false;
+    rig.hw().roots = vec![(":0", "_NET_SUPPORTED(ATOM) = x\n")];
+    worker.session_props(&rig.env);
+    let asked = rig.hw().xprops;
+    let wait = worker.lock().session_retry_after - rig.env.clock.now();
+    rig.env.clock.advance(wait);
+    worker.session_props(&rig.env);
+    assert!(rig.hw().xprops > asked);
+}
+
+#[test]
 fn settings_of_2_3_0_keep_only_the_fix_and_its_recovery() {
     let rig = Rig::new();
     let kept = json!({
@@ -899,6 +950,10 @@ fn lost_settings_stop_the_start_and_every_change() {
         let state = rig.call("display_get_state", vec![]).await;
         let error = state["settings_error"].as_str().unwrap();
         assert!(error.contains("could not be recovered"), "{error}");
+        // Also where a failed save is only logged.
+        let worker = rig.module.worker();
+        let saved = worker.store_settings(&rig.env, Map::new(), false);
+        assert_eq!(saved.unwrap_err().name(), "CorruptSettings");
         assert_eq!(rig.published(), original());
         assert_eq!(rig.hw().xprops, 0);
         for file in &files {
@@ -972,6 +1027,22 @@ fn every_start_leaves_steamos_or_the_users_own_script_in_charge() {
             assert_eq!(again, Some(expected));
             assert_eq!(rig.hw().script_calls, calls);
         }
+    }
+}
+
+#[test]
+fn the_users_own_script_comes_back_only_without_a_native_profile() {
+    for (native, after) in [(true, [None, Some(THEIRS)]), (false, [Some(THEIRS), None])] {
+        let (rig, dir) = script_rig();
+        if !native {
+            std::fs::remove_file(rig.scratch.0.join(SYSTEM_SCRIPT_REL)).unwrap();
+        }
+        std::fs::write(dir.join(SCRIPT_NAME), OURS).unwrap();
+        std::fs::write(dir.join(format!("{SCRIPT_NAME}.backup")), THEIRS).unwrap();
+        let worker = rig.module.worker();
+        assert!(worker.cleanup_old_display_fix(&rig.op(Kind::Work).0));
+        let after = after.map(|text| text.map(ToOwned::to_owned));
+        assert_eq!(scripts_in(&dir), after, "native: {native}");
     }
 }
 
@@ -1052,6 +1123,11 @@ fn the_luminance_is_found_only_among_the_cta_blocks() {
     // After a block of 31 bytes, and in the timings behind the blocks.
     assert_eq!(nits(42, &[(4, &[0x3F]), (36, &HDR)]), Some(1107.1));
     assert_eq!(nits(4, &[(4, &HDR)]), None);
+    // After an extended block of another kind, and after one that is not extended but begins the same.
+    let colorimetry = [0xE3, 0x05, 0x80, 0x00];
+    assert_eq!(nits(14, &[(4, &colorimetry), (8, &HDR)]), Some(1107.1));
+    let audio = [0x25, 0x06, 0x04, 0x00, 12, 0x00];
+    assert_eq!(nits(16, &[(4, &audio), (10, &HDR)]), Some(1107.1));
     // A last block that runs over the end.
     let full: [(usize, &[u8]); 5] = [
         (4, &[0x3F]),
@@ -1239,6 +1315,51 @@ fn the_watcher_asks_rarely_in_desktop_mode_and_soon_after_gamescope_starts() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn the_watcher_looks_for_the_display_at_once() {
+    run(async {
+        let rig = Rig::new();
+        rig.hw().gamescope = false;
+        rig.hw().roots = vec![(":4242", "_NET_SUPPORTED(ATOM) = x\n")];
+        let worker = rig.module.worker();
+        let watch = rig
+            .op(Kind::Work)
+            .0
+            .monitor(|op| watch_properties(op, worker));
+        tokio::time::sleep(GATE_INTERVAL / 2).await;
+        assert!(rig.hw().xprops > 0);
+        watch.stop().await;
+    });
+}
+
+/// Nothing is known of a display that did not answer the second question.
+#[cfg(target_os = "linux")]
+#[test]
+fn only_an_answer_fills_the_watchers_cache() {
+    run(async {
+        for (line, expected) in [("", false), ("(UTF8_STRING) = \"/tmp/edid\"", true)] {
+            let rig = Rig::new();
+            let root = format!("{ATOM_IS_EXTERNAL}(CARDINAL) = 0\n{ATOM_EDID_PATH}{line}\n");
+            rig.hw().roots = vec![(":4242", &*root.leak())];
+            let (worker, seen) = (rig.module.worker(), Arc::new(Mutex::new(None)));
+            let ready = seen.clone();
+            rig.hw().on_owner = Some(Box::new(move || {
+                *ready.lock().unwrap() = Some(worker.lock().prop_cache_ready);
+                panic!("ends the watcher before it starts xprop");
+            }));
+            let worker = rig.module.worker();
+            let watch = rig
+                .op(Kind::Work)
+                .0
+                .monitor(|op| watch_properties(op, worker));
+            tokio::time::sleep(GATE_INTERVAL).await;
+            assert_eq!(*seen.lock().unwrap(), Some(expected));
+            watch.stop().await;
+        }
+    });
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn what_a_lost_watcher_knew_is_not_used() {
     run(async {
         let rig = Rig::new();
@@ -1323,6 +1444,8 @@ mod real_files {
             assert!(!RealHw.is_safe_edid(&scratch.root(), ":0", path));
         }
         assert_eq!(std::fs::read(victim).unwrap(), original());
+        let largest = publish(&scratch, "largest", &[0; MAX_FILE_BYTES]);
+        assert!(RealHw.read_edid_file(&largest).is_ok());
     }
 
     #[test]
@@ -1340,6 +1463,23 @@ mod real_files {
     }
 
     #[test]
+    fn a_link_in_place_of_the_private_folder_is_not_followed() {
+        let rig = Rig::new();
+        let folder = rig.backup().parent().unwrap().to_owned();
+        let elsewhere = rig.scratch.0.join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        let open = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(&elsewhere, open).unwrap();
+        std::fs::create_dir_all(folder.parent().unwrap()).unwrap();
+        symlink(&elsewhere, &folder).unwrap();
+        let worker = rig.module.worker();
+        assert!(!worker.save_edid_backup(&rig.env, &original()));
+        let mode = std::fs::metadata(&elsewhere).unwrap().mode() & 0o777;
+        assert_eq!(mode, 0o755);
+        assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+    }
+
+    #[test]
     #[ignore = "needs root, to give a file away"]
     fn owners_the_old_copy_may_be_the_users_but_not_the_private_one() {
         let rig = Rig::new();
@@ -1350,6 +1490,11 @@ mod real_files {
         assert!(rig.backup().exists());
         // In the private folder only root's is taken.
         std::os::unix::fs::chown(rig.backup(), Some(1000), Some(1000)).unwrap();
+        assert_eq!(worker.load_edid_backup(&rig.env), None);
+        std::os::unix::fs::chown(rig.backup(), Some(0), Some(0)).unwrap();
+        assert!(worker.load_edid_backup(&rig.env).is_some());
+        let folder = rig.backup().parent().unwrap().to_owned();
+        std::os::unix::fs::chown(folder, Some(1000), Some(1000)).unwrap();
         assert_eq!(worker.load_edid_backup(&rig.env), None);
     }
 
@@ -1444,6 +1589,10 @@ mod real_files {
         assert_eq!(write(&[0; MAX_FILE_BYTES]), 0);
         assert_eq!(unlink(), 0);
         assert!(!script.exists());
+        // There is something, but it cannot be removed.
+        std::fs::create_dir(&script).unwrap();
+        assert_eq!(unlink(), 1);
+        std::fs::remove_dir(&script).unwrap();
         for args in [
             &["write", cfg][..],
             &["read", cfg, SCRIPT_NAME],
@@ -1492,6 +1641,29 @@ mod real_files {
         symlink(&victim, dir.join(temp)).unwrap();
         assert_eq!(write(), 1);
         assert_eq!(std::fs::read(victim).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn the_helper_waits_for_no_pipe_in_place_of_a_folder() {
+        let scratch = Scratch::new();
+        let base = scratch.0.join("cfg");
+        let pipe = |path: &Path| {
+            nix::unistd::mkfifo(path, nix::sys::stat::Mode::S_IRWXU).unwrap();
+            let (done, answer) = std::sync::mpsc::channel();
+            let base = base.clone();
+            // In a thread: opened as a file it would wait for a writer for ever.
+            std::thread::spawn(move || {
+                done.send(helper(
+                    &["unlink", base.to_str().unwrap(), SCRIPT_NAME],
+                    b"",
+                ))
+            });
+            assert_eq!(answer.recv_timeout(Duration::from_secs(20)), Ok(1));
+        };
+        pipe(&base);
+        std::fs::remove_file(&base).unwrap();
+        std::fs::create_dir(&base).unwrap();
+        pipe(&base.join("gamescope"));
     }
 
     /// Not a test of its own: what [`RealHw::script_io`] starts in the tests below, for it starts its own program.
@@ -1552,6 +1724,20 @@ mod real_files {
         let safe = |display| RealHw.is_safe_edid(&scratch.root(), display, &edid);
         assert!(safe(":0"));
         assert!(!safe(":1"));
+    }
+
+    #[test]
+    fn a_display_without_a_number_has_no_owner() {
+        let scratch = Scratch::new();
+        for name in ["X", "Xa", "X0"] {
+            scratch.write(&format!("tmp/.X11-unix/{name}"), "");
+        }
+        let owner = |display| RealHw.display_owner(&scratch.root(), display);
+        for display in [":", ":a", "0"] {
+            assert_eq!(owner(display), None, "{display}");
+        }
+        assert_eq!(owner("host:0.1"), owner(":0"));
+        assert!(owner(":0").is_some());
     }
 
     #[test]
