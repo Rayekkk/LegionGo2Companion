@@ -13,7 +13,7 @@ use dk::{Error, Value, json};
 use tokio::time::Instant;
 
 use super::{Choice, Core, Held, START_LIMIT};
-use crate::core::work::{Kind, PAUSED, STOPPED, Stop, spawn};
+use crate::core::work::{Kind, PAUSED, STOPPED, Stop, spawn, stopped};
 use crate::core::{Name, refusal_code};
 use crate::diag::{Key, shown};
 
@@ -44,12 +44,7 @@ impl Core {
     /// beside the calls. While the conflict scan fails nothing starts; after a conflict or a stop nothing ever does.
     pub(super) async fn start_modules(self: &Rc<Self>, names: &[Name]) {
         let _one = self.pass.lock().await;
-        while self.started.get() && self.shut() {
-            if self.wait_or_close(GUARD_POLL).await {
-                return;
-            }
-        }
-        if !self.started.get() {
+        if !self.cleared().await {
             return;
         }
         for &name in names {
@@ -82,6 +77,17 @@ impl Core {
         }
     }
 
+    /// Wait while the conflict scan fails; `false` after a conflict or a stop. Whatever waited for anything else asks
+    /// again before it begins in a module that does not run.
+    async fn cleared(&self) -> bool {
+        while self.started.get() && self.shut() {
+            if self.wait_or_close(GUARD_POLL).await {
+                return false;
+            }
+        }
+        self.started.get()
+    }
+
     /// Beside the calls, once nothing else works in the module: make it what the user chose, as far as the plugin's
     /// state allows. Whatever leaves that undone (turning off what still starts, a pause of the controllers) asks for
     /// it here instead of finishing it where it happens to notice.
@@ -90,7 +96,7 @@ impl Core {
         spawn(&self.env.diag, async move {
             let held = me.hold(&[name]).await;
             let slot = me.slot(name);
-            if !me.started.get() || !slot.applies() || me.paused(name) {
+            if !me.cleared().await || !slot.applies() || me.paused(name) {
                 return; // the next start, the module's hardware or the end of the pause asks again
             }
             if slot.choice().pending {
@@ -193,22 +199,24 @@ impl Core {
 
     async fn start_one(&self, name: Name) -> Result<(), Error> {
         let slot = self.slot(name);
+        if !self.cleared().await {
+            return Err(stopped());
+        }
         if !slot.enabled() {
             return Ok(()); // turned off while this waited for its turn
         }
         if slot.running.get() {
             return Ok(()); // started by a switch or a pass while this waited for the queue
         }
-        let stop = Stop::default();
-        if self.closing.requested() {
-            stop.request();
-        }
-        *slot.stop.borrow_mut() = stop;
+        *slot.stop.borrow_mut() = Stop::default();
         let failed_before = !slot.failure.take().is_empty();
         let result = async {
             if failed_before {
                 // the failed start may have left monitors: they end before new ones begin
                 self.stop_module(name).await?;
+                if !self.cleared().await {
+                    return Err(stopped()); // that took a while
+                }
             }
             slot.module.start(self.op(name, Kind::Start)).await
         }

@@ -211,3 +211,84 @@ fn hardware_that_comes_during_a_maintenance_starts_after_it() {
         assert_eq!(fakes.status("rgb")["ready"], true);
     });
 }
+
+#[test]
+fn a_module_that_waits_for_its_turn_does_not_start_beside_a_predecessor() {
+    run(async {
+        let fakes = started().await;
+        fakes.switch("tdp", false).await.unwrap();
+        let turn = fakes.core.turn.lock().await; // another module starts
+        let (on, ()) = tokio::join!(fakes.switch("tdp", true), async {
+            seconds(1).await;
+            install_predecessor(&fakes);
+            seconds(8).await;
+            assert_eq!(fakes.core.status()["latched"], true);
+            drop(turn);
+        });
+        assert_eq!(on.unwrap_err(), "Companion is stopping.");
+        seconds(60).await;
+        assert!(!has(&fakes.did(), "tdp.start"));
+        assert!(fakes.status("tdp").get("starting").is_none());
+    });
+}
+
+#[test]
+fn a_module_that_waits_long_for_its_queue_does_not_start_beside_a_predecessor() {
+    run(async {
+        // the controller module shares its queue
+        let fakes = Fakes::new();
+        fakes.module(Name::Remap).applies.set(false);
+        fakes.core.start().await;
+        fakes.module(Name::Remap).applies.set(true);
+        let levels = "battery_get_controller_levels";
+        takes(&fakes, Name::Controller, levels, 40);
+        let _call = begin(&fakes, levels, "x");
+        seconds(1).await;
+        tokio::join!(fakes.core.controller_event(), async {
+            seconds(1).await;
+            install_predecessor(&fakes);
+        });
+        seconds(60).await;
+        assert!(!has(&fakes.did(), "remap.start"));
+    });
+}
+
+#[test]
+fn a_failed_module_cleaned_up_while_a_predecessor_comes_does_not_start() {
+    run(async {
+        let fakes = Fakes::new();
+        fakes.module(Name::Rgb).fails("start", "Busy.");
+        fakes.core.start().await;
+        takes(&fakes, Name::Rgb, "unload", 8);
+        fakes.did();
+        let (on, ()) = tokio::join!(fakes.switch("rgb", true), async {
+            seconds(1).await;
+            install_predecessor(&fakes);
+        });
+        on.unwrap_err();
+        seconds(60).await;
+        assert!(!has(&fakes.did(), "rgb.start"));
+    });
+}
+
+#[test]
+fn a_module_whose_turn_comes_while_the_scan_fails_starts_after_a_clean_one() {
+    run(async {
+        let fakes = started().await;
+        fakes.switch("tdp", false).await.unwrap();
+        let turn = fakes.core.turn.lock().await;
+        let (plugins, away) = (fakes.root.0.join("plugins"), fakes.root.0.join("away"));
+        fakes.did();
+        let (on, ()) = tokio::join!(fakes.switch("tdp", true), async {
+            seconds(1).await;
+            std::fs::rename(&plugins, &away).unwrap();
+            seconds(5).await;
+            drop(turn);
+            seconds(1).await;
+            assert!(fakes.did().is_empty());
+            std::fs::rename(&away, &plugins).unwrap();
+        });
+        assert_eq!(on.unwrap()["tdp"]["ready"], true);
+        assert_eq!(fakes.did(), ["tdp.start"]);
+    });
+}

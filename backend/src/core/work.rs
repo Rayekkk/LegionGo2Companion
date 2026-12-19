@@ -408,7 +408,7 @@ impl Op {
     }
 }
 
-fn stopped() -> Error {
+pub(super) fn stopped() -> Error {
     Error::new(STOPPED, "Companion is stopping.").into_refusal()
 }
 
