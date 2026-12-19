@@ -395,3 +395,37 @@ fn turned_on_again_while_off_is_being_saved_it_is_on() {
         assert_eq!(fakes.status("fan")["ready"], true);
     });
 }
+
+#[test]
+fn a_band_policy_that_waits_for_wifi_outlasts_a_switch_and_a_failed_scan() {
+    run(async {
+        for switched in [true, false] {
+            let fakes = updated();
+            fakes.module(Name::Wifi).on("restore", |_, _| async {
+                let answer = json!({"ok": false, "state": {"error": "no_wifi"}});
+                crate::core::require_ok(&answer).map(|()| Value::Null)
+            });
+            fakes.core.start().await;
+            seconds(1).await;
+            if switched {
+                fakes.switch("wifi", false).await.unwrap();
+                fakes.switch("wifi", true).await.unwrap();
+                fakes.did();
+                seconds(50).await;
+                let tries = ending(&fakes.did(), "wifi.restore");
+                assert_eq!(tries, 2, "one wait at a time");
+            } else {
+                // the scan fails just when the policy is tried again
+                seconds(13).await;
+                let (plugins, away) = (fakes.root.0.join("plugins"), fakes.root.0.join("away"));
+                std::fs::rename(&plugins, &away).unwrap();
+                seconds(8).await;
+                std::fs::rename(&away, &plugins).unwrap();
+            }
+            fakes.module(Name::Wifi).works("restore");
+            seconds(30).await;
+            assert_eq!(fakes.core.status()["latched"], false);
+            assert_eq!(fakes.saved("wifi"), json!({"enabled": true}), "{switched}");
+        }
+    });
+}

@@ -284,7 +284,7 @@ impl Core {
             Err(error) if !interrupted(error) && (choice.update || name == Name::Wifi) => {
                 // The module goes on without its choice, which waits; only what changed nothing is tried again. Without
                 // the module, a band policy that does not apply here could not even be turned off.
-                self.postpone_band(&choice, error);
+                self.postpone_band(error);
                 result = Ok(());
             }
             Err(error) if !interrupted(error) => self.give_up(name, &choice, error).await,
@@ -308,7 +308,7 @@ impl Core {
         }
     }
 
-    fn postpone_band(self: &Rc<Self>, choice: &Choice, error: &Error) {
+    fn postpone_band(self: &Rc<Self>, error: &Error) {
         if !REFUSALS.contains(&refusal_code(error).unwrap_or_default()) {
             return self.band_event("band_policy_restore_postponed", 1, error);
         }
@@ -318,13 +318,9 @@ impl Core {
             .warning()
             .error(error)
             .log();
-        if !self.retrying_band.replace(true) {
-            let (me, choice) = (self.clone(), choice.clone());
-            spawn(&self.env.diag, async move {
-                me.retry_band(choice).await;
-                me.retrying_band.set(false);
-            });
-        }
+        let wait = self.band_wait.get() + 1;
+        self.band_wait.set(wait);
+        spawn(&self.env.diag, self.clone().retry_band(wait));
     }
 
     fn band_event(&self, action: &str, attempts: u32, error: &Error) {
@@ -337,19 +333,17 @@ impl Core {
             .log();
     }
 
-    /// Until Wi-Fi is back; a switch of the module or a new choice of the user ends it.
-    async fn retry_band(self: &Rc<Self>, choice: Choice) {
+    /// Until Wi-Fi is back; turning the module off or a new choice of the user ends it.
+    async fn retry_band(self: Rc<Self>, wait: u64) {
         let slot = self.slot(Name::Wifi);
         for attempt in 1..=BAND_ATTEMPTS {
             if self.wait_or_close(BAND_RETRY).await {
                 return;
             }
             let _held = self.hold(&[Name::Wifi]).await;
-            if self.closing.requested()
-                || self.shut()
-                || slot.choice() != choice
-                || !slot.running.get()
-            {
+            let choice = slot.choice();
+            let waits = choice.wanted() && slot.running.get() && !choice.resume.is_empty();
+            if !self.cleared().await || !waits || self.band_wait.get() != wait {
                 return; // what is still saved waits for the next start
             }
             let op = self.op(Name::Wifi, Kind::Work);

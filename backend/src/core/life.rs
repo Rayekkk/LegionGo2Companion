@@ -206,7 +206,8 @@ pub struct Core {
     ever_started: Cell<bool>,
     closing: Stop,
     stop_by: Cell<Option<Instant>>,
-    retrying_band: Cell<bool>,
+    /// Counts the waits for Wi-Fi to bring the band policy back: a new one ends the one before.
+    band_wait: Cell<u64>,
     /// Until when the panel and the Desktop app said they are open.
     open_until: Cell<[Option<Instant>; 2]>,
     /// The running game as the panel reported it to TDP, and when.
@@ -268,7 +269,7 @@ impl Core {
             ever_started: Cell::default(),
             closing: Stop::default(),
             stop_by: Cell::default(),
-            retrying_band: Cell::default(),
+            band_wait: Cell::default(),
             open_until: Cell::default(),
             game: RefCell::default(),
             jobs: Cell::default(),
