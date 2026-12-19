@@ -563,12 +563,38 @@ fn monitor_retries_after_wake_and_backs_off_on_persistent_error() {
 }
 
 #[test]
+fn a_lasting_error_is_looked_at_ever_more_rarely() {
+    run(async {
+        let rig = Rig::new();
+        rig.call("battery_set_enabled", vec![json!(true)]).await;
+        rig.faults.lock().unwrap().conflict = true;
+        rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+        let checks = async |seconds| {
+            rig.faults.lock().unwrap().detect_calls.clear();
+            tokio::time::sleep(Duration::from_secs(seconds)).await;
+            rig.env.shared.drain(Name::Battery).await;
+            rig.faults.lock().unwrap().detect_calls.len()
+        };
+        let one = checks(6).await;
+        assert!(one > 0 && rig.module.worker().has_error());
+        checks(150).await;
+        // Every minute by now, not every five seconds.
+        assert!((4 * one..=6 * one).contains(&checks(300).await));
+        rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+    });
+}
+
+#[test]
 fn device_detection_and_validation_edge_cases() {
     run(async {
         let rig = Rig::new();
         // Controller batteries with scope=Device are ignored.
         make_battery(&rig.scratch, "hid-controller", Some("Device"));
         make_battery(&rig.scratch, "BAT2", Some("Device"));
+        // So are those that do not say whose they are, unless the name is ACPI's.
+        for name in ["hidpp_battery_0", "BAT", "BATX"] {
+            make_battery(&rig.scratch, name, None);
+        }
         assert_eq!(
             rig.call("battery_get_status", vec![]).await["state"]["supported"],
             json!(true)

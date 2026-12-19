@@ -23,7 +23,8 @@ use super::packets::{
     IMU_KEYS, SIDES, ctl_err, desired_filters, filter_map, imu_err, imu_values,
     parse_physical_report, parse_virtual_report, selects,
 };
-use super::{Controller, ControllerState, battery_result, read_batteries};
+use super::pads::{Pads, apply_sleep};
+use super::{Controller, ControllerState, battery_result, fresh_batteries, read_batteries};
 use crate::core::device::{Console, Device};
 use crate::core::root::Root;
 use crate::core::testing::{Scratch, env, op, run, vectors};
@@ -1007,6 +1008,53 @@ mod the_watch {
     }
 
     #[test]
+    fn looks_again_a_minute_after_a_good_start_and_soon_after_a_failed_one() {
+        run(async {
+            for (fails, expected) in [(false, vec![60]), (true, vec![5, 10, 20])] {
+                let rig = Rig::new();
+                rig.start().await;
+                rig.choose("left").await.unwrap();
+                rig.state().hw.pads[0].asleep = fails;
+                let rig = rig.restart().await;
+                assert_ne!(rig.status().await["error"] == "", fails);
+                let at = checks(&rig, 62).await;
+                assert_eq!(at[..expected.len().min(at.len())], expected, "{fails}");
+                rig.unload().await;
+            }
+        });
+    }
+
+    #[test]
+    fn waits_the_whole_minute_when_another_application_holds_the_gyro() {
+        run(async {
+            let rig = Rig::new();
+            rig.start().await;
+            rig.choose("left").await.unwrap();
+            let theirs = vec![FOREIGN.to_owned(), "Gyroscope:Center".into()];
+            rig.state().hw.filters.insert(NODE.into(), theirs);
+            let rig = rig.restart().await;
+            assert_eq!(rig.status().await["conflict"], true);
+            assert_eq!(checks(&rig, 50).await, [0; 0]);
+            rig.unload().await;
+        });
+    }
+
+    #[test]
+    fn goes_on_as_it_was_after_another_choice() {
+        run(async {
+            let rig = Rig::new();
+            rig.start().await;
+            let set = rig.call("controller_set_sleep_time", vec![json!(30)]);
+            set.await.unwrap();
+            rig.seconds(10).await;
+            rig.choose("left").await.unwrap();
+            // the sleep time was just looked at, and the choice just confirmed
+            assert_eq!(checks(&rig, 40).await, [0; 0]);
+            rig.unload().await;
+        });
+    }
+
+    #[test]
     fn forgets_a_failed_sleep_time_that_is_no_longer_wanted() {
         run(async {
             let rig = Rig::new();
@@ -1406,6 +1454,44 @@ fn the_battery_level_of_one_pad_is_enough() {
     assert_eq!(read(json!(40), Value::Null), (true, true));
     assert_eq!(read(Value::Null, json!(41)), (true, true));
     assert_eq!(read(Value::Null, Value::Null), (false, false));
+}
+
+#[test]
+fn a_bypass_changes_only_from_the_value_it_was_planned_for() {
+    let rig = Rig::new();
+    let (hw, op) = (FakeHw(rig.state.clone()), rig.op());
+    let pads = Pads::open(&hw, &op, Console::Go2).unwrap();
+    // One late reply is not another value.
+    rig.state().hw.pads[0].stale = ["true".to_owned()].into();
+    pads.change("left", false, true).unwrap();
+    assert_eq!(rig.writes(), ["left=true"]);
+    // Somebody else was faster.
+    let text = "IMU bypass changed before the operation; no setting was written.";
+    let refused = pads.change("left", false, true).unwrap_err();
+    assert_eq!(refused.message(), text);
+    assert!(rig.writes().is_empty());
+}
+
+#[test]
+fn a_sleep_time_is_a_plain_number_of_three_digits_at_most() {
+    for reply in ["+45", "0045", "45x"] {
+        let rig = Rig::new();
+        for pad in &mut rig.state().hw.pads {
+            pad.stale = [reply, reply].map(str::to_owned).into();
+        }
+        let hw = FakeHw(rig.state.clone());
+        assert!(apply_sleep(&hw, &rig.op(), Console::Go2, 45).unwrap());
+        let written = ["left sleep=45", "right sleep=45"];
+        assert_eq!(rig.writes(), written, "{reply}");
+    }
+}
+
+#[test]
+fn a_firmware_update_is_told_when_there_is_no_controller() {
+    let batteries = fresh_batteries(&env(&Scratch::go2()), Console::Go2);
+    assert_eq!(batteries["available"], false);
+    let text = "The supported Legion Go controller is unavailable.";
+    assert_eq!(batteries["reason"], text);
 }
 
 #[test]

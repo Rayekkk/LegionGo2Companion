@@ -131,6 +131,21 @@ fn a_change_is_written_only_when_the_pad_does_not_have_it_and_a_reset_always() {
     });
 }
 
+#[test]
+fn a_reset_says_whether_the_pad_is_away_or_refuses() {
+    run(async {
+        let rig = Rig::go2().started().await;
+        rig.hw.lock().unwrap().drop_writes = true;
+        rig.set_attr("rumble_intensity", "off");
+        let answer = rig.call("vibe_reset_to_default", vec![]).await;
+        assert_eq!(answer["error"], json!(NOT_CONFIRMED));
+        rig.hw.lock().unwrap().dev_dir = None;
+        let answer = rig.call("vibe_reset_to_default", vec![]).await;
+        assert_eq!(answer["error"], json!(NOT_CONNECTED));
+        rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+    });
+}
+
 /// Another page's change must not reach the profile that became active meanwhile.
 #[test]
 fn a_change_meant_for_another_game_or_profile_is_refused() {
@@ -292,11 +307,14 @@ fn a_go_s_remembers_each_setting_changed_here() {
             let heads = sent.iter().map(|frame| [frame[0], frame[1], frame[2]]);
             heads.collect::<Vec<_>>()
         };
+        let configured = async || rig.call("vibe_get_settings", vec![]).await["configured"].clone();
+        assert_eq!(configured().await, json!(false));
         rig.call("vibe_set_intensity", vec![json!(3)]).await;
         assert_eq!(frames(), [[8, 1, 3]]);
         let off = vec![json!(false)];
         rig.call("vibe_set_touchpad_enabled", off).await;
         assert_eq!(frames(), [[8, 1, 3], [8, 3, 0]]);
+        assert_eq!(configured().await, json!(true));
         let again = Vibration::with_hw(rig.module.hw.clone()).worker();
         assert!(again.apply_active(&rig.op(Kind::Start).0, None).unwrap().0);
         assert_eq!(frames(), [[8, 1, 3], [8, 3, 0]]);

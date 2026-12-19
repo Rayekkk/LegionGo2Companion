@@ -300,6 +300,53 @@ fn pure_functions_and_evdev_structs_match_2_5_0_vectors() {
     );
 }
 
+#[cfg(unix)] // the name of the rings has colons
+#[test]
+fn a_go_s_needs_its_driver_and_its_rings() {
+    run(async {
+        for (driver, rings) in [(false, false), (true, false), (false, true), (true, true)] {
+            let rig = Rig::go_s();
+            if driver {
+                rig._scratch.write(&format!("{GO_S_DRIVERS_REL}/bind"), "");
+            }
+            if rings {
+                rig._scratch.write(GO_S_LED_REL, "");
+            }
+            let device = Device::detect(&rig.env.root);
+            let applies = rig.module.applicable(&rig.env, &device).await.unwrap();
+            assert_eq!(applies, driver && rings, "driver {driver}, rings {rings}");
+        }
+    });
+}
+
+#[test]
+fn the_page_is_told_whether_the_module_is_ready() {
+    run(async {
+        let rig = Rig::go2();
+        rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+        let ready = rig.call("vibe_is_ready", vec![]).await;
+        assert_eq!(ready, json!({"ready": true, "error": ""}));
+        rig.module.worker().lock().setup_error = Some("Not saved.".into());
+        let ready = rig.call("vibe_is_ready", vec![]).await;
+        assert_eq!(ready, json!({"ready": false, "error": "Not saved."}));
+        rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+    });
+}
+
+#[test]
+fn a_pad_that_went_away_takes_only_its_own_values_along() {
+    let mut inner = Inner::new();
+    let [gone, here] = ["/sys/one", "/sys/two"].map(PathBuf::from);
+    for pad in [&gone, &here] {
+        let key = (pad.clone(), "rumble_intensity".to_owned());
+        inner.attr_cache.insert(key, "low".into());
+    }
+    inner.device_path = Some(gone);
+    inner.forget_device();
+    let left: Vec<&PathBuf> = inner.attr_cache.keys().map(|(pad, _)| pad).collect();
+    assert_eq!(left, [&here]);
+}
+
 #[test]
 fn heartbeat_without_app_or_profile_change_never_writes_even_when_unconfirmed() {
     run(async {

@@ -61,48 +61,78 @@ impl PacketReader for Strict {
     }
 }
 
+/// Gives nothing although something is there, as after another reader took it.
+struct Taken(HidrawReader);
+
+impl PacketReader for Taken {
+    fn read_packet(&mut self, _timeout: Duration) -> Result<Option<Vec<u8>>, Error> {
+        Ok(None)
+    }
+
+    fn borrowed_fd(&self) -> Option<BorrowedFd<'_>> {
+        self.0.borrowed_fd()
+    }
+}
+
+const OF_PAD: [u8; 3] = [0x04, 0x3c, 0x74];
+const OF_STEAM: [u8; 4] = [0x01, 0x00, 0x09, 0x40];
+
+/// One report that begins like this.
+fn send(stream: &mut File, head: &[u8]) {
+    let mut packet = [0; 64];
+    packet[..head.len()].copy_from_slice(head);
+    stream.write_all(&packet).unwrap();
+}
+
+/// A controller test over the two readers: of the pad and of Steam's virtual one.
+async fn test_of(pad: Box<dyn PacketReader>, steam: Box<dyn PacketReader>) -> (Rig, Vec<Value>) {
+    let rig = Rig::new();
+    rig.start().await;
+    {
+        let mut state = rig.state();
+        let mut record = state.physical.clone().unwrap();
+        record.path = "/dev/hidraw1".into();
+        state.virtual_pad = Some(record);
+        state.streams.insert("/dev/hidraw0".into(), pad);
+        state.streams.insert("/dev/hidraw1".into(), steam);
+    }
+    let start = rig.call("controller_start_diagnostics", vec![]);
+    let token = vec![start.await.unwrap()["token"].clone()];
+    (rig, token)
+}
+
+/// The test reads in a thread of its own: its answer once so many reports came.
+async fn wait_for(rig: &Rig, token: &[Value], reports: [u64; 2]) -> Value {
+    let began = std::time::Instant::now();
+    loop {
+        let test = rig.call("controller_get_diagnostics", token.to_vec());
+        let test = test.await.unwrap();
+        if ["physical", "virtual"].map(|s| test[s]["reports"].as_u64().unwrap()) == reports {
+            return test;
+        }
+        assert!(began.elapsed() < Duration::from_secs(30), "{test}");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 #[test]
 fn a_test_reads_each_stream_when_it_has_something() {
     run(async {
-        let rig = Rig::new();
-        rig.start().await;
         let (mut physical, physical_reader) = pipe();
         let (mut steam, steam_reader) = pipe();
-        {
-            let mut state = rig.state();
-            let mut record = state.physical.clone().unwrap();
-            record.path = "/dev/hidraw1".into();
-            state.virtual_pad = Some(record);
-            for (node, reader) in [(0, physical_reader), (1, steam_reader)] {
-                let path = format!("/dev/hidraw{node}");
-                state.streams.insert(path, Box::new(Strict(reader)));
-            }
-        }
-        let start = rig.call("controller_start_diagnostics", vec![]);
-        let token = vec![start.await.unwrap()["token"].clone()];
-        // The test reads in a thread of its own.
-        let wait_for = async |reports: [u64; 2]| {
-            let began = std::time::Instant::now();
-            loop {
-                let test = rig.call("controller_get_diagnostics", token.clone());
-                let test = test.await.unwrap();
-                if ["physical", "virtual"].map(|s| test[s]["reports"].as_u64().unwrap()) == reports
-                {
-                    return;
-                }
-                assert!(began.elapsed() < Duration::from_secs(30), "{test}");
-                std::thread::sleep(Duration::from_millis(1));
-            }
-        };
-        let (mut of_pad, mut of_steam) = ([0; 64], [0; 64]);
-        of_pad[..3].copy_from_slice(&[0x04, 0x3c, 0x74]);
-        of_steam[..4].copy_from_slice(&[0x01, 0x00, 0x09, 0x40]);
-        steam.write_all(&of_steam).unwrap();
-        wait_for([0, 1]).await;
-        physical.write_all(&of_pad).unwrap();
-        wait_for([1, 1]).await;
-        steam.write_all(&of_steam).unwrap();
-        wait_for([1, 2]).await;
+        // Both at once first.
+        send(&mut physical, &OF_PAD);
+        send(&mut steam, &OF_STEAM);
+        let readers = [physical_reader, steam_reader].map(|r| Box::new(Strict(r)));
+        let [physical_reader, steam_reader] = readers;
+        let (rig, token) = test_of(physical_reader, steam_reader).await;
+        wait_for(&rig, &token, [1, 1]).await;
+        send(&mut steam, &OF_STEAM);
+        wait_for(&rig, &token, [1, 2]).await;
+        send(&mut physical, &OF_PAD);
+        wait_for(&rig, &token, [2, 2]).await;
+        send(&mut steam, &OF_STEAM);
+        wait_for(&rig, &token, [2, 3]).await;
         let stop = rig.call("controller_stop_diagnostics", token.clone());
         let test = stop.await.unwrap();
         assert_eq!(test["reason"], "stopped");
@@ -111,6 +141,64 @@ fn a_test_reads_each_stream_when_it_has_something() {
             assert_eq!(test[stream]["invalid_reports"], 0, "{stream}");
         }
         rig.unload().await;
+        let complete = rig.env.diag.find("diagnostics_complete").unwrap();
+        assert_eq!(complete["context"]["count"], 5);
+    });
+}
+
+#[test]
+fn a_stream_that_gives_nothing_or_ends_does_not_touch_the_other() {
+    run(async {
+        for ends in [false, true] {
+            let (mut physical, reader) = pipe();
+            send(&mut physical, &OF_PAD);
+            let pad: Box<dyn PacketReader> = match ends {
+                true => Box::new(pipe().1),
+                false => Box::new(Taken(reader)),
+            };
+            let (mut steam, steam_reader) = pipe();
+            let (rig, token) = test_of(pad, Box::new(Strict(steam_reader))).await;
+            if ends {
+                let began = std::time::Instant::now();
+                while rig.env.diag.find("diagnostics_stream").is_none() {
+                    assert!(began.elapsed() < Duration::from_secs(30));
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+            for count in 1..=3 {
+                send(&mut steam, &OF_STEAM);
+                let test = wait_for(&rig, &token, [0, count]).await;
+                assert_eq!(test["virtual"]["error"], "", "ends: {ends}");
+            }
+            rig.unload().await;
+        }
+    });
+}
+
+#[test]
+fn a_stream_that_cannot_be_opened_says_so_for_itself_only() {
+    run(async {
+        for (shut, failed, other) in [
+            ("/dev/hidraw0", "physical", "virtual"),
+            ("/dev/hidraw1", "virtual", "physical"),
+        ] {
+            let rig = Rig::new();
+            rig.start().await;
+            {
+                let mut state = rig.state();
+                let mut record = state.physical.clone().unwrap();
+                record.path = "/dev/hidraw1".into();
+                state.virtual_pad = Some(record);
+                state.shut = Some(shut);
+            }
+            let start = rig.call("controller_start_diagnostics", vec![]);
+            let token = vec![start.await.unwrap()["token"].clone()];
+            let test = rig.call("controller_stop_diagnostics", token).await;
+            let test = test.unwrap();
+            assert_eq!(test[failed]["error"], "Permission denied");
+            assert_eq!(test[other]["error"], "");
+            rig.unload().await;
+        }
     });
 }
 
@@ -149,6 +237,27 @@ fn a_node_that_nobody_writes_to_is_refused_at_once() {
     let text = "The controller device node changed.";
     let answer = answer.recv_timeout(Duration::from_secs(30));
     assert_eq!(answer.as_deref(), Ok(text));
+}
+
+#[test]
+fn only_a_numbered_node_of_the_receiver_seen_now_is_opened() {
+    let (rig, record) = numbered("0:0");
+    // No device has that number, and neither has a file.
+    rig.scratch.write("dev/hidraw0", "");
+    let root = rig.scratch.root();
+    let open = |change: &dyn Fn(&mut HidRecord)| {
+        let mut record = record.clone();
+        change(&mut record);
+        let read = RealHw.sample_battery(&root, Console::Go2, &record, Duration::ZERO);
+        read.unwrap_err().message().to_owned()
+    };
+    for path in ["/dev/hidraw", "/dev/hidrawx", "/dev/null"] {
+        let text = "The controller identity could not be verified.";
+        assert_eq!(open(&|record| record.path = path.into()), text, "{path}");
+    }
+    let text = "The controller changed before the test started.";
+    assert_eq!(open(&|record| record.identity.push('x')), text);
+    assert_eq!(open(&|_| {}), "The controller device node changed.");
 }
 
 #[test]
