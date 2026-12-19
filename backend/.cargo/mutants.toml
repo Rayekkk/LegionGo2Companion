@@ -1,0 +1,6 @@
+# A mutant that makes a parser's loop endless fills the machine's memory, and GitHub then stops the machine with the
+# results of its whole part. With 4 GiB at most its test fails instead; the tests need less than 100 MB.
+additional_cargo_args = [
+    "--config",
+    "target.'cfg(target_os = \"linux\")'.runner = ['prlimit', '--as=4294967296']",
+]
