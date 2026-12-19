@@ -856,6 +856,16 @@ fn the_copy_of_2_3_0_moves_out_of_the_settings_folder() {
     assert!(!old.exists());
 }
 
+/// Otherwise the watcher would forget the path of a patched EDID.
+#[test]
+fn only_xprops_not_found_says_that_the_path_is_gone() {
+    let read = |rest: &str| parse_prop_line(&format!("{ATOM_EDID_PATH}{rest}"));
+    assert_eq!(read(":  not found."), Some((ATOM_EDID_PATH, None)));
+    for other in [":  no such atom on any window.", "_OLD:  not found.", ""] {
+        assert_eq!(read(other), None, "{other:?}");
+    }
+}
+
 #[test]
 fn the_display_with_gamescopes_control_atom_wins() {
     let rig = Rig::new();
@@ -869,9 +879,13 @@ fn the_display_with_gamescopes_control_atom_wins() {
     rig.hw().roots = vec![(":0", "GAMESCOPE_A(CARDINAL) = 1\n"), (":2", many)];
     assert!(worker.pick_display(&rig.env));
     assert_eq!(worker.lock().display, ":2");
+    // of two alike the first one, so that it does not change from look to look
+    rig.hw().roots = vec![(":0", control), (":1", control)];
+    assert!(worker.pick_display(&rig.env));
+    assert_eq!(worker.lock().display, ":0");
     rig.hw().roots = vec![(":0", none)];
     assert!(!worker.pick_display(&rig.env));
-    assert_eq!(worker.lock().display, ":2");
+    assert_eq!(worker.lock().display, ":0");
 }
 
 #[test]
