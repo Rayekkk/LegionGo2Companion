@@ -57,6 +57,8 @@ pub(crate) const AC_ROUNDS: [Duration; 4] = [
 ];
 const AC_ROUNDS_TIME: Duration = Duration::from_secs(11);
 const DRIFT_ATTEMPTS: u32 = 3;
+/// How long the mode has to stay ours after a try before a loss of it counts as a new one.
+const MODE_HELD: Duration = Duration::from_secs(60);
 /// No game has this id: the next pass applies whatever is wanted.
 const NOT_APPLIED: &str = "\0";
 
@@ -118,6 +120,8 @@ struct Drift {
     attempts: u32,
     profile_lost: bool,
     live: Option<(f64, f64)>,
+    /// The last try without a readable table.
+    tried_at: Option<Duration>,
 }
 
 impl Inner {
@@ -937,7 +941,7 @@ impl Control {
             Some(now) => now,
             None => match triple(&self.read_limits(op)?) {
                 Some(now) => now,
-                None => return Ok(()),
+                None => return self.keep_unread(op, state, want),
             },
         };
         let want_w = watts(want);
@@ -984,6 +988,47 @@ impl Control {
             drift.attempts += 1;
             drift.attempts
         };
+        self.apply_again(op, state, want, attempt)?;
+        Ok(())
+    }
+
+    /// [`Control::keep`] for Extras whose table RyzenAdj cannot read: only the mode tells that they are gone, because
+    /// a mode of the firmware brings its own limits. In "custom" nothing is written, unless the last try failed.
+    fn keep_unread(&self, op: &Op, state: &Object, want: Mw) -> Result<(), Error> {
+        // without the attributes the plugin never took the mode
+        if self.inner().source != "ryzenadj" || self.live(op)?.live.is_none() {
+            return Ok(());
+        }
+        let mode = self.hw(op).profile()?;
+        let lost = mode.is_some_and(|mode| mode != "custom");
+        let now = op.env.clock.now();
+        let attempt = {
+            let drift = &mut self.inner().drift;
+            if !lost && !drift.profile_lost {
+                if drift
+                    .tried_at
+                    .is_none_or(|at| now.saturating_sub(at) >= MODE_HELD)
+                {
+                    drift.attempts = 0;
+                }
+                return Ok(());
+            }
+            if drift.attempts >= DRIFT_ATTEMPTS {
+                drift.profile_lost = false;
+                return Ok(());
+            }
+            drift.profile_lost = true;
+            drift.tried_at = Some(now);
+            drift.attempts += 1;
+            drift.attempts
+        };
+        if self.apply_again(op, state, want, attempt)? {
+            self.inner().drift.profile_lost = false;
+        }
+        Ok(())
+    }
+
+    fn apply_again(&self, op: &Op, state: &Object, want: Mw, attempt: u32) -> Result<bool, Error> {
         let applied = self.apply(op, state, want, None, Some("drift"))?;
         if !applied.success {
             let event = op
@@ -998,7 +1043,7 @@ impl Control {
                 false => event.log(),
             }
         }
-        Ok(())
+        Ok(applied.success)
     }
 
     // ---- the user's changes ----

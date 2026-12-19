@@ -581,6 +581,109 @@ fn limits_the_attributes_hide_are_tried_three_times_for_each_cause() {
     });
 }
 
+/// RyzenAdj's table cannot be read on some processors: then only the mode tells that the limits are gone.
+const UNREADABLE: (i32, &str) = (1, "CPU Family: Strix\nUnable to read the power table");
+
+#[test]
+fn extras_lost_with_the_mode_come_back_also_without_a_readable_table() {
+    for info in [Some(UNREADABLE), None] {
+        run(async {
+            let bench = Bench::new("83N0").with_extras([35, 50, 50]);
+            bench.state().info = info;
+            let bench = bench.started().await;
+            bench.pass_after(20).await;
+            bench.wrote();
+            for _ in 0..3 {
+                bench.pass_after(20).await;
+            }
+            assert_eq!(bench.wrote(), [""; 0], "still in custom: {info:?}");
+            bench
+                .machine
+                .put(&format!("{PROFILE}/profile"), "performance");
+            let now = bench.env.clock.now();
+            bench.state().wmi_written = now; // a new mode brings the firmware's own limits
+            bench.pass_after(20).await;
+            assert_eq!(bench.mode(), "custom", "{info:?}");
+            assert_eq!(bench.machine.smu(), [35.0, 50.0, 50.0], "{info:?}");
+            bench.wrote();
+            bench.pass_after(20).await;
+            assert_eq!(bench.wrote(), [""; 0], "{info:?}");
+            bench.unload().await;
+        });
+    }
+}
+
+#[test]
+fn a_mode_someone_keeps_taking_is_taken_back_three_times() {
+    run(async {
+        let bench = Bench::new("83N0").with_extras([35, 50, 50]);
+        bench.state().info = Some(UNREADABLE);
+        let bench = bench.started().await;
+        bench.pass_after(5).await;
+        // `every`: after how many passes the other program takes the mode again
+        let tries = async |every: usize| {
+            let mut tries = 0;
+            for pass in 0..12 {
+                if pass % every == 0 {
+                    bench
+                        .machine
+                        .put(&format!("{PROFILE}/profile"), "performance");
+                }
+                bench.wrote();
+                bench.pass_after(5).await;
+                tries += usize::from(!bench.wrote().is_empty());
+            }
+            tries
+        };
+        assert_eq!(tries(1).await, 3);
+        // "custom" for over a minute: the next loss gets all three, also when some passes see "custom" in between
+        bench.machine.put(&format!("{PROFILE}/profile"), "custom");
+        bench.pass_after(61).await;
+        assert_eq!(tries(2).await, 3);
+        bench.unload().await;
+    });
+}
+
+#[test]
+fn extras_ryzenadj_could_not_bring_back_are_tried_three_times() {
+    run(async {
+        let bench = Bench::new("83N0").with_extras([35, 50, 50]);
+        bench.state().info = Some(UNREADABLE);
+        let bench = bench.started().await;
+        bench.pass_after(5).await;
+        bench.state().smu_code = 1;
+        bench
+            .machine
+            .put(&format!("{PROFILE}/profile"), "performance");
+        bench.wrote();
+        for _ in 0..30 {
+            bench.pass_after(5).await;
+        }
+        let wrote = bench.wrote();
+        let runs = wrote.iter().filter(|write| write.starts_with("ryzenadj"));
+        assert_eq!(runs.count(), 3, "{wrote:?}");
+        bench.unload().await;
+    });
+}
+
+#[test]
+fn a_mode_the_plugin_never_took_is_not_lost() {
+    run(async {
+        let bench = Bench::new("83N0").with_extras([35, 50, 50]);
+        std::fs::remove_dir_all(bench.root.0.join(WMI)).unwrap();
+        bench.state().info = Some(UNREADABLE);
+        let bench = bench.started().await;
+        bench.pass_after(5).await;
+        assert!(bench.wrote().iter().any(|w| w.starts_with("ryzenadj")));
+        assert_eq!(bench.mode(), "balanced");
+        for _ in 0..3 {
+            bench.pass_after(20).await;
+        }
+        assert_eq!(bench.wrote(), [""; 0]);
+        bench.unload().await;
+    });
+}
+
 // ---- wake, panel ----
 
 #[test]

@@ -25,6 +25,7 @@ All notable changes to Legion Go 2 Companion, newest first.
 **TDP**
 - One CPU core that is off no longer disables CPU Boost and EPP, and Extras notices when the firmware lowers the boost
   limits.
+- Extras limits come back after Steam or another program changes the power mode, also when RyzenAdj cannot read them.
 - On the Go S saved limits are no longer lowered when the firmware allows less for a while.
 
 **WiFi**
