@@ -1,0 +1,14 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema-jsonc.json",
+  "ignoreDependencies": [
+    "react", // comes with @decky/ui
+    "@types/react-dom" // the types of @decky/ui import it and do not bring it
+  ],
+  // the types of the .mjs files beside them, which knip follows instead
+  "ignore": ["desktop/native/*.d.mts"],
+  "ignoreIssues": {
+    "desktop/native/*.mjs": ["exports"], // the Desktop app's QML imports them too
+    "src/fan.tsx": ["exports"], // tests/frontend_fan.test.cjs
+    "src/tdp_state.tsx": ["exports"] // useTdpInfo: tests/frontend_edit_ordering.test.cjs
+  }
+}

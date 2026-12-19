@@ -28,7 +28,7 @@ export function streamText(stream) {
 }
 export const SLEEP_TITLE = "Controller sleep";
 export const SLEEP_LABEL = "Turn off after";
-export const SLEEP_NOTE = "Turns the detached controllers off after this long without use.";
+const SLEEP_NOTE = "Turns the detached controllers off after this long without use.";
 export const SLEEP_DEFAULT = "Controller default";
 const SLEEP_MINUTES = [0, 5, 10, 15, 30, 45, 60];
 export const sleepText = minutes => minutes === 0 ? "Never" : `${minutes} min`;

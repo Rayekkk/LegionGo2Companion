@@ -10,12 +10,12 @@ import { type RunningGame, reapply, setActiveApp } from "./tdp_api";
 // ── Running app watcher ────────────────────────────────────────────────────────
 
 export type GameListener = (game: RunningGame | null) => void;
-export const asGame = (app: RunningApp | null): RunningGame | null =>
+const asGame = (app: RunningApp | null): RunningGame | null =>
   app ? { appId: String(app.appid), name: app.display_name ?? String(app.appid) } : null;
 
 // The backend trusts a frontend-reported appid for 12 seconds. Refresh at half
 // that, so one dropped call is not enough to make it fall back to the /proc scan.
-export const PUSH_INTERVAL_MS = 6000;
+const PUSH_INTERVAL_MS = 6000;
 
 /**
  * Tracks the foreground game and tells the backend about it, so the backend's

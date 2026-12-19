@@ -71,14 +71,14 @@ const change = <A extends unknown[]>(call: (...args: A) => Promise<ChangeResult>
 
 export const isReady = rpc<[], ReadyState>("vibe_is_ready");
 export const getSettings = rpc<[], SettingsResponse>("vibe_get_settings");
-export const setActiveApp = rpc<[string], SettingsResponse & { changed: boolean }>("vibe_set_active_app");
+const setActiveApp = rpc<[string], SettingsResponse & { changed: boolean }>("vibe_set_active_app");
 
 export const setIntensity = change(callable<[number, string, string], ChangeResult>("vibe_set_intensity"));
 export const setRumbleMode = change(callable<[number, string, string], ChangeResult>("vibe_set_rumble_mode"));
 export const setTouchpadIntensity = change(callable<[number, string, string], ChangeResult>("vibe_set_touchpad_intensity"));
 export const setTouchpadEnabled = change(callable<[boolean, string, string], ChangeResult>("vibe_set_touchpad_enabled"));
 export const resetToDefault = change(callable<[string, string], ChangeResult>("vibe_reset_to_default"));
-export const reapply = change(callable<[], ChangeResult>("vibe_reapply"));
+const reapply = change(callable<[], ChangeResult>("vibe_reapply"));
 
 export const setProfileOverwrite = change(callable<[string, boolean, string], ChangeResult>("vibe_set_profile_overwrite"));
 

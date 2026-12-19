@@ -17,7 +17,6 @@ export function streamText(stream: { received: boolean; reports: number; rate_hz
 export function reportingText(status?: Status | null): string;
 export const SLEEP_TITLE: string;
 export const SLEEP_LABEL: string;
-export const SLEEP_NOTE: string;
 export const SLEEP_DEFAULT: string;
 export function sleepText(minutes: number): string;
 export function sleepShown(status?: Status | null): boolean;
