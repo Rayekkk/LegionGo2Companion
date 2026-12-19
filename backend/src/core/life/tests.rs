@@ -4,6 +4,7 @@
 mod races;
 mod random;
 mod settles;
+mod shuffled;
 
 use super::stop::STOP_LIMIT;
 use super::*;
