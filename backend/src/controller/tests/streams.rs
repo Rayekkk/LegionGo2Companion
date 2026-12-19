@@ -133,6 +133,10 @@ fn a_test_reads_each_stream_when_it_has_something() {
         wait_for(&rig, &token, [2, 2]).await;
         send(&mut steam, &OF_STEAM);
         wait_for(&rig, &token, [2, 3]).await;
+        rig.env.clock.advance(Duration::from_secs(1));
+        let test = wait_for(&rig, &token, [2, 3]).await;
+        assert_eq!(test["physical"]["rate_hz"], 2.0);
+        assert_eq!(test["virtual"]["rate_hz"], 3.0);
         let stop = rig.call("controller_stop_diagnostics", token.clone());
         let test = stop.await.unwrap();
         assert_eq!(test["reason"], "stopped");

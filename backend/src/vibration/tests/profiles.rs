@@ -320,3 +320,22 @@ fn a_go_s_remembers_each_setting_changed_here() {
         assert_eq!(frames(), [[8, 1, 3], [8, 3, 0]]);
     });
 }
+
+/// Also while the pad is away: it gets the defaults when it comes back.
+#[test]
+fn a_reset_of_a_go_s_is_remembered_too() {
+    run(async {
+        for away in [false, true] {
+            let rig = Rig::go_s();
+            let dir = rig.hw.lock().unwrap().go_s_dir.take();
+            if !away {
+                rig.hw.lock().unwrap().go_s_dir = dir;
+            }
+            let answer = rig.call("vibe_reset_to_default", vec![]).await;
+            assert_eq!(answer["ok"], json!(!away), "{answer}");
+            assert_eq!(answer["state"]["configured"], json!(true), "{answer}");
+            let saved = rig.call("vibe_get_settings", vec![]).await;
+            assert_eq!(saved["configured"], json!(true), "away: {away}");
+        }
+    });
+}

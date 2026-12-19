@@ -1101,3 +1101,22 @@ fn a_link_put_in_the_attributes_place_is_not_written_through() {
     assert!(write.join().unwrap().is_err());
     assert_eq!(std::fs::read_to_string(&victim).unwrap(), "x");
 }
+
+/// The firmware took the write and chose a mode of its own.
+#[test]
+fn a_reset_that_ends_in_another_mode_is_not_reported_as_done() {
+    run(async {
+        let rig = Rig::new();
+        {
+            let mut faults = rig.faults.lock().unwrap();
+            faults.fail_detect_count = 1; // the conflict, gone with the write
+            faults.ignore_write_for = Some("Standard".into());
+        }
+        let res = rig.call("battery_reset_charging_mode", vec![]).await;
+        assert_eq!(rig.writes(), ["Standard"]);
+        assert_eq!(rig.current(), "Fast");
+        assert_eq!(res["ok"], json!(false), "{res}");
+        let text = "The battery did not confirm the Standard charging mode.";
+        assert!(res["error"].as_str().unwrap().contains(text), "{res}");
+    });
+}

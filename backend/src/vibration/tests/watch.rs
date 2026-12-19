@@ -185,3 +185,69 @@ fn a_go_s_that_got_another_profile_meanwhile_gets_the_games_again() {
         assert_eq!(strengths(), [1]);
     });
 }
+
+#[test]
+fn a_wake_ends_the_back_off_only_when_the_pad_answers() {
+    run(async {
+        for (silent, interval) in [(false, DRIFT_INTERVAL), (true, DRIFT_MAX_INTERVAL)] {
+            let rig = Rig::go2();
+            let worker = rig.module.worker();
+            worker.migrate(&rig.env).unwrap();
+            worker.lock().drift_interval = DRIFT_MAX_INTERVAL;
+            rig.hw.lock().unwrap().fail_reads = silent;
+            let (task, stop) = watch(&rig);
+            seconds(1).await;
+            rig.env.clock.sleep_until(Some(Duration::from_secs(60)));
+            seconds(20).await;
+            assert_eq!(worker.lock().drift_interval, interval, "silent: {silent}");
+            stop.request();
+            assert_eq!(task.await.unwrap().unwrap_err().name(), STOPPED);
+        }
+    });
+}
+
+#[test]
+fn a_stop_after_a_wake_is_no_failure() {
+    run(async {
+        let rig = Rig::go2();
+        rig.module.worker().migrate(&rig.env).unwrap();
+        rig.hw.lock().unwrap().fail_reads = true;
+        let (task, stop) = watch(&rig);
+        seconds(1).await;
+        rig.env.clock.sleep_until(Some(Duration::from_secs(60)));
+        let stops = stop.clone();
+        rig.hw.lock().unwrap().on_search = Some(Box::new(move || stops.request()));
+        assert_eq!(task.await.unwrap().unwrap_err().name(), STOPPED);
+        assert_eq!(rig.logged("resume_reapply"), 0);
+    });
+}
+
+#[test]
+fn events_the_kernel_says_were_lost_are_made_up_for() {
+    run(async {
+        let rig = Rig::go2().at_pad();
+        rig.hotplug(vec![Ok(Uevent::lost())]).await;
+        assert_eq!(rig.hw.lock().unwrap().attrs["rumble_intensity"], "medium");
+        assert_eq!(rig.logged("hotplug_read_failed"), 1);
+    });
+}
+
+/// The driver can still answer with the value from before: what was written then proves nothing now.
+#[test]
+fn a_pad_that_was_plugged_in_again_is_written_anew() {
+    run(async {
+        let rig = Rig::go2().at_pad();
+        rig.hotplug(vec![event("bind", PAD)]).await;
+        rig.hw.lock().unwrap().fail_reads = true;
+        rig.hotplug(vec![event("bind", PAD)]).await;
+        {
+            let mut hw = rig.hw.lock().unwrap();
+            hw.fail_reads = false;
+            hw.writes.clear();
+        }
+        let answer = rig.call("vibe_set_intensity", vec![json!(2)]).await;
+        assert_eq!(answer["ok"], json!(true), "{answer}");
+        let medium = ("rumble_intensity".to_owned(), "medium".to_owned());
+        assert!(rig.writes().contains(&medium), "{:?}", rig.writes());
+    });
+}

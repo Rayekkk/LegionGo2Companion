@@ -233,6 +233,20 @@ fn only_the_one_checked_device_is_written() {
 }
 
 #[test]
+fn a_folder_in_the_place_of_an_attribute_is_refused() {
+    let (rig, device) = plugged();
+    let device = rig.scratch.0.join(device);
+    let attribute = device.join("left_handle/imu_bypass_enabled");
+    fs::remove_file(&attribute).unwrap();
+    fs::create_dir(&attribute).unwrap();
+    let name = "left_handle/imu_bypass_enabled";
+    let text = "The IMU attribute is not a regular sysfs file.";
+    assert_eq!(RealHw.read_attr(&device, name).unwrap_err().message(), text);
+    let written = RealHw.write_attr(&device, name, "true\n");
+    assert_eq!(written.unwrap_err().message(), text);
+}
+
+#[test]
 fn a_device_node_that_changed_is_not_read() {
     let (rig, _) = plugged();
     rig.scratch.write("dev/hidraw0", "");

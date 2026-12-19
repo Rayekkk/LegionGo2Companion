@@ -38,6 +38,8 @@ pub struct State {
     pub virtual_pad: Option<HidRecord>,
     /// Another motion sensor InputPlumber reads.
     pub other_imu: bool,
+    /// What InputPlumber cannot give of our motion sensor.
+    pub lacks: Option<&'static str>,
     /// InputPlumber does not answer.
     pub down: bool,
     /// It answers, and does not do what it is told.
@@ -169,7 +171,8 @@ impl ControllerHw for FakeHw {
         Ok(match args[4] {
             "FilteredEvents" => json!(s.hw.filters),
             "GetAll" => {
-                let mut filterable = json!({ NODE: IMU_KEYS });
+                let keys = IMU_KEYS.into_iter().filter(|key| s.lacks != Some(*key));
+                let mut filterable = json!({ NODE: keys.collect::<Vec<_>>() });
                 if s.other_imu {
                     filterable[OTHER_IMU] = json!(["Gyroscope:Center"]);
                 }
@@ -314,6 +317,7 @@ impl Rig {
             }),
             virtual_pad: None,
             other_imu: false,
+            lacks: None,
             down: false,
             stubborn: false,
             mute: false,

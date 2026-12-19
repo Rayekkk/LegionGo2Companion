@@ -156,6 +156,21 @@ fn a_death_at_any_write_is_recovered_from() {
 }
 
 #[test]
+fn a_controller_without_the_whole_motion_sensor_is_not_used() {
+    run(async {
+        for key in IMU_KEYS {
+            let rig = Rig::new();
+            rig.start().await;
+            rig.state().lacks = Some(key);
+            let text = "A single supported InputPlumber controller could not be identified.";
+            assert_eq!(rig.choose("left").await.unwrap_err(), text, "{key}");
+            assert!(rig.writes().is_empty());
+            rig.unload().await;
+        }
+    });
+}
+
+#[test]
 fn a_stop_gives_everything_back_and_keeps_the_choice() {
     run(async {
         let rig = Rig::new();
@@ -1050,6 +1065,23 @@ mod the_watch {
             rig.choose("left").await.unwrap();
             // the sleep time was just looked at, and the choice just confirmed
             assert_eq!(checks(&rig, 40).await, [0; 0]);
+            rig.unload().await;
+        });
+    }
+
+    /// Every write to a sleeping pad may be felt.
+    #[test]
+    fn tries_a_failed_sleep_time_again_after_5_seconds_and_not_at_once() {
+        run(async {
+            let rig = Rig::new();
+            rig.start().await;
+            let set = |minutes: i64| rig.call("controller_set_sleep_time", vec![json!(minutes)]);
+            set(30).await.unwrap();
+            rig.seconds(7).await;
+            rig.state().hw.pads[0].asleep = true;
+            set(5).await.unwrap_err();
+            assert!(checks(&rig, 4).await.is_empty());
+            assert_eq!(checks(&rig, 5).await.len(), 1);
             rig.unload().await;
         });
     }
