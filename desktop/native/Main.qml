@@ -28,10 +28,23 @@ ApplicationWindow {
     property bool explicitQuit:false
     // An unsaved draft on the open page; a plugin update waits for it instead of restarting the app.
     readonly property bool editing:!!pageLoader.item && !!pageLoader.item.editing
+    // Every page change goes through here: an unsaved draft is dropped only after the page's own question.
+    // True when that question opened; "Cancel" keeps the page and the draft.
+    function openPage(id) {
+        if(id===page)return false;
+        if(editing)return pageLoader.item.confirmLeave(()=>{window.page=id;});
+        page=id;return false;
+    }
+    // The open page stopped applying to this console: asked once, not on every status read.
+    property bool goneAsked:false
+    function leaveGonePage() {
+        if(pageShown(page))goneAsked=false;
+        else if(!goneAsked || !editing)goneAsked=openPage("overview");
+    }
     onPageChanged:Qt.callLater(function(){scroll.contentItem.contentY=0;})
     function quitApp() { explicitQuit=true;window.close(); }
     Connections { target:appHost;function onQuitRequested(){window.quitApp();} }
-    Connections { target:bridgeModel;function onChanged(method){if(method==="get_version" && !window.pageShown(window.page))window.page="overview";if(method==="desktop_context")appHost.setContext(bridgeModel.connected && bridgeModel.age(method)<8,!!bridgeModel.state(method).gamescope);} }
+    Connections { target:bridgeModel;function onChanged(method){if(method==="get_version")window.leaveGonePage();if(method==="desktop_context")appHost.setContext(bridgeModel.connected && bridgeModel.age(method)<8,!!bridgeModel.state(method).gamescope);} }
     Connections { target:appHost;function onChanged(){if(!appHost.installed){bridgeModel.connected=false;rpc.cancelReads();}} }
     property alias backendProblem:bridgeModel.error
     palette { window:theme.background; windowText:theme.text; base:theme.input; text:theme.text;
@@ -73,14 +86,15 @@ ApplicationWindow {
                         Repeater {
                             model:window.pages
                             delegate:UiButton {
-                                id:nav
+                                id:nav; objectName:"nav_"+modelData.id
                                 required property var modelData
                                 Layout.fillWidth:true; Layout.preferredHeight:52
                                 Layout.topMargin:modelData.id==="modules"?(window.height<760?12:20):0
                                 visible:window.pageShown(modelData.id)
                                 checked:window.page===modelData.id; checkable:true
                                 Accessible.name:modelData.label
-                                onClicked:window.page=modelData.id
+                                // A click toggles the button itself; the menu keeps marking the open page.
+                                onClicked: { window.openPage(modelData.id); checked=Qt.binding(()=>window.page===nav.modelData.id); }
                                 onActiveFocusChanged: {
                                     if(!activeFocus)return;
                                     const viewport=sidebarScroll.contentItem;
@@ -150,16 +164,16 @@ ApplicationWindow {
             }
         }
     }
-    Component { id:dashboard; OverviewPage { backend:bridgeModel; onNavigate:function(page) { window.page=page; } } }
-    Component { id:fan; FanPage { backend:bridgeModel;onNavigate:function(page){window.page=page;} } }
-    Component { id:module; ModulePage { backend:bridgeModel; page:window.page;onNavigate:function(page){window.page=page;} } }
+    Component { id:dashboard; OverviewPage { backend:bridgeModel; onNavigate:function(page) { window.openPage(page); } } }
+    Component { id:fan; FanPage { backend:bridgeModel;onNavigate:function(page){window.openPage(page);} } }
+    Component { id:module; ModulePage { backend:bridgeModel; page:window.page;onNavigate:function(page){window.openPage(page);} } }
     // About: Companion version and updates, then this app's own settings and diagnostics.
     Component { id:about; GridLayout { columns:width>=theme.twoColumns?2:1; columnSpacing:theme.gap; rowSpacing:theme.gap
         ModulePage { Layout.fillWidth:true; Layout.preferredWidth:1; Layout.alignment:Qt.AlignTop; backend:bridgeModel; page:"about" }
-        AppSettings { Layout.fillWidth:true; Layout.preferredWidth:1; Layout.alignment:Qt.AlignTop; host:appHost; onViewLogs:window.page="logs" }
+        AppSettings { Layout.fillWidth:true; Layout.preferredWidth:1; Layout.alignment:Qt.AlignTop; host:appHost; onViewLogs:window.openPage("logs") }
     } }
     Component { id:logBrowser; ColumnLayout { spacing:12
-        UiButton { objectName:"logsBack"; text:"‹ About"; onClicked:window.page="about" }
+        UiButton { objectName:"logsBack"; text:"‹ About"; onClicked:window.openPage("about") }
         LogsPage { Layout.fillWidth:true; viewer:logViewer; backend:bridgeModel }
     } }
     Connections { target:bridgeModel;function onConnectedChanged(){if(!bridgeModel.connected)appHost.inspectService();} }

@@ -167,8 +167,8 @@ it has run for a minute and the temperature is 5 °C below where it started, so 
 switching on and off.
 
 **Speed edit step** starts at 100 RPM. **Discard changes** returns to the saved curve. Unsaved
-drafts are kept while you switch curves or open the full-screen editor; save them before
-leaving the page. Saving while Fan Control is off does not start it; when it is on, saving the
+drafts are kept while you switch curves or open the full-screen editor; leaving the
+page asks before it drops them. Saving while Fan Control is off does not start it; when it is on, saving the
 active curve updates the fan at once. Templates are Companion's starting points, not Lenovo
 firmware profiles.
 

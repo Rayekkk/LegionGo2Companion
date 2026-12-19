@@ -63,6 +63,7 @@ All notable changes to Legion Go 2 Companion, newest first.
 
 **Desktop app**
 - An open window waits for the new version during an update instead of closing with unsaved changes.
+- Opening another page with an unsaved fan curve or Custom limits not applied first asks **Discard changes?**.
 - The full-screen fan curve editor asks about unsaved changes in its own window and says why a curve was not saved.
 - An error message goes away with **Try again** or on another page.
 - Overview no longer shows battery protection as off when its state is not known.

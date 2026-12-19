@@ -51,9 +51,19 @@ ColumnLayout {
         revision=Number(settings.revision ?? -1);
     }
     function switchScope(value) {
-        if(dirty) { pendingScope=value; discardDialog.open(); } else { scope=value; load(); }
+        const go=()=>{ scope=value; load(); };
+        if(dirty)askDiscard("Discard unsaved changes?","Your changes to this curve haven't been applied.",false,go); else go();
     }
-    property string pendingScope:"global"
+    property var pendingAction:null
+    function askDiscard(title,text,danger,action) {
+        pendingAction=action; discardDialog.title=title; discardDialog.text=text; discardDialog.danger=danger; discardDialog.open();
+    }
+    // Leaving the page with a draft, with the texts of the Decky panel. False while another question is open.
+    function confirmLeave(action) {
+        if(discardDialog.visible)return false;
+        askDiscard("Discard changes?","Your unsaved curve changes are lost. The saved curves stay.",true,action);
+        return true;
+    }
     function scopeIndex() { return scopes.findIndex(s=>s.id===scope); }
     readonly property string draftNotice:!dirty?"":[
         Number(settings.revision)!==revision?"Settings changed in Decky or another window. Your draft is preserved; reload before saving.":"",
@@ -184,9 +194,8 @@ ColumnLayout {
             note:"Each Companion TDP preset can have its own curve (not Steam's Performance setting). Others use the global curve."
             onEdited:function(value) { backend.mutate("fan_save_assignment_mode",[value,Number(settings.revision)]); } }
     }
-    UiConfirm { id:discardDialog; objectName:"fanDiscardDialog"; parent:fullscreen.visible?fullscreen.contentItem:panel
-        title:"Discard unsaved changes?"; text:"Your changes to this curve haven't been applied."; okText:"Discard"
-        onAccepted: { panel.dirty=false; panel.scope=panel.pendingScope; panel.load(); } }
+    UiConfirm { id:discardDialog; objectName:"fanDiscardDialog"; parent:fullscreen.visible?fullscreen.contentItem:panel; okText:"Discard"
+        onAccepted: { panel.dirty=false; panel.pendingAction(); } }
     ApplicationWindow {
         objectName:"fanFullscreen"
         id:fullscreen; title:"Fan curve editor"; width:1120; height:780; minimumWidth:800; minimumHeight:600; color:theme.background

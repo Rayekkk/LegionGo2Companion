@@ -178,6 +178,13 @@ RowLayout {
             else backend.error="The running game changed. Choose again for this game.";
         });
     }
+    // Leaving the page with a draft, with the texts of the Decky panel. False while another question is open.
+    function confirmLeave(action) {
+        if(dialog.visible)return false;
+        confirm("",[],"Your Custom limit changes haven't been applied and are lost. The applied limits stay.","Discard changes?","Discard",true);
+        pendingAction=()=>{ powerDirty=false; action(); };
+        return true;
+    }
     function acArgs(separate) {
         const profile=gameProfile(),ac=profile.ac_profile || {},base=profile.profile || {};
         return [app(),Math.round(Number(ac.spl ?? base.spl)),Math.round(Number(ac.sppt ?? base.sppt)),Math.round(Number(ac.fppt ?? base.fppt)),separate,"",stored()];
