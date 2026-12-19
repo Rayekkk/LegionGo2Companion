@@ -8,12 +8,13 @@ use std::time::Duration;
 use dk::{Value, json};
 
 use super::super::hw::Net;
-use super::fake::{HOME, LOW, OTHER, Profile, Rig, World};
+use super::fake::{FIVE, HOME, LOW, OTHER, Profile, Rig, Seen, World};
 
 const OFF: &str = "off";
 const PREFER: &str = "five_six_no_24";
 const STRICT: &str = "five_six_only";
 const SIX_ONLY: &str = "six_ghz_only";
+const OFFICE: &str = "aa:bb:cc:00:00:99";
 
 fn choose(policy: &'static str) -> impl FnOnce(&Net) {
     move |net| drop(net.set_band_policy(&json!(policy), &json!(false)))
@@ -691,6 +692,181 @@ fn a_network_taken_meanwhile_that_does_not_come_back_is_reported() {
     assert_eq!(conflicts.len(), 1, "{conflicts:?}");
     assert!(conflicts[0].starts_with("WiFi reconnect failed"));
     assert_eq!(rig.journal().unwrap()["phase"], "rollback_failed");
+}
+
+/// A policy turned off without a connection was cut off, and the user took the office's network since. It does not come
+/// back at once when undoing the change restarts iwd.
+fn office_taken_meanwhile() -> Rig {
+    let rig = Rig::iwd().with(STRICT);
+    rig.world().profiles.push(Profile::new(OTHER, "Office"));
+    rig.world().autoconnects = None;
+    rig.world().link = None;
+    rig.killed_before("try-restart iwd", choose(OFF));
+    rig.world().ap(OFFICE).frequency = 5180;
+    rig.world().connect(OTHER, OFFICE);
+    rig.world().joining = Duration::from_secs(99);
+    rig
+}
+
+#[test]
+fn a_dropped_network_is_owed_until_it_is_back() {
+    let rig = office_taken_meanwhile();
+    for _ in 0..2 {
+        assert_eq!(rig.restarts().unwrap_err().len(), 1);
+        assert_eq!(rig.journal().unwrap()["phase"], "rollback_failed");
+    }
+    assert_eq!(rig.timer(), 1, "nor does the guard call it done");
+    rig.world().joining = Duration::from_secs(1);
+    rig.world().log.clear();
+    rig.restarts().unwrap();
+    assert_eq!(rig.world().on().map(|(uuid, _)| uuid), Some(OTHER));
+    assert_eq!(rig.ran("try-restart"), 0, "iwd was restarted already");
+    // the guard had finished turning the policy off
+    assert_eq!((rig.journal(), rig.policy()), (None, json!(OFF)));
+}
+
+/// NetworkManager already names a network it is still connecting to: that is no connection yet.
+#[test]
+fn a_network_that_is_only_connecting_does_not_end_the_recovery() {
+    let rig = Rig::iwd();
+    rig.world().profiles.push(Profile::new(OTHER, "Office"));
+    rig.world().autoconnects = None;
+    rig.killed_before("try-restart iwd", choose(PREFER));
+    rig.world().connect(OTHER, OFFICE);
+    let connecting = Box::new(|world: &mut World| {
+        let shown = format!("50 (connecting)\n{OTHER}\n");
+        world.says.push(("GENERAL.STATE,GENERAL.CON-UUID", shown));
+        world.joining = Duration::from_secs(99);
+    });
+    rig.world().before.push(("try-restart iwd", connecting));
+    for _ in 0..2 {
+        assert_eq!(rig.restarts().unwrap_err().len(), 1);
+        assert_eq!(rig.journal().unwrap()["rollback_owed_uuid"], OTHER);
+    }
+    rig.world().says.clear();
+    rig.world().joining = Duration::from_secs(1);
+    rig.restarts().unwrap();
+    assert_eq!(rig.world().on().map(|(uuid, _)| uuid), Some(OTHER));
+}
+
+/// Before the journal says that iwd was restarted, and after.
+#[test]
+fn a_network_dropped_before_the_process_died_is_brought_back() {
+    for (step, restarts) in [("try-restart iwd", 1), ("UUID,TYPE con show", 0)] {
+        let rig = office_taken_meanwhile();
+        rig.world().joining = Duration::from_secs(1);
+        rig.killed_before(step, |net| drop(net.recover()));
+        if restarts == 1 {
+            rig.world().restart_iwd();
+        }
+        assert_eq!(rig.world().on(), None);
+        rig.env.clock.advance(Duration::from_secs(20));
+        rig.world().log.clear();
+        rig.restarts().unwrap();
+        let on = rig.world().on().map(|(uuid, _)| uuid.to_owned());
+        assert_eq!(on.as_deref(), Some(OTHER), "{step}");
+        assert_eq!(rig.ran("try-restart"), restarts, "{step}");
+        assert_eq!(rig.journal(), None);
+    }
+}
+
+#[test]
+fn another_network_that_works_ends_the_wait_and_is_not_dropped() {
+    let rig = office_taken_meanwhile();
+    rig.restarts().unwrap_err();
+    rig.world().connect(HOME, FIVE);
+    rig.world().log.clear();
+    rig.restarts().unwrap();
+    assert_eq!((rig.ran("con up"), rig.ran("con down")), (0, 0));
+    assert_eq!(rig.world().on(), Some((HOME, 5180)));
+    assert_eq!(rig.journal(), None);
+
+    // also one that connects while the dropped one is waited for
+    let rig = office_taken_meanwhile();
+    rig.restarts().unwrap_err();
+    rig.world().log.clear();
+    let meanwhile = Box::new(|world: &mut World| world.connect(HOME, FIVE));
+    rig.world().before.push(("UUID,TYPE con show", meanwhile));
+    rig.restarts().unwrap();
+    assert_eq!((rig.ran("con up"), rig.ran("con down")), (0, 0));
+    assert_eq!(rig.world().on(), Some((HOME, 5180)));
+}
+
+#[test]
+fn a_dropped_network_is_not_waited_for_once_forgotten_or_on_wpa_supplicant() {
+    let rig = office_taken_meanwhile();
+    rig.restarts().unwrap_err();
+    rig.world().profiles.retain(|profile| profile.uuid != OTHER);
+    rig.restarts().unwrap();
+    assert_eq!(rig.journal(), None);
+
+    let rig = office_taken_meanwhile();
+    rig.restarts().unwrap_err();
+    rig.world().backend = "wpa_supplicant";
+    rig.world().log.clear();
+    rig.restarts().unwrap();
+    assert_eq!((rig.ran("con up"), rig.ran("try-restart")), (0, 0));
+    assert_eq!(rig.journal(), None);
+
+    // which of the two it is cannot be told: nothing is forced and nothing is called done
+    let rig = office_taken_meanwhile();
+    rig.restarts().unwrap_err();
+    rig.world().backend = "unknown";
+    rig.world().log.clear();
+    rig.restarts().unwrap_err();
+    assert_eq!(rig.ran("con up"), 0);
+}
+
+/// The user's network comes first, then the one the operation had dropped; one of them is enough.
+#[test]
+fn the_users_network_is_tried_before_the_operations_own() {
+    let taken = || {
+        let rig = Rig::iwd();
+        rig.world().profiles.push(Profile::new(OTHER, "Office"));
+        rig.world().autoconnects = None;
+        rig.killed_before("try-restart iwd", choose(PREFER));
+        rig.world().connect(OTHER, OFFICE);
+        rig.world().joining = Duration::from_secs(99);
+        rig.restarts().unwrap_err();
+        rig.world().joining = Duration::from_secs(1);
+        rig
+    };
+    let rig = taken();
+    rig.restarts().unwrap();
+    assert_eq!(rig.world().on().map(|(uuid, _)| uuid), Some(OTHER));
+    assert_eq!(rig.journal(), None);
+
+    let rig = taken();
+    rig.world().ap(OFFICE).seen = Seen::Never;
+    rig.restarts().unwrap();
+    assert_eq!(rig.world().on().map(|(uuid, _)| uuid), Some(HOME));
+    assert_eq!(rig.journal(), None);
+}
+
+/// "Only 5/6 GHz" was put back and can be what keeps the dropped network away.
+#[test]
+fn a_dropped_network_does_not_keep_a_policy_from_being_turned_off() {
+    let rig = office_taken_meanwhile();
+    rig.world().ap(OFFICE).frequency = 2437;
+    rig.world().joining = Duration::from_secs(1);
+    rig.restarts().unwrap_err();
+    assert!(rig.net().only_connection_left());
+    assert_eq!(rig.set(PREFER)["error"], "band_policy_recovery_required");
+    let answer = rig.set(OFF);
+    assert_eq!(answer["success"], true, "{answer}");
+    assert_eq!((rig.conf(), rig.policy()), (None, json!(OFF)));
+    rig.assert_closed();
+}
+
+/// Cut off as well, that still owes the network.
+#[test]
+fn a_policy_turned_off_meanwhile_still_owes_the_network() {
+    let rig = office_taken_meanwhile();
+    rig.restarts().unwrap_err();
+    rig.killed_before("try-restart iwd", choose(OFF));
+    rig.world().joining = Duration::from_secs(1);
+    rig.restarts().unwrap();
+    assert_eq!(rig.world().on().map(|(uuid, _)| uuid), Some(OTHER));
 }
 
 /// NetworkManager can say "connected" while the radio has no link.

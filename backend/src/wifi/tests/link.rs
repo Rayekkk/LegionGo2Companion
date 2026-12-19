@@ -77,7 +77,7 @@ fn saved_networks_are_checked_up_to_a_limit() {
 /// Reconnect; the result and how long it took.
 fn reconnect(rig: &Rig, cycle: bool) -> (Result<(), String>, Duration) {
     let began = rig.env.clock.now();
-    let result = rig.net().reconnect(HOME, cycle, ACTIVATION, None);
+    let result = rig.net().reconnect(HOME, cycle, ACTIVATION, None, false);
     let result = result.map_err(|error| error.message().to_owned());
     (result, rig.env.clock.now() - began)
 }

@@ -473,7 +473,7 @@ impl Net {
                 "The native WiFi backend changed before automatic reconnection",
             ));
         }
-        self.reconnect(uuid, true, AUTOMATIC_ACTIVATION, Some(iface))?;
+        self.reconnect(uuid, true, AUTOMATIC_ACTIVATION, Some(iface), false)?;
         let after = self.high_band_link(iface);
         match after.filter(|after| after.episode.same_profile(&link.episode)) {
             Some(after) => {

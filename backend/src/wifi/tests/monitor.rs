@@ -390,3 +390,27 @@ fn it_goes_on_after_a_failed_look_and_ends_with_the_stop() {
     assert_eq!(rig.world().on(), Some((HOME, 5180)));
     rig.assert_closed();
 }
+
+/// The change is undone, so the module starts; the network it dropped is waited for here.
+#[test]
+fn a_network_an_undone_change_dropped_is_waited_for() {
+    let (rig, _) = on_low();
+    rig.world().profiles.push(Profile::new(OTHER, "Office"));
+    rig.world().autoconnects = None;
+    rig.world().connect(HOME, LOW); // nothing connects by itself any more
+    rig.world().link = None;
+    rig.killed_before("try-restart iwd", |net: &Net| {
+        drop(net.set_band_policy(&json!("off"), &json!(false)));
+    });
+    rig.world().connect(OTHER, "aa:bb:cc:00:00:99");
+    rig.world().joining = Duration::from_secs(99);
+    rig.restarts().unwrap_err();
+    assert!(rig.net().only_connection_left());
+    let mut watch = Watch::new(&rig.net());
+    looks(&rig, &mut watch, 2);
+    assert!(rig.journal().is_some(), "still offline");
+    rig.world().connect(OTHER, "aa:bb:cc:00:00:99");
+    looks(&rig, &mut watch, 1);
+    assert_eq!(rig.journal(), None);
+    assert_eq!(rig.world().on().map(|(uuid, _)| uuid), Some(OTHER));
+}

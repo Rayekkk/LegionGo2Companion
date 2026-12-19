@@ -220,6 +220,11 @@ impl Net {
         !uuid.is_empty() && self.connected_uuid(iface).as_deref() == Some(uuid)
     }
 
+    /// Whether a network works: connected, with a radio link.
+    pub(super) fn online(&self) -> bool {
+        self.connected_uuid(None).is_some() && self.link_frequency(None).is_some()
+    }
+
     fn iw_link(&self, iface: Option<&str>) -> String {
         let Some(iface) = iface.map(str::to_owned).or_else(|| self.wifi_interface()) else {
             return String::new();
@@ -502,13 +507,15 @@ impl Net {
 
     /// Wait until `uuid` is connected and has a radio link, asking NetworkManager, and iwd when that refuses, if it
     /// does not come by itself. With `cycle` it is dropped first; without, an iwd restart has just dropped it.
-    /// `activation` is the longest one attempt may take, `bound` the card it has to be. `Err` holds why it did not.
+    /// `activation` is the longest one attempt may take, `bound` the card it has to be. With `yields` another
+    /// network that works will do, and is not dropped. `Err` holds why it did not.
     pub(super) fn reconnect(
         &self,
         uuid: &str,
         cycle: bool,
         activation: Duration,
         bound: Option<&str>,
+        yields: bool,
     ) -> Result<(), Error> {
         let net = match cycle {
             true => self.finishing(),
@@ -516,7 +523,7 @@ impl Net {
         };
         let active = || net.profile_is_active(uuid, bound);
         let linked = || net.link_frequency(bound).is_some();
-        if !cycle && active() && linked() {
+        if (!cycle && active() && linked()) || (yields && net.online()) {
             return Ok(());
         }
         let on_iwd = net.current_backend() == Some("iwd");
@@ -551,6 +558,9 @@ impl Net {
                 }
                 net.wait(LOOK)?;
                 continue;
+            }
+            if yields && net.online() {
+                return Ok(());
             }
             was_down = true;
             // right after an iwd restart there is no card: an activation then would be tried on the loopback
