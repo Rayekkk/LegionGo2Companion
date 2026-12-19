@@ -18,7 +18,7 @@ use crate::diag::{FILES, Key, LOG_DIR, MAX_BYTES, MAX_RECORD, safe_text, stamp};
 pub(crate) const MAX_EVENTS: usize = 1000;
 const MAX_RESPONSE_BYTES: usize = 400 * 1024;
 const JOURNAL_LINE: usize = 16384;
-const JOURNAL_BYTES: [usize; 2] = [6 << 20, 16 << 10];
+pub(super) const JOURNAL_BYTES: [usize; 2] = [6 << 20, 16 << 10];
 const JOURNAL_LIMIT: Duration = Duration::from_secs(3);
 /// Who writes to the journal, as `legiongo2companion-<name>`.
 const SOURCES: [&str; 4] = ["backend", "fan", "firmware", "wifi"];

@@ -556,6 +556,111 @@ fn ryzenadj_runs_only_verified_with_tdp_on_and_never_holds_it_up() {
     assert!(refused.message() == "busy" && busy.calls.lock().unwrap().is_empty());
 }
 
+/// A RyzenAdj that ends like this.
+struct Ends(Option<i32>, &'static str, &'static str);
+
+impl Tools for Ends {
+    fn run(&self, _argv: &[&str], _lang: &str, _limit: Duration) -> Result<Finished, Error> {
+        Ok(Finished {
+            code: self.0,
+            stdout: self.1.into(),
+            stderr: self.2.into(),
+            ..Finished::default()
+        })
+    }
+    fn ryzenadj_verified(&self) -> bool {
+        true
+    }
+    fn ryzenadj_lock(&self) -> Option<MutexGuard<'static, ()>> {
+        Fake::default().ryzenadj_lock()
+    }
+}
+
+#[test]
+fn a_failed_ryzenadj_gives_its_reason_or_the_limits_it_printed() {
+    let root = Scratch::new();
+    let read = |tool: Ends| {
+        let mut context = context(&root, facts(), &Arc::default());
+        context.tools = Arc::new(tool);
+        collect::ryzenadj(&context)
+    };
+    const OUTPUT: &str = "CPU Family: Strix Point\n| STAPM LIMIT | 25.000 | stapm-limit |\n";
+    let lines = read(Ends(Some(1), OUTPUT, "a warning")).unwrap();
+    assert_eq!(lines, ["CPU Family: Strix Point", "STAPM LIMIT: 25.000"]);
+    for (tool, text) in [
+        (Ends(Some(1), "", " no access\n"), "no access"),
+        (Ends(Some(3), "", ""), "ryzenadj exited with 3"),
+        (Ends(None, "", ""), "ryzenadj exited with -1"),
+    ] {
+        assert_eq!(read(tool).unwrap_err().message(), text);
+    }
+}
+
+#[test]
+fn empty_values_and_errors_without_a_text_are_named() {
+    let root = console();
+    root.write("sys/class/power_supply/BAT0/status", "\n");
+    let power = collect::power(&context(&root, facts(), &Arc::default())).unwrap();
+    assert!(power.join("\n").contains(" status=(empty) "), "{power:?}");
+    assert_eq!(collect::reason(&Error::new("ValueError", "")), "ValueError");
+}
+
+/// The lines of a section.
+fn section(root: &Scratch, title: &str) -> String {
+    let (_, lines) = SECTIONS.iter().find(|(name, _)| *name == title).unwrap();
+    let context = context(root, facts(), &Arc::default());
+    lines(&context).unwrap().join("\n")
+}
+
+#[test]
+fn only_the_built_in_panel_is_reported() {
+    let root = Scratch::new();
+    let edid = bytes(&vectors("report_edid")[0]["edid"]);
+    write_bytes(&root, "sys/class/drm/card1-HDMI-A-1/edid", &edid);
+    root.write("sys/class/drm/card1-eDP-2/status", "disconnected\n");
+    let text = section(&root, "Display");
+    assert!(text.starts_with("eDP EDID: none\n"), "{text}");
+}
+
+#[test]
+fn a_hid_device_with_another_kind_of_name_is_left_out() {
+    let root = Scratch::new();
+    root.write("sys/bus/hid/devices/odd/uevent", "HID_NAME=Odd\n");
+    let text = section(&root, "Controllers and input");
+    assert!(!text.contains("odd") && !text.contains("Odd"), "{text}");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_systems_programs_and_memory_are_read_for_real() {
+    let long = Duration::from_secs(20);
+    let script = "echo $LC_ALL; echo no >&2; exit 3";
+    let done = collect::System.run(&["/bin/sh", "-c", script], "C", long);
+    let done = done.unwrap();
+    assert_eq!((done.code, done.flooded), (Some(3), false));
+    assert_eq!(
+        (&done.stdout[..], &done.stderr[..]),
+        (&b"C\n"[..], &b"no\n"[..])
+    );
+    // a file in the place of /dev/mem
+    let root = Scratch::new();
+    let memory: Vec<u8> = (0..8192u32).map(|i| (i % 251) as u8).collect();
+    write_bytes(&root, "dev/mem", &memory);
+    let read = collect::System.memory(&root.0.join("dev/mem"), 4096 + 0x300, 0xFF);
+    assert_eq!(read.unwrap(), memory[4096 + 0x300..][..0xFF]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_journal_full_of_the_longest_records_is_read_whole() {
+    let size = 1000 * crate::diag::MAX_RECORD;
+    let size = size.to_string();
+    let program = ["/usr/bin/env", "head", "-c", &size, "/dev/zero"];
+    let (long, most) = (Duration::from_secs(20), super::logs::JOURNAL_BYTES);
+    let done = super::program::run(&program, "C", long, most).unwrap();
+    assert_eq!((done.code, done.flooded), (Some(0), false));
+}
+
 #[test]
 fn what_controls_the_fan_is_named() {
     for case in vectors("report_ports") {
@@ -662,6 +767,8 @@ fn ec_memory_is_read_only_where_the_dsdt_says_and_private_fields_are_blanked() {
     let (text, reads) = read(&moved(0x1300), go1());
     let address = "ERAM: skipped: unexpected address 0x1300, outside the EC's MMIO block\n";
     assert!(reads.is_empty() && text.unwrap().starts_with(address));
+    let (text, reads) = read(&moved(0xFE0B_0F01), go1()); // up to the end of its page
+    assert!(text.is_ok() && reads == [(0xFE0B_0F01, 0xFF)]);
     let (text, reads) = read(&moved(0xFE0B_0F80), go1()); // past the end of its page
     let size = "ERAM: skipped: unexpected size 0xFF\n";
     assert!(reads.is_empty() && text.unwrap().starts_with(size));
@@ -675,6 +782,11 @@ fn ec_memory_is_read_only_where_the_dsdt_says_and_private_fields_are_blanked() {
     assert!(reads.is_empty() && text.unwrap_err().message() == "not a complete DSDT");
     let (text, reads) = read(&vec![0; (512 << 10) + 5], go1());
     assert!(reads.is_empty() && text.unwrap_err().message() == "larger than 512 KiB");
+    let mut largest = vec![0; 512 << 10];
+    largest[..4].copy_from_slice(b"DSDT");
+    largest[4..8].copy_from_slice(&(512u32 << 10).to_le_bytes());
+    let (text, _) = read(&largest, go1());
+    assert!(text.unwrap().contains("declares no EC memory window"));
 }
 
 #[test]
@@ -785,6 +897,27 @@ fn log_records_are_normalised_as_in_2_5_0() {
     }
 }
 
+#[test]
+fn only_a_whole_time_with_its_offset_is_a_records_time() {
+    let read = |rest: &str| {
+        let time = format!("2026-12-15T10:11:12{rest}");
+        let record = json!({"time": time, "level": "info", "component": "a", "event": "b"});
+        Some(normalize_event(&record, "fan")?["time"].clone())
+    };
+    let utc = |text: &str| Some(json!(format!("2026-12-15T{text}+00:00")));
+    assert_eq!(read("Z"), utc("10:11:12.000"));
+    assert_eq!(read(".5+01:30"), utc("08:41:12.500"));
+    // 48 characters and no more
+    let long = |digits: usize| format!(".{}+00:00", "1".repeat(digits));
+    assert_eq!(read(&long(22)), utc("10:11:12.111"));
+    for bad in [
+        ".Z", ".1234xZ", ",5Z", " Z", "+1:00", "+01:0", "+01:+5", "+01",
+    ] {
+        assert_eq!(read(bad), None, "{bad}");
+    }
+    assert_eq!(read(&long(23)), None);
+}
+
 fn events(root: &Scratch) -> Result<String, Error> {
     collect::events(&context(root, facts(), &Arc::default())).map(|lines| lines.join("\n"))
 }
@@ -829,6 +962,18 @@ fn only_a_log_that_was_read_can_say_that_nothing_went_wrong() {
         let refused = events(&root).unwrap_err();
         assert!(refused.message().ends_with("(backend_unsafe)"));
     }
+}
+
+#[test]
+fn a_log_file_of_exactly_its_limit_is_read_whole() {
+    let root = Scratch::new();
+    let first = event(60, "info", "plugin", "started");
+    let most = crate::diag::MAX_BYTES as usize;
+    let blank = " ".repeat(most - first.to_string().len() - 2);
+    write_log(&root, "events.jsonl", &format!("{first}\n{blank}\n"));
+    let log = read_events(&root.root().path(crate::diag::LOG_DIR));
+    assert_eq!((log.events.len(), log.truncated), (1, false));
+    assert!(log.warnings.is_empty());
 }
 
 #[test]
@@ -932,7 +1077,10 @@ fn the_journal_gives_only_roots_records_and_says_what_went_wrong() {
     let sources: Vec<&Value> = log.events.iter().map(|e| &e["source"]).collect();
     assert_eq!(sources, ["fan", "wifi"]);
     assert!(log.warnings.is_empty() && log.sources.len() == 4 && !log.truncated);
-    let long = format!("{{\"x\":\"{}\"}}", "y".repeat(5000));
+    // a record of ours but for its length
+    let mut long = event(60, "warning", "fan", "lease_lost");
+    long["x"] = json!("y".repeat(5000));
+    let long = long.to_string();
     for bad in [
         "no json\n".to_owned(),
         "[]\n".into(),
@@ -1131,6 +1279,39 @@ fn no_half_written_report_is_left_and_no_file_is_replaced() {
 
 #[cfg(unix)]
 #[test]
+fn the_reports_file_is_not_left_open_in_programs_started_meanwhile() {
+    use nix::fcntl::{FcntlArg, FdFlag, fcntl};
+    let root = Scratch::new();
+    let account = env(&root).account.unwrap();
+    let closes = Cell::new(false);
+    super::save::place(&account, "r", &|file| {
+        let flags = fcntl(&*file, FcntlArg::F_GETFD)?;
+        closes.set(FdFlag::from_bits_retain(flags).contains(FdFlag::FD_CLOEXEC));
+        Ok(())
+    })
+    .unwrap();
+    assert!(closes.get());
+}
+
+/// The user could put it there: root would wait for a writer for ever.
+#[cfg(unix)]
+#[test]
+fn a_pipe_in_the_place_of_the_desktops_settings_is_not_waited_for() {
+    let root = Scratch::new();
+    let account = env(&root).account.unwrap();
+    root.write("home/deck/.config/any", "");
+    let settings = account.home.join(".config/user-dirs.dirs");
+    nix::unistd::mkfifo(&settings, nix::sys::stat::Mode::from_bits_truncate(0o600)).unwrap();
+    let (to, saved) = std::sync::mpsc::channel();
+    std::thread::spawn(move || to.send(super::save::save("x", &account)));
+    let path = saved
+        .recv_timeout(Duration::from_secs(20))
+        .expect("it waits");
+    assert!(path.unwrap().contains("/home/deck/Desktop/"));
+}
+
+#[cfg(unix)]
+#[test]
 fn the_report_is_the_users_file_in_the_folder_the_desktop_uses() {
     use super::save::save;
     use std::os::unix::fs::{MetadataExt, symlink};
@@ -1170,8 +1351,9 @@ fn the_report_is_the_users_file_in_the_folder_the_desktop_uses() {
     ] {
         assert_eq!(folder(&format!("{key}={bad}\n")), "Desktop", "{bad}");
     }
-    let long = format!("{key}=\"$HOME/long\"\n{}", "#".repeat(8192));
-    assert_eq!(folder(&long), "Desktop");
+    let long = |size: usize| format!("{:#<size$}", format!("{key}=\"$HOME/long\"\n"));
+    assert_eq!(folder(&long(8192)), "long");
+    assert_eq!(folder(&long(8193)), "Desktop");
 
     // root never follows the user's links
     let outside = root.0.join("outside");

@@ -123,8 +123,21 @@ mod tests {
             assert!(done.flooded && !done.late);
             assert_eq!(done.stdout.len() == 1000, full);
         }
+        // the limit holds for all of it, not for each piece that is read
+        let done = sh("exec head -c 100000 /dev/zero", long, [70_000, 64]);
+        assert!(done.flooded && done.stdout.len() == 70_000);
         assert!(began.elapsed() < Duration::from_secs(10));
         let missing = run(&["/nowhere/tool"], "C", long, [1, 1]).unwrap_err();
         assert_eq!(missing.name(), "FileNotFoundError");
+    }
+
+    #[test]
+    fn a_program_that_closed_its_output_is_waited_for_until_the_limit() {
+        let long = Duration::from_secs(20);
+        let done = sh("exec >&- 2>&-; sleep 0.3; exit 3", long, [64, 64]);
+        assert!(!done.late && done.code == Some(3), "{done:?}");
+        let short = Duration::from_millis(200);
+        let done = sh("exec >&- 2>&-; exec sleep 60", short, [64, 64]);
+        assert!(done.late && done.code.is_none());
     }
 }
