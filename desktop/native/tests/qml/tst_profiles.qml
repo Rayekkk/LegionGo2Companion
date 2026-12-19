@@ -633,12 +633,12 @@ TestCase {
     }
     function test_unknownExtendedLimitsStateIsOffAndKeepsStandardCaps() {
         fake.data=Object.assign({},fake.data,{get_caps:{min:5,extras:true,tdp_available:true,presets:{},
-            std:{spl:30,sppt:35,fppt:40},max:{spl:45,sppt:50,fppt:55}}});
+            std:{spl:30,sppt:35,fppt:40},max:{spl:30,sppt:50,fppt:50}}});
         // get_extras_unlocked has not arrived (or failed): state() answers {}.
         const extended=field("tdp","Allow up to 50 W");
-        compare(extended.get(),false);compare(panel.tdpCaps().spl,30);
+        compare(extended.get(),false);compare(panel.tdpCaps(),{spl:30,sppt:35,fppt:40});
         fake.data=Object.assign({},fake.data,{get_extras_unlocked:true});
-        compare(extended.get(),true);compare(panel.tdpCaps().spl,45);
+        compare(extended.get(),true);compare(panel.tdpCaps(),{spl:30,sppt:50,fppt:50});
     }
     function confirmDialog() { const dialog=findChild(panel,"confirmDialog");verify(dialog!==null);return dialog; }
     function test_allowing50WattsAsksFirstButTurningItOffDoesNot() {
