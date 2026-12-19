@@ -18,7 +18,8 @@ All notable changes to Legion Go 2 Companion, newest first.
   without having started; it starts after the next successful check.
 - A damaged settings file or a full disk stops only the module it belongs to, and turning the plugin off no longer waits
   for a running Wi-Fi change before the fan and the other modules are given back.
-- A module turned off just as it was about to start stays off.
+- A module turned off while it starts stays off, and of several quick switches the last one counts.
+- Controller modules that a firmware update held up start after it instead of only looking turned on.
 
 **Fan Control**
 - If the full-screen curve editor cannot be shown, only its window closes; Steam stays on screen.
