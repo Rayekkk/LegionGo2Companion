@@ -65,6 +65,8 @@ All notable changes to Legion Go 2 Companion, newest first.
 **Controller firmware**
 - RGB, vibration, button mapping and gyro now also wait for a firmware update that Steam or Discover starts while the
   plugin runs, and a failed check or download says what went wrong.
+- Before the first check the status says **Not checked yet** instead of repeating the title, and its card in the desktop
+  app has its own icon instead of the one of Overview.
 
 **Device report**
 - It says when a module is off or the plugin's log could not be read.

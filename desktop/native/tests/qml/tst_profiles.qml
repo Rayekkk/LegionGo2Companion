@@ -358,6 +358,7 @@ TestCase {
     }
     function test_firmwareButtonFollowsTheExplicitSteps() {
         fake.data=Object.assign({},fake.data,{firmware_get_status:firmware("idle")});
+        compare(panel.firmwarePhase(),"Not checked yet");
         const fields=allFields("controller","firmware");
         const buttons=fields.filter(f=>f.kind==="button");
         compare(buttons.length,1);

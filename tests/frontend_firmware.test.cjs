@@ -35,6 +35,7 @@ run(async()=>{
   // Explicit steps: Check, then Download, then Install behind a confirmation.
   let h=harness();h.render();assert.equal(h.calls.length,1);h.respond('firmware_get_status',status);await settle();
   assert.equal(h.button().props.children,'Check for updates');
+  assert.ok(h.text().includes('"Not checked yet"'),'before a check the status says so instead of repeating the section title');
   const button=h.button();button.props.onClick();button.props.onClick();await settle();
   assert.equal(h.count('firmware_check'),1,'double activation coalesced');
   h.respond('firmware_check',phase('checking'));await settle();
