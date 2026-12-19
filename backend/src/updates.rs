@@ -138,6 +138,20 @@ mod tests {
         });
     }
 
+    /// Nothing is asked of the network any more.
+    #[test]
+    fn after_a_stop_every_call_says_so() {
+        run(async {
+            let updates = Updates::new(&env(&Scratch::new()));
+            updates.close().await;
+            let stopping = json!({"ok": false, "error": dk::update::CANCELLED});
+            let check = updates.call("updates_check", &[]).await;
+            assert_eq!(check.unwrap(), stopping);
+            let download = updates.call("updates_download", &[json!("3.0.1")]).await;
+            assert_eq!(download.unwrap(), stopping);
+        });
+    }
+
     #[test]
     fn a_failed_check_is_a_warning_with_its_stage() {
         let env = env(&Scratch::new());

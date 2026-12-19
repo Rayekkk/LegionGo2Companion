@@ -315,4 +315,17 @@ mod tests {
             );
         });
     }
+
+    /// With more arguments than any call takes, each is refused before the core is asked.
+    #[test]
+    fn the_plugin_answers_every_call_of_the_table() {
+        let root = Scratch::go2();
+        let table = table(&core(&root, crate::modules));
+        let plugin = table.register(Plugin::new());
+        for name in table.names() {
+            let answer = plugin.call(name, vec![json!(null); 9]).unwrap();
+            assert_eq!(answer["ok"], json!(false), "{name}: {answer}");
+        }
+        assert!(plugin.call("nothing", vec![]).is_err());
+    }
 }
