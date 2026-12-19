@@ -110,6 +110,45 @@ fn the_old_copy_is_taken_over_unless_a_newer_good_one_exists() {
     assert_eq!(open(&root).0.get("hue").unwrap(), Some(json!(6)));
 }
 
+#[test]
+fn of_two_good_copies_the_newer_one_is_used() {
+    use std::time::{Duration, SystemTime};
+    let now = SystemTime::now();
+    for (age_of_old, hue) in [(60, 6), (0, 5)] {
+        let root = Scratch::new();
+        root.write(FILE, "{");
+        for (path, hue, age) in [(GOOD, 6, 30), (OLD, 5, age_of_old)] {
+            root.write(path, &json!({ "hue": hue }).to_string());
+            let file = std::fs::File::options().write(true).open(root.0.join(path));
+            let time = now - Duration::from_secs(age);
+            file.unwrap().set_modified(time).unwrap();
+        }
+        assert_eq!(open(&root).0.get("hue").unwrap(), Some(json!(hue)));
+    }
+}
+
+#[test]
+fn an_old_copy_that_is_no_file_closes_the_store() {
+    let root = Scratch::new();
+    root.write(FILE, r#"{"hue": 7}"#);
+    std::fs::create_dir(root.0.join(OLD)).unwrap();
+    let (store, _) = open(&root);
+    assert_eq!(store.get("hue").unwrap_err().name(), UNSAFE);
+    assert_eq!(store.commit().unwrap_err().name(), UNSAFE);
+}
+
+#[test]
+fn a_folder_that_could_not_be_made_is_made_later() {
+    let root = Scratch::new();
+    root.write("data", "a file");
+    let folder = root.0.join("data/settings");
+    let store = Store::open(&env(&root).diag, &folder, "rgb");
+    std::fs::remove_file(root.0.join("data")).unwrap();
+    store.set("hue", 1).unwrap();
+    store.commit().unwrap();
+    assert!(root.read("data/settings/rgb.json").contains('1'));
+}
+
 #[cfg(unix)] // Windows cannot tell a folder from a file it may not read
 #[test]
 fn one_unsafe_store_answers_errors_and_touches_nothing() {
@@ -151,6 +190,32 @@ fn a_full_disk_does_not_stop_a_store_with_a_good_copy() {
     store.set("hue", 8).unwrap();
     store.commit().unwrap();
     assert!(root.read(FILE).contains('8'));
+}
+
+/// The file is surely damaged and its good copy cannot be read: the copy of 2.4.0 is all there is.
+#[cfg(unix)]
+#[test]
+fn the_old_copy_helps_when_the_good_one_cannot_be_read() {
+    use std::os::unix::fs::PermissionsExt;
+    if nix::unistd::geteuid().is_root() {
+        return; // root reads everything
+    }
+    let root = Scratch::new();
+    root.write(FILE, "{");
+    root.write(OLD, r#"{"hue": 5}"#);
+    root.write(GOOD, r#"{"hue": 6}"#);
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    let good = std::fs::File::options()
+        .write(true)
+        .open(root.0.join(GOOD))
+        .unwrap();
+    good.set_modified(later).unwrap(); // newer than the old copy, which therefore stays
+    let closed = std::fs::Permissions::from_mode(0o000);
+    good.set_permissions(closed).unwrap();
+    let (store, diag) = open(&root);
+    assert_eq!(store.get("hue").unwrap(), Some(json!(5)));
+    assert!(diag.find("backup_restored").is_some());
+    assert_eq!(root.read(FILE), "{", "nothing was written");
 }
 
 /// What cannot be read now is an error with a text for the user, and is read again at the next use.
@@ -222,7 +287,7 @@ fn files_are_private_and_links_are_never_followed() {
 #[test]
 fn a_settings_folder_that_is_a_link_is_never_used() {
     let root = Scratch::new();
-    std::fs::create_dir(root.0.join("elsewhere")).unwrap();
+    root.write("elsewhere/rgb.json.bak", "{}");
     std::os::unix::fs::symlink(root.0.join("elsewhere"), root.0.join("settings")).unwrap();
     let (store, diag) = open(&root);
     assert_eq!(store.set("hue", 1).unwrap_err().name(), UNSAFE);
@@ -230,7 +295,22 @@ fn a_settings_folder_that_is_a_link_is_never_used() {
     let path = root.0.join("settings/journal.json");
     let error = write_file(&diag, &path, b"{}", Replace::default()).unwrap_err();
     assert_eq!(error.name(), UNSAFE);
-    assert!(names(&root).is_empty());
+    assert_eq!(names(&root), ["rgb.json.bak"]);
+}
+
+/// Only the files in it are private.
+#[cfg(unix)]
+#[test]
+fn a_settings_folder_made_again_stays_readable() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = Scratch::new();
+    let (store, _) = open(&root);
+    let folder = root.0.join("settings");
+    std::fs::remove_dir_all(&folder).unwrap();
+    store.set("hue", 1).unwrap();
+    store.commit().unwrap();
+    let mode = std::fs::metadata(&folder).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o755);
 }
 
 #[test]
@@ -253,4 +333,78 @@ fn journals_keep_their_format() {
     assert_eq!(Value::Object(load_object(&path).unwrap().unwrap()), values);
     root.write("var/lib/x/journal.json", "[]");
     assert_eq!(load_object(&path).unwrap_err().name(), CORRUPT);
+}
+
+#[test]
+fn a_journal_is_written_and_read_up_to_its_limit() {
+    let root = Scratch::new();
+    let diag = env(&root).diag;
+    let path = root.0.join("var/journal.json");
+    let journal = |text: &str| Object::from_iter([("a".to_owned(), json!(text))]);
+    let write = |values: &Object| write_object(&diag, &path, values, Replace::default());
+    write(&journal("")).unwrap();
+    let room = MAX_BYTES - root.read("var/journal.json").len();
+    let largest = journal(&"x".repeat(room));
+    write(&largest).unwrap();
+    assert!(load_object(&path).unwrap() == Some(largest));
+    let refused = write(&journal(&"x".repeat(room + 1))).unwrap_err();
+    assert_eq!(refused.name(), "ValueError");
+    assert_eq!(root.read("var/journal.json").len(), MAX_BYTES);
+    root.write("var/journal.json", &" ".repeat(MAX_BYTES + 1));
+    let error = load_object(&path).unwrap_err();
+    assert_eq!(error.name(), CORRUPT);
+    assert!(error.is_refusal());
+}
+
+#[test]
+fn a_failed_write_says_whether_its_path_is_unsafe() {
+    use dk::fs::fault;
+    let root = Scratch::new();
+    let diag = env(&root).diag;
+    root.write("var/journal.json", "{}");
+    let path = root.0.join("var/journal.json");
+    fault::fail_after_bytes(0, fault::ENOSPC);
+    let full = write_file(&diag, &path, b"[]", Replace::default());
+    fault::clear();
+    let full = full.unwrap_err();
+    assert_eq!(full.errno(), Some(fault::ENOSPC));
+    assert_ne!(full.name(), UNSAFE);
+    assert_eq!(root.read("var/journal.json"), "{}");
+    let folder = root.0.join("var/folder");
+    std::fs::create_dir(&folder).unwrap();
+    let error = write_file(&diag, &folder, b"", Replace::default()).unwrap_err();
+    assert!(error.name() == UNSAFE && error.is_refusal(), "{error}");
+}
+
+/// The file is in place, but the disk did not confirm its folder.
+#[cfg(unix)]
+#[test]
+fn an_unconfirmed_folder_is_an_error_for_a_journal_only() {
+    use dk::fs::fault;
+    let root = Scratch::new();
+    let path = root.0.join("var/journal.json");
+    let write = |data: &[u8], strict_sync| {
+        let diag = env(&root).diag;
+        let how = Replace {
+            strict_sync,
+            ..Replace::default()
+        };
+        let written = write_file(&diag, &path, data, how);
+        (written, diag.find("directory_durability_unconfirmed"))
+    };
+    let (written, event) = write(b"1", false);
+    assert!(written.is_ok() && event.is_none());
+    fault::record();
+    write(b"1", true).0.unwrap();
+    let steps = fault::steps();
+    let last = steps.len() - 1;
+    assert_eq!(steps[last], fault::Step::SyncFolder);
+    fault::fail_at_step(last, fault::EIO);
+    let (written, event) = write(b"2", false);
+    assert!(written.is_ok());
+    assert_eq!(event.unwrap()["context"]["store"], "journal.json");
+    fault::fail_at_step(last, fault::EIO);
+    let (written, _) = write(b"3", true);
+    fault::clear();
+    assert_eq!(written.unwrap_err().errno(), Some(fault::EIO));
 }

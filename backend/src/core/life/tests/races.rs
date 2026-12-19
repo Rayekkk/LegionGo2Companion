@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
+
+//! A stop, a predecessor or an updater that comes while a module starts or waits for its turn.
+
+use super::*;
+
+/// Stop the plugin while `held` keeps a module's queue for another second.
+async fn unload_while(fakes: &Fakes, held: Held) {
+    tokio::join!(fakes.core.unload(), async {
+        seconds(1).await;
+        drop(held);
+    });
+}
+
+fn waiting() -> Choice {
+    Choice {
+        resume: Map::from_iter([("control_enabled".to_owned(), json!(true))]),
+        ..Choice::on()
+    }
+}
+
+#[test]
+fn a_module_still_to_be_given_back_is_left_to_the_next_start_by_a_stop() {
+    run(async {
+        let fakes = Fakes::new();
+        let pending = json!({"enabled": false, "pending": true, "resume": {}});
+        fakes.save_choices(json!({ "rgb": pending }));
+        let held = fakes.core.hold(&[Name::Rgb]).await;
+        fakes.core.start().await;
+        unload_while(&fakes, held).await;
+        let did = fakes.did();
+        assert!(has(&did, "rgb.unload") && !has(&did, "rgb.withdraw"));
+        assert_eq!(fakes.saved("rgb"), pending);
+        let fakes = fakes.restart();
+        fakes.core.start().await;
+        seconds(1).await;
+        assert!(has(&fakes.did(), "rgb.withdraw"));
+        assert_eq!(fakes.saved("rgb"), json!({"enabled": false}));
+    });
+}
+
+#[test]
+fn a_choice_that_waits_for_its_turn_is_not_brought_back_after_a_stop() {
+    run(async {
+        let fakes = started().await;
+        let slot = fakes.core.slot(Name::Rgb);
+        slot.choice.replace(Some(waiting()));
+        let held = fakes.core.hold(&[Name::Rgb]).await;
+        fakes.core.bring_back_later(Name::Rgb);
+        unload_while(&fakes, held).await;
+        let did = fakes.did();
+        assert!(has(&did, "rgb.unload") && !has(&did, "rgb.restore"));
+        assert_eq!(slot.choice(), waiting());
+    });
+}
+
+#[test]
+fn an_updater_that_ends_turns_no_module_on() {
+    run(async {
+        let fakes = started().await;
+        let rgb = fakes.module(Name::Rgb);
+        rgb.on("resume", |_, _| async { Ok(json!({"enabled": true})) });
+        fakes.switch("rgb", false).await.unwrap();
+        let off = fakes.saved("rgb");
+        fakes.did();
+        let env = &fakes.core.env;
+        let (work, _) = op(env, Name::Vibration, Kind::Work);
+        fakes.root.write("proc/77/comm", "steamos-firmwar\n");
+        env.clock.advance(Duration::from_secs(3));
+        work.controller().err().unwrap();
+        seconds(1).await;
+        std::fs::remove_dir_all(fakes.root.0.join("proc/77")).unwrap();
+        seconds(5).await;
+        assert!(!env.shared.paused());
+        assert!(fakes.did().is_empty());
+        assert_eq!(fakes.saved("rgb"), off);
+    });
+}
+
+#[test]
+fn a_predecessor_installed_during_startup_stops_the_rest_of_it() {
+    run(async {
+        let fakes = Fakes::new();
+        takes(&fakes, Name::Fan, "start", 12);
+        tokio::join!(fakes.core.start(), async {
+            seconds(1).await;
+            install_predecessor(&fakes);
+        });
+        seconds(1).await;
+        let did = fakes.did();
+        assert!(has(&did, "fan.start") && has(&did, "fan.unload"));
+        assert!(!has(&did, "vibration.start"), "{did:?}");
+    });
+}
+
+#[test]
+fn a_late_start_brings_the_choices_back_unless_a_predecessor_came() {
+    run(async {
+        for conflict in [false, true] {
+            let fakes = Fakes::new();
+            let saved = waiting().to_json();
+            fakes.save_choices(json!({ "rgb": saved }));
+            takes(&fakes, Name::Rgb, "start", 30);
+            fakes.core.start().await;
+            if conflict {
+                install_predecessor(&fakes);
+            }
+            seconds(20).await;
+            let expected = match conflict {
+                true => saved,
+                false => json!({"enabled": true}),
+            };
+            assert_eq!(has(&fakes.did(), "rgb.restore"), !conflict);
+            assert_eq!(fakes.saved("rgb"), expected);
+        }
+    });
+}

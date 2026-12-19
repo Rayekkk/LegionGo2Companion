@@ -555,7 +555,9 @@ mod tests {
             monitor.stop().await;
             assert_eq!(ended.load(Ordering::SeqCst), 1);
 
-            assert!(!stop.sleep(Duration::from_millis(1)));
+            let slept = std::time::Instant::now();
+            assert!(!stop.sleep(Duration::from_millis(20)));
+            assert!(slept.elapsed() >= Duration::from_millis(20));
             stop.request();
             assert!(stop.sleep(Duration::from_secs(60)));
             let began = tokio::time::Instant::now();
@@ -630,8 +632,71 @@ mod tests {
             tokio::time::sleep(Duration::from_secs(1)).await;
             assert!(failing.0.is_finished() && stopped.0.is_finished());
             assert_eq!(env.diag.records().len(), 1);
-            assert!(env.diag.find("monitor_failed").is_some());
+            let failed = env.diag.find("monitor_failed").unwrap();
+            assert_eq!(failed["error"]["type"], "ModeConflict");
         });
+    }
+
+    #[test]
+    fn a_stop_cuts_the_pause_of_work_but_not_of_a_cleanup() {
+        let mut env = env(&Scratch::new());
+        env.clock = crate::core::Clock::real();
+        let pause = |kind, time| {
+            let (op, stop) = op(&env, Name::Tdp, kind);
+            stop.request();
+            let began = std::time::Instant::now();
+            let goes_on = op.pause(time).is_ok();
+            (goes_on, began.elapsed())
+        };
+        let short = Duration::from_millis(20);
+        let (goes_on, took) = pause(Kind::Cleanup, short);
+        assert!(goes_on && took >= short);
+        let long = Duration::from_secs(60);
+        let (goes_on, took) = pause(Kind::Work, long);
+        assert!(!goes_on && took < long);
+    }
+
+    /// Its op is not the one that began it: it lives through maintenance, and only its next check ends it.
+    #[test]
+    fn a_monitor_outlives_what_began_it() {
+        run(async {
+            let env = env(&Scratch::new());
+            let begin = |kind| {
+                let (began, stop) = op(&env, Name::Rgb, kind);
+                let own = std::rc::Rc::new(RefCell::new(None));
+                let seen = own.clone();
+                drop(began.monitor(|op| {
+                    seen.replace(Some(op));
+                    async { Ok(()) }
+                }));
+                (own.take().unwrap(), stop)
+            };
+            let (in_call, _stop) = begin(Kind::Work);
+            let (in_start, stop) = begin(Kind::Start);
+            env.shared.pause();
+            assert!(in_call.check().is_err());
+            env.shared.resume();
+            assert!(in_call.check().is_ok() && in_start.check().is_ok());
+            stop.request();
+            assert!(in_start.check().is_err());
+            assert!(in_start.firmware().is_ok(), "to end what it began");
+        });
+    }
+
+    #[test]
+    fn an_updater_is_looked_for_every_two_seconds_of_work() {
+        let root = Scratch::new();
+        let env = env(&root);
+        let (op, _) = op(&env, Name::Rgb, Kind::Work);
+        assert!(op.controller().is_ok());
+        root.write("proc/77/comm", "fwupdtool\n");
+        for _ in 0..3 {
+            // the looks left out do not put off the next one
+            env.clock.advance(Duration::from_millis(600));
+            assert!(op.controller().is_ok());
+        }
+        env.clock.advance(Duration::from_millis(200));
+        assert_eq!(op.controller().err().unwrap().name(), PAUSED);
     }
 
     #[test]

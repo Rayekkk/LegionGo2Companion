@@ -246,6 +246,46 @@ mod tests {
     }
 
     #[test]
+    fn what_is_no_plugin_is_passed_over_without_a_warning() {
+        let mut plugins = Plugins::new();
+        plugins.0.write("plugins/notes.txt", "a file");
+        std::fs::create_dir(plugins.0.0.join("plugins/empty")).unwrap();
+        assert!(plugins.scan().is_empty());
+        assert!(plugins.2.records().is_empty());
+    }
+
+    #[test]
+    fn a_manifest_is_read_up_to_its_limit() {
+        let mut plugins = Plugins::new();
+        let name = r#"{"name": "LeGoTDP"}"#;
+        let manifest = |size: usize| name.to_owned() + &" ".repeat(size - name.len());
+        plugins.add("other", &manifest(MAX_MANIFEST as usize));
+        assert_eq!(plugins.scan(), ["LeGoTDP"]);
+        assert!(plugins.2.records().is_empty());
+        plugins.add("other", &manifest(MAX_MANIFEST as usize + 1));
+        assert!(plugins.scan().is_empty());
+        let logged = plugins.2.find("sibling_manifest_unreadable").unwrap();
+        assert_eq!(logged["context"]["scope"], "other");
+    }
+
+    /// An unpacked plugin keeps the times of its archive.
+    #[cfg(unix)]
+    #[test]
+    fn another_file_of_the_same_size_and_time_is_read() {
+        let mut plugins = Plugins::new();
+        let folder = plugins.0.0.join("plugins/other");
+        let (old, new) = (folder.join("plugin.json"), folder.join("new.json"));
+        plugins.add("other", r#"{"name": "Another"}"#);
+        assert!(plugins.scan().is_empty());
+        std::fs::write(&new, r#"{"name": "LeGoTDP"}"#).unwrap();
+        let time = std::fs::metadata(&old).unwrap().modified().unwrap();
+        let file = std::fs::File::options().write(true).open(&new).unwrap();
+        file.set_modified(time).unwrap();
+        std::fs::rename(&new, &old).unwrap();
+        assert_eq!(plugins.scan(), ["LeGoTDP"]);
+    }
+
+    #[test]
     fn a_folder_that_cannot_be_listed_is_an_error() {
         let root = Scratch::new();
         let mut conflicts = Conflicts::new(&root.0.join("missing/plugin"));

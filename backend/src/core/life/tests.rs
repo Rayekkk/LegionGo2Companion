@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 
+mod races;
 mod random;
 
 use super::stop::STOP_LIMIT;
@@ -93,6 +94,28 @@ mod startup {
             fakes.switch("tdp", true).await.unwrap();
             assert_eq!(fakes.did(), ["tdp.unload", "tdp.start"]);
             assert_eq!(fakes.status("tdp")["ready"], true);
+        });
+    }
+
+    #[test]
+    fn a_bug_report_says_on_what_the_plugin_started() {
+        run(async {
+            let fakes = Fakes::new();
+            let root = &fakes.root;
+            root.write("proc/sys/kernel/osrelease", "6.16.12-valve\n");
+            root.write("sys/class/dmi/id/bios_version", "RRCN15WW\n");
+            root.write("sys/class/dmi/id/ec_firmware_release", "\n");
+            let release = "NAME=\"SteamOS\"\nVERSION_ID=\"3.9.5\"\nBUILD_ID=\n";
+            root.write("etc/os-release", release);
+            fakes.core.start().await;
+            assert_eq!(event(&fakes, "startup")["context"]["version"], "3.0.0");
+            let context = &event(&fakes, "runtime")["context"];
+            assert_eq!(context["kernel"], "6.16.12-valve");
+            assert_eq!(context["model"], "83N0");
+            assert_eq!(context["bios"], "RRCN15WW");
+            assert_eq!(context["steamos"], "3.9.5");
+            // what is empty is left out
+            assert!(context["ec"].is_null() && context["steamos_build"].is_null());
         });
     }
 
@@ -233,6 +256,28 @@ mod startup {
         });
     }
 
+    /// A Go 1 whose controllers' driver binds after Decky started.
+    #[cfg(unix)]
+    #[test]
+    fn a_driver_that_binds_later_is_told() {
+        run(async {
+            let fakes = Fakes::new();
+            fakes.module(Name::Rgb).applies.set(false);
+            fakes.core.start().await;
+            let told = || fakes.core.status()["device"]["controller_driver"] == true;
+            assert!(!told());
+            let driver = "sys/bus/hid/drivers/hid-lenovo-go";
+            fakes.root.write(&format!("{driver}/bind"), "");
+            let pad = "sys/bus/hid/devices/0003:17EF:61EB.0001";
+            fakes.root.write(&format!("{pad}/uevent"), "");
+            let link = fakes.root.0.join(pad).join("driver");
+            std::os::unix::fs::symlink(fakes.root.0.join(driver), link).unwrap();
+            fakes.module(Name::Rgb).applies.set(true);
+            fakes.core.controller_event().await;
+            assert!(told());
+        });
+    }
+
     #[test]
     fn a_module_that_panics_is_not_ready_and_hurts_no_other() {
         run(async {
@@ -318,6 +363,35 @@ mod switching {
             fakes.module(Name::Battery).works("withdraw");
             fakes.switch("battery", false).await.unwrap();
             assert_eq!(fakes.saved("battery"), json!({"enabled": false}));
+        });
+    }
+
+    /// Half given back, the module no longer says what the user had.
+    #[test]
+    fn a_second_try_to_turn_off_keeps_what_the_first_saved() {
+        run(async {
+            let fakes = started().await;
+            let battery = fakes.module(Name::Battery);
+            battery.fails("withdraw", "Still limited.");
+            fakes.switch("battery", false).await.unwrap();
+            battery.on("resume", |_, _| async { Ok(json!({"managed": false})) });
+            battery.works("withdraw");
+            fakes.did();
+            fakes.switch("battery", false).await.unwrap();
+            assert_eq!(fakes.did(), ["battery.unload", "battery.withdraw"]);
+            assert_eq!(fakes.saved("battery"), json!({"enabled": false}));
+        });
+    }
+
+    #[test]
+    fn a_failed_start_no_longer_matters_once_the_module_is_off() {
+        run(async {
+            let fakes = Fakes::new();
+            fakes.module(Name::Tdp).fails("start", "No limits.");
+            fakes.core.start().await;
+            assert_eq!(fakes.status("tdp")["error"], "No limits.");
+            fakes.switch("tdp", false).await.unwrap();
+            assert_eq!(fakes.status("tdp")["error"], "");
         });
     }
 
@@ -531,6 +605,45 @@ mod band {
             fakes.call("wifi_set_band_policy", args).await.unwrap();
             assert_eq!(fakes.saved("wifi"), json!({"enabled": true}));
             tries(&fakes);
+            seconds(600).await;
+            assert_eq!(tries(&fakes), 0);
+        });
+    }
+
+    #[test]
+    fn only_a_new_policy_that_was_accepted_replaces_it() {
+        run(async {
+            let fakes = updated();
+            refuse(&fakes, "no_wifi");
+            fakes.core.start().await;
+            seconds(1).await;
+            let kept = fakes.saved("wifi");
+            assert_eq!(kept["resume"], json!({"mode": "6ghz"}));
+            let wifi = fakes.module(Name::Wifi);
+            wifi.on("wifi_get_status", |_, _| async {
+                Ok(dk::rpc::ok(Some(json!({}))))
+            });
+            fakes.call("wifi_get_status", vec![]).await.unwrap();
+            assert_eq!(fakes.saved("wifi"), kept);
+            wifi.on("wifi_set_band_policy", |_, _| async {
+                Ok(dk::rpc::fail("Not connected.", None))
+            });
+            let args = vec![json!("auto"), json!(false)];
+            let refused = fakes.call("wifi_set_band_policy", args).await;
+            assert_eq!(refused.unwrap_err(), "Not connected.");
+            assert_eq!(fakes.saved("wifi"), kept);
+        });
+    }
+
+    #[test]
+    fn it_is_not_tried_again_beside_a_predecessor() {
+        run(async {
+            let fakes = updated();
+            refuse(&fakes, "no_wifi");
+            fakes.core.start().await;
+            seconds(1).await;
+            assert_eq!(tries(&fakes), 1);
+            install_predecessor(&fakes);
             seconds(600).await;
             assert_eq!(tries(&fakes), 0);
         });
@@ -804,6 +917,34 @@ mod stopping {
     }
 
     #[test]
+    fn an_update_does_not_turn_wifi_on() {
+        run(async {
+            let fakes = started().await;
+            fakes.switch("wifi", false).await.unwrap();
+            fakes.core.unload().await;
+            fakes.core.uninstall().await;
+            assert_eq!(fakes.saved("wifi"), json!({"enabled": false}));
+        });
+    }
+
+    /// A download or a report runs beside the modules' queues.
+    #[test]
+    fn a_stop_waits_for_the_work_beside_the_modules() {
+        run(async {
+            let fakes = started().await;
+            takes(&fakes, Name::Tdp, "retry_extras", 2);
+            let call = begin(&fakes, "retry_extras", "x");
+            seconds(1).await;
+            let began = Instant::now();
+            fakes.core.unload().await;
+            let took = began.elapsed().as_millis();
+            assert!((900..3000).contains(&took), "{took}");
+            assert!(event(&fakes, "shutdown_extras_timeout").is_null());
+            call.await.unwrap().unwrap();
+        });
+    }
+
+    #[test]
     fn threads_end_before_their_module_is_given_back() {
         use std::sync::atomic::{AtomicBool, Ordering};
         run(async {
@@ -903,6 +1044,40 @@ mod guard {
             assert!(sent.iter().all(|(event, _)| event == "companion_guard"));
             let blocked = sent.iter().filter(|(_, s)| s["blocked"] == true);
             assert_eq!(blocked.count(), 1);
+        });
+    }
+
+    #[test]
+    fn the_first_call_scans_and_the_later_ones_use_the_last_scan() {
+        run(async {
+            let fakes = Fakes::new();
+            install_predecessor(&fakes);
+            let status = fakes.call("get_version", vec![]).await.unwrap();
+            assert_eq!(status["standalone_plugins"], json!(["LeGoTDP"]));
+
+            let fakes = started().await;
+            install_predecessor(&fakes);
+            fakes.call("get_settings", vec![]).await.unwrap();
+        });
+    }
+
+    /// Scans run every 5 s, and a failed one has tried three times.
+    #[test]
+    fn two_failed_scans_do_not_stop_the_modules_yet() {
+        run(async {
+            let fakes = started().await;
+            let (plugins, away) = (fakes.root.0.join("plugins"), fakes.root.0.join("away"));
+            std::fs::rename(&plugins, &away).unwrap();
+            seconds(11).await;
+            let status = fakes.core.status();
+            assert_eq!(status["blocked"], true);
+            assert_eq!(status["latched"], false);
+            assert!(fakes.did().is_empty());
+            let guard = event(&fakes, "guard");
+            assert_eq!(guard["context"]["reason"], "inspection_unavailable");
+            seconds(6).await;
+            assert_eq!(fakes.core.status()["latched"], true);
+            assert_eq!(ending(&fakes.did(), ".unload"), 9);
         });
     }
 
@@ -1050,7 +1225,7 @@ mod admission {
             say(Source::Decky, json!(true)).await.unwrap();
             say(Source::Desktop, json!(true)).await.unwrap();
             say(Source::Decky, json!(false)).await.unwrap();
-            seconds(91).await;
+            tokio::time::advance(Duration::from_secs(90)).await;
             say(Source::Decky, json!(false)).await.unwrap();
             assert_eq!(*seen.borrow(), [true, true, true, false].map(Value::from));
             let error = say(Source::Decky, json!(1)).await.unwrap_err();
@@ -1081,6 +1256,30 @@ mod admission {
             drop(maintenance);
             fakes.call("remap_get_status", vec![]).await.unwrap();
             assert!(old.check().is_err(), "work from before it may not go on");
+        });
+    }
+
+    #[test]
+    fn maintenance_leaves_the_firmware_calls_and_the_report_open() {
+        run(async {
+            let fakes = started().await;
+            let _maintenance = fakes.core.maintenance().await.unwrap();
+            for rpc in ["firmware_install", "save_device_report"] {
+                assert!(fakes.core.admit(rpc, &[]).is_ok(), "{rpc}");
+            }
+            let refused = fakes.core.admit("updates_check", &[]).unwrap_err();
+            assert_eq!(refused.message(), PAUSED_TEXT);
+        });
+    }
+
+    #[test]
+    fn a_download_reaches_the_updater() {
+        run(async {
+            let fakes = started().await;
+            // refused before anything is asked of the network
+            let refused = fakes.call("updates_download", vec![json!("x")]).await;
+            let text = "The version must be a stable X.Y.Z number.";
+            assert_eq!(refused.unwrap_err(), text);
         });
     }
 
@@ -1199,6 +1398,9 @@ mod answers {
                     "refused" => {
                         Ok(json!({"ok": false, "error": "No.", "state": {"error": "no_wifi"}}))
                     }
+                    "failed" => {
+                        Ok(json!({"ok": false, "error": "No.", "state": {"error": "apply_failed"}}))
+                    }
                     "stopped" => Err(Error::new(STOPPED, "Companion is stopping.").into_refusal()),
                     _ => Err(Error::new("ModeConflict", "Two modes.")),
                 }
@@ -1208,6 +1410,7 @@ mod answers {
                 ("plain", "rpc_completed", "returned"),
                 ("bad", "rpc_failed", "not_confirmed"),
                 ("refused", "rpc_completed", "refused"),
+                ("failed", "rpc_failed", "not_confirmed"),
                 ("stopped", "rpc_completed", "refused"),
                 ("private", "rpc_failed", "not_confirmed"),
             ];
@@ -1224,6 +1427,63 @@ mod answers {
                     "no argument is logged"
                 );
             }
+        });
+    }
+
+    #[test]
+    fn a_modules_own_answer_is_passed_on_as_it_is() {
+        run(async {
+            let fakes = started().await;
+            let answer = dk::rpc::fail("Not confirmed.", Some(json!({"enabled": false})));
+            let own = answer.clone();
+            fakes.module(Name::Rgb).on("rgb_set_effect", move |_, _| {
+                let own = own.clone();
+                async { Ok(own) }
+            });
+            let passed = fakes.core.call(Source::Decky, "rgb_set_effect", vec![]);
+            assert_eq!(passed.await.unwrap(), answer);
+        });
+    }
+
+    #[test]
+    fn a_call_and_what_its_module_logs_share_an_id_a_caller_and_a_length() {
+        run(async {
+            for (source, name) in [(Source::Decky, "decky"), (Source::Desktop, "desktop")] {
+                let fakes = started().await;
+                let rgb = fakes.module(Name::Rgb);
+                rgb.on("rgb_set_effect", |op, _| async move {
+                    seconds(2).await;
+                    op.event("effect_applied").log();
+                    Ok(Value::Null)
+                });
+                let call = fakes.core.call(source, "rgb_set_effect", vec![]);
+                call.await.unwrap();
+                let completed = event(&fakes, "rpc_completed");
+                assert_eq!(completed["context"]["source"], name);
+                let ms = completed["context"]["duration_ms"].as_f64().unwrap();
+                assert!((1999.0..2100.0).contains(&ms), "{ms}");
+                let applied = event(&fakes, "effect_applied");
+                assert!(applied["operation_id"].is_string());
+                assert_eq!(applied["operation_id"], completed["operation_id"]);
+            }
+        });
+    }
+
+    #[test]
+    fn a_read_that_answers_a_failure_is_logged_once() {
+        run(async {
+            let fakes = started().await;
+            let rgb = fakes.module(Name::Rgb);
+            rgb.on("rgb_get_status", |_, _| async {
+                Ok(dk::rpc::fail("No rings.", None))
+            });
+            for _ in 0..3 {
+                fakes.call("rgb_get_status", vec![]).await.unwrap_err();
+            }
+            let records = fakes.core.env.diag.records().into_iter();
+            let calls = records.map(|r| r["event"].clone());
+            let calls = calls.filter(|event| event.as_str().unwrap().starts_with("rpc_"));
+            assert_eq!(Vec::from_iter(calls), ["rpc_health"]);
         });
     }
 

@@ -226,6 +226,11 @@ mod tests {
         assert!(device.firmware && device.power_led);
         let device = dmi(&root, &go2[..3]);
         assert!(device.firmware && !device.power_led);
+        for one in 3..5 {
+            let mut other = go2;
+            other[one].1 = "another";
+            assert!(!dmi(&root, &other).power_led, "{}", other[one].0);
+        }
         let device = dmi(&root, &go2[..2]);
         assert!(!device.firmware && !device.power_led);
         assert_eq!(

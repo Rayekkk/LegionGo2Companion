@@ -199,7 +199,7 @@ impl Core {
         }
     }
 
-    fn admit(&self, rpc: &str, args: &[Value]) -> Result<(), Error> {
+    pub(super) fn admit(&self, rpc: &str, args: &[Value]) -> Result<(), Error> {
         self.admit_open()?;
         let module = owner(rpc);
         if self.env.shared.paused() {

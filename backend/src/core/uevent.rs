@@ -175,20 +175,97 @@ mod tests {
         }
     }
 
-    /// Only root may ask the kernel for an event.
     #[cfg(target_os = "linux")]
     #[test]
-    fn an_event_of_the_kernel_arrives() {
+    #[ignore = "needs root, to ask the kernel for an event"]
+    fn owners_an_event_of_the_kernel_arrives() {
         use std::time::Duration;
         crate::core::testing::run(async {
             let events = Uevents::open().unwrap();
-            if std::fs::write("/sys/class/net/lo/uevent", "change").is_err() {
-                return;
-            }
+            std::fs::write("/sys/class/net/lo/uevent", "change").unwrap();
             let found = async { while events.next().await.unwrap().subsystem() != "net" {} };
             tokio::time::timeout(Duration::from_secs(60), found)
                 .await
                 .unwrap();
         });
+    }
+
+    /// Sockets anyone may open in the place of the kernel's events, which only root can cause.
+    #[cfg(target_os = "linux")]
+    mod sockets {
+        use std::os::fd::{AsRawFd, OwnedFd};
+        use std::time::Duration;
+
+        use nix::errno::Errno;
+        use nix::sys::socket::{
+            AddressFamily, MsgFlags, NetlinkAddr, SockFlag, SockProtocol, SockType, bind,
+            getsockname, recvfrom, sendto, setsockopt, socket, sockopt,
+        };
+
+        use super::super::*;
+        use crate::core::testing::run;
+
+        fn netlink(protocol: SockProtocol) -> OwnedFd {
+            let flags = SockFlag::SOCK_CLOEXEC | SockFlag::SOCK_NONBLOCK;
+            let family = AddressFamily::Netlink;
+            let fd = socket(family, SockType::Datagram, flags, protocol).unwrap();
+            bind(fd.as_raw_fd(), &NetlinkAddr::new(0, 0)).unwrap();
+            fd
+        }
+
+        fn events(fd: OwnedFd) -> Uevents {
+            let socket = std::os::unix::net::UnixDatagram::from(fd);
+            Uevents(tokio::net::UnixDatagram::from_std(socket).unwrap())
+        }
+
+        #[test]
+        fn what_another_program_sends_is_no_event() {
+            run(async {
+                let fd = netlink(SockProtocol::NetlinkUserSock);
+                let raw = fd.as_raw_fd();
+                let to: NetlinkAddr = getsockname(raw).unwrap();
+                let events = events(fd);
+                let program = netlink(SockProtocol::NetlinkUserSock);
+                let forged = b"remove@/devices/pad\0SUBSYSTEM=hid\0";
+                sendto(program.as_raw_fd(), forged, &to, MsgFlags::empty()).unwrap();
+                // the clock is paused: this ends when nothing is left to read
+                let next = tokio::time::timeout(Duration::from_secs(1), events.next()).await;
+                assert!(next.is_err(), "{next:?}");
+                let left = recvfrom::<NetlinkAddr>(raw, &mut [0; 64]);
+                assert_eq!(left.unwrap_err(), Errno::EAGAIN, "it was read");
+            });
+        }
+
+        #[test]
+        fn a_full_queue_gives_a_lost_event() {
+            run(async {
+                let fd = netlink(SockProtocol::NetlinkRoute);
+                setsockopt(&fd, sockopt::RcvBuf, &1).unwrap();
+                // each message of an unknown type is answered with an error nobody reads
+                let mut message = [0; 16];
+                message[0] = 16; // the length
+                message[4] = 0xff; // the type
+                message[5] = 0xff;
+                message[6] = 1; // a request
+                for _ in 0..64 {
+                    let kernel = NetlinkAddr::new(0, 0);
+                    sendto(fd.as_raw_fd(), &message, &kernel, MsgFlags::empty()).unwrap();
+                }
+                assert_eq!(events(fd).next().await.unwrap(), Uevent::lost());
+            });
+        }
+
+        #[test]
+        fn a_socket_that_fails_is_an_error() {
+            run(async {
+                tokio::time::resume(); // a loop that never ends would keep a paused clock still
+                let flags = SockFlag::SOCK_CLOEXEC | SockFlag::SOCK_NONBLOCK;
+                let unconnected = socket(AddressFamily::Unix, SockType::Stream, flags, None);
+                let events = events(unconnected.unwrap());
+                let next = tokio::time::timeout(Duration::from_secs(60), events.next());
+                let error = next.await.unwrap().unwrap_err();
+                assert_eq!(error.raw_os_error(), Some(Errno::EINVAL as i32));
+            });
+        }
     }
 }

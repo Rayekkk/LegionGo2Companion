@@ -103,6 +103,12 @@ mod tests {
         root.write("proc/9/cmdline", "reaper\0SteamLaunch\0AppId=222\0--\0");
         root.write("proc/10/cmdline", "reaper\0AppId=x1\0AppId=0\0");
         assert_eq!(scan(&root.root()), "222");
+        // alone, so that no other process answers first
+        for id in ["", "0", "x1", "1x"] {
+            let root = Scratch::new();
+            root.write("proc/7/cmdline", &format!("AppId={id}\0"));
+            assert_eq!(scan(&root.root()), "", "{id}");
+        }
     }
 
     proptest! {
