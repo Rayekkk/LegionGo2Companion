@@ -166,6 +166,8 @@ pub fn processes(root: &Root) -> impl Iterator<Item = std::path::PathBuf> {
 mod tests {
     use super::*;
     use crate::core::testing::Scratch;
+    use crate::core::testing::random::{cases, damage};
+    use proptest::prelude::*;
 
     fn dmi(root: &Scratch, fields: &[(&str, &str)]) -> Device {
         let _ = std::fs::remove_dir_all(root.0.join("sys/class/dmi"));
@@ -281,5 +283,25 @@ mod tests {
         assert!(busy(true));
         root.write("proc/41/comm", "fwupdmgr\n");
         assert!(busy(false));
+    }
+
+    proptest! {
+        #![proptest_config(cases(48))]
+
+        /// No damaged or foreign name opens a module of another console.
+        #[test]
+        fn only_a_whole_machine_type_is_a_console(model in "[ -~]{0,8}", version in "[ -~]{0,20}", damage in damage()) {
+            const KNOWN: [&str; 5] = ["83E1", "83L3", "83N6", "83N0", "83N1"];
+            let root = Scratch::new();
+            for (model, version) in [(model, version.clone()), (damage.text("83N0"), version)] {
+                let fields = [("sys_vendor", "LENOVO"), ("product_name", &model), ("product_version", &version)];
+                let device = dmi(&root, &fields);
+                let known = KNOWN.contains(&model.trim()) || version.trim().starts_with("Legion Go");
+                prop_assert!(known || device.console.is_none(), "{:?}", device);
+                let go2 = ["83N0", "83N1"].contains(&model.trim());
+                prop_assert_eq!(device.console == Some(Console::Go2), go2);
+                prop_assert!(!device.power_led || KNOWN.contains(&model.trim()));
+            }
+        }
     }
 }

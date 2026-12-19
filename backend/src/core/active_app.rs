@@ -64,7 +64,9 @@ pub fn scan(root: &Root) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::testing::random::{any_json, cases};
     use crate::core::testing::{Scratch, vectors};
+    use proptest::prelude::*;
 
     #[test]
     fn app_ids_are_accepted_as_in_2_5_0() {
@@ -101,5 +103,40 @@ mod tests {
         root.write("proc/9/cmdline", "reaper\0SteamLaunch\0AppId=222\0--\0");
         root.write("proc/10/cmdline", "reaper\0AppId=x1\0AppId=0\0");
         assert_eq!(scan(&root.root()), "222");
+    }
+
+    proptest! {
+        #![proptest_config(cases(64))]
+
+        #[test]
+        fn an_id_is_a_number_or_a_short_plain_name(number in any::<u64>(), name in "[A-Za-z0-9_.-]{1,64}", bad in "[^A-Za-z0-9_.-]", any in any_json()) {
+            prop_assert_eq!(app_id(&number.into()), Some(number.to_string()));
+            prop_assert_eq!(app_id(&name.clone().into()), Some(name.clone()));
+            for wrong in [format!("{name}{bad}"), format!("{bad}{name}"), format!("{name:x<65}"), String::new()] {
+                prop_assert_eq!(app_id(&wrong.into()), None);
+            }
+            let text = any.is_i64() || any.is_u64() || any.is_string();
+            prop_assert!(text || app_id(&any).is_none());
+            let nothing = any.is_null() || any == "";
+            prop_assert_eq!(app_id_or_none(&any), if nothing { Some(String::new()) } else { app_id(&any) });
+        }
+
+        /// Any program may have anything in its arguments and environment.
+        #[test]
+        fn the_game_is_a_number_wherever_it_stands(id in 1..u32::MAX, junk in prop::collection::vec(any::<u8>(), 0..40)) {
+            let root = Scratch::new();
+            for (pid, file) in [("7", "environ"), ("8", "cmdline")] {
+                root.write(&format!("proc/{pid}/{file}"), "");
+                let path = root.0.join(format!("proc/{pid}/{file}"));
+                std::fs::write(&path, &junk).unwrap();
+                prop_assert_eq!(scan(&root.root()), "");
+            }
+            for (pid, file, item) in [("7", "environ", "SteamAppId="), ("8", "cmdline", "AppId=")] {
+                let id = format!("{id}{pid}");
+                let data = [&junk[..], b"\0", item.as_bytes(), id.as_bytes(), b"\0", &junk[..]].concat();
+                std::fs::write(root.0.join(format!("proc/{pid}/{file}")), data).unwrap();
+                prop_assert_eq!(scan(&root.root()), id);
+            }
+        }
     }
 }

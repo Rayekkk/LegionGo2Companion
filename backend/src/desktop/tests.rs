@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 
+mod random;
+
 use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -390,13 +392,13 @@ mod install {
         root.write(&format!("{PLUGIN}/desktop/icon.svg"), "<svg/>");
     }
 
-    struct Home {
-        root: Scratch,
+    pub struct Home {
+        pub root: Scratch,
         env: crate::core::Env,
     }
 
     impl Home {
-        fn new() -> Self {
+        pub fn new() -> Self {
             let root = Scratch::new();
             payload(&root, "one");
             let env = env(&root);
@@ -408,14 +410,14 @@ mod install {
         fn app(&self) -> DesktopInstall {
             DesktopInstall::new(self.env.plugin.clone(), self.account()).unwrap()
         }
-        fn install(&self) -> Result<(), dk::Error> {
+        pub fn install(&self) -> Result<(), dk::Error> {
             self.app().install(ORIGIN, "secret-token", &self.env.diag)
         }
         fn path(&self, path: &str) -> PathBuf {
             self.root.0.join(path)
         }
         /// Every file below home.
-        fn files(&self) -> Vec<String> {
+        pub fn files(&self) -> Vec<String> {
             let home = self.path("home/deck");
             let (mut folders, mut files) = (vec![home.clone()], vec![]);
             while let Some(folder) = folders.pop() {

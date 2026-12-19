@@ -5,6 +5,9 @@
 //! connection of our own to the system bus. The static program cannot load libsystemd, and `busctl` cannot hold an
 //! inhibitor, so the few D-Bus messages this takes are written here.
 
+#[cfg(test)]
+mod tests;
+
 use std::collections::VecDeque;
 use std::io::IoSliceMut;
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};

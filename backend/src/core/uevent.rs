@@ -110,7 +110,46 @@ impl Uevents {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
+    use crate::core::testing::random::{cases, damage};
+
+    proptest! {
+        #![proptest_config(cases(128))]
+
+        #[test]
+        fn one_damaged_value_leaves_the_others(
+            action in "[a-z]{1,8}",
+            path in "/[!-~]{0,30}",
+            values in prop::collection::btree_map("[A-Z_]{1,8}", "[ -~]{0,12}", 0..5),
+            junk in "[^=\0]{0,8}",
+        ) {
+            let mut data = format!("{action}@{path}\0{junk}\0").into_bytes();
+            for (key, value) in &values {
+                data.extend(format!("{key}={value}\0").bytes());
+            }
+            prop_assert_eq!(Uevent::parse(&data), Some(Uevent { action, path, values }));
+        }
+
+        #[test]
+        fn a_cut_or_damaged_event_gives_only_what_it_holds(
+            damage in damage(), any in prop::collection::vec(any::<u8>(), 0..40)
+        ) {
+            let good = b"bind@/devices/0003:17EF:61EB.0001\0SUBSYSTEM=hid\0HID_ID=0003:000017EF:000061EB\0";
+            for data in [damage.of(good), any] {
+                let text = String::from_utf8_lossy(&data).into_owned();
+                let Some(event) = Uevent::parse(&data) else { continue };
+                prop_assert!(!event.action.is_empty() && event.path.starts_with('/'));
+                let head = format!("{}@{}", event.action, event.path);
+                prop_assert!(text.starts_with(&head));
+                for (key, value) in &event.values {
+                    let line = format!("{key}={value}");
+                    prop_assert!(text.contains(&line));
+                }
+            }
+        }
+    }
 
     #[test]
     fn an_event_gives_its_action_path_and_values() {

@@ -4,6 +4,8 @@
 //! What tests of the core and of every module start from: a folder in the place of `/`, a clock moved by hand, an
 //! [`Env`] over both, and a module that records what the core does with it.
 
+pub mod random;
+
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::future::Future;

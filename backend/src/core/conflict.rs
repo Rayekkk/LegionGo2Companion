@@ -160,7 +160,9 @@ fn inode(_info: &std::fs::Metadata) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::testing::random::{any_json, cases, damage};
     use crate::core::testing::{Scratch, env, vectors};
+    use proptest::prelude::*;
 
     #[test]
     fn names_are_recognized_as_in_2_5_0() {
@@ -267,5 +269,26 @@ mod tests {
             Conflicts::new(&link).scan(&diag).unwrap(),
             ["LeGo Vibe Control"]
         );
+    }
+
+    proptest! {
+        #![proptest_config(cases(48))]
+
+        /// Other plugins write these: a broken one hides neither a predecessor nor makes one up.
+        #[test]
+        fn any_manifest_beside_a_predecessors_changes_nothing(
+            any in any_json(), damage in damage(), junk in prop::collection::vec(any::<u8>(), 0..40), name in "[a-z]{1,9}"
+        ) {
+            let mut plugins = Plugins::new();
+            plugins.add("renamed", "\u{feff}{\"name\": \"LeGo_TDP\"}");
+            let other = dk::json!({"name": name, "any": any}).to_string();
+            let manifests = [other.clone().into_bytes(), damage.of(other.as_bytes()), junk, any.to_string().into_bytes()];
+            for (number, manifest) in manifests.iter().enumerate() {
+                plugins.add(&format!("other{number}"), "");
+                let path = plugins.0.0.join(format!("plugins/other{number}/plugin.json"));
+                std::fs::write(path, manifest).unwrap();
+            }
+            prop_assert_eq!(plugins.scan(), ["LeGoTDP"]);
+        }
     }
 }

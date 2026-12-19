@@ -2,6 +2,8 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Portions copyright (c) 2026 piyush-tyagi-13 and M4ttiA, MIT - see LICENSE.MIT
 
+mod random;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};

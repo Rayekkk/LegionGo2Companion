@@ -120,7 +120,7 @@ fn is_go_hid_id(name: &str) -> bool {
     pid_ok && !inst.is_empty() && inst.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn parse_hid_id(value: &str) -> Option<(u16, u16)> {
+pub(super) fn parse_hid_id(value: &str) -> Option<(u16, u16)> {
     let mut parts = value.split(':');
     if parts.next()? != "0003" {
         return None;

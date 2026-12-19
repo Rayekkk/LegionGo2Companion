@@ -515,6 +515,7 @@ fn rank_sections(lines: &[String]) -> Vec<(usize, usize)> {
     out
 }
 
+// deliberate: no random test of its own, `iwd_rank_snapshot_from_str` feeds it every line of a random file
 fn parse_ini_kv<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     let trimmed = line.trim_start();
     let rest = trimmed.strip_prefix(key)?;

@@ -4,6 +4,8 @@
 //! The whole page over a fake network, fake controllers and a fake fwupdtool ([`World`]), with images signed by a key
 //! made for the run. Nothing here reaches a device or the network.
 
+mod random;
+
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};

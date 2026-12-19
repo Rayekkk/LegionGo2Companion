@@ -7,6 +7,7 @@ mod cpu;
 mod helper;
 mod keeping;
 mod profiles;
+mod random;
 
 use std::fs::File;
 use std::future::Future;
