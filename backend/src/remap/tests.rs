@@ -11,10 +11,11 @@ use dk::Error;
 use serde_json::{Value, json};
 
 use super::profile::{
-    ACTION_LABELS, PROFILE_NAME, RemapState, build_profile, events_for_block, mapping_blocks,
-    profile_matches, profile_name, render_mapping, source_for_block, valid_profile,
+    ACTION_LABELS, PROFILE_NAME, RemapState, action_events, build_profile, events_for_block,
+    mapping_blocks, profile_matches, profile_name, render_mapping, restore_confirmed,
+    source_for_block, valid_profile,
 };
-use super::{Remap, RemapHw, remap_err};
+use super::{RealHw, Remap, RemapHw, remap_err};
 use crate::core::testing::{Scratch, env, op, run, vectors};
 use crate::core::work::{Kind, Op};
 use crate::core::{Env, Module, Name};
@@ -57,6 +58,13 @@ struct FakeState {
     stopping: bool,
     load_calls: usize,
     fail_bus: Option<String>,
+    /// Only the device does not answer.
+    fail_device: Option<String>,
+    /// How often the device was asked for its name, and the bus for its devices.
+    names: usize,
+    trees: usize,
+    /// InputPlumber's process.
+    pid: u32,
     /// InputPlumber takes a profile and keeps its own.
     stubborn: bool,
     /// It writes a name in its own way.
@@ -76,6 +84,10 @@ impl Default for FakeState {
             stopping: false,
             load_calls: 0,
             fail_bus: None,
+            fail_device: None,
+            names: 0,
+            trees: 0,
+            pid: 0,
             stubborn: false,
             requotes: false,
         }
@@ -101,6 +113,7 @@ impl FakeHw {
 impl RemapHw for FakeHw {
     fn busctl_text(&self, args: &[&str], _timeout: Duration) -> Result<String, Error> {
         let mut s = self.state.lock().unwrap();
+        s.trees += usize::from(args.first() == Some(&"tree"));
         if let Some(err) = &s.fail_bus {
             return Err(remap_err(err.clone()));
         }
@@ -123,8 +136,11 @@ impl RemapHw for FakeHw {
     }
 
     fn busctl_json(&self, args: &[&str]) -> Result<Value, Error> {
-        let s = self.state.lock().unwrap();
-        if let Some(err) = &s.fail_bus {
+        let mut s = self.state.lock().unwrap();
+        s.names += usize::from(args.get(4) == Some(&"Name"));
+        let property = args.first() == Some(&"get-property");
+        let device = s.fail_device.as_ref().filter(|_| property);
+        if let Some(err) = s.fail_bus.as_ref().or(device) {
             return Err(remap_err(err.clone()));
         }
         match args.first().copied() {
@@ -134,7 +150,10 @@ impl RemapHw for FakeHw {
                 _ => Err(remap_err("unknown property")),
             },
             Some("call") if args.get(4) == Some(&"GetProfileYaml") => Ok(json!([s.profile])),
-            Some("call") if args.get(4) == Some(&"GetConnectionUnixProcessID") => Ok(json!([0])),
+            Some("call") if args.get(4) == Some(&"GetNameOwner") => Ok(json!([":1.7"])),
+            Some("call") if args.get(4) == Some(&"GetConnectionUnixProcessID") => {
+                Ok(json!([s.pid]))
+            }
             _ => Err(remap_err(format!("unexpected busctl_json: {args:?}"))),
         }
     }
@@ -240,6 +259,11 @@ fn the_buttons_change_and_the_original_profile_comes_back() {
             rig.profile().contains("button: East"),
             "another mapping stays"
         );
+        let actions = reply["state"]["actions"].as_array().unwrap();
+        assert_eq!(actions.len(), ACTION_LABELS.len());
+        for (shown, (id, label)) in actions.iter().zip(ACTION_LABELS) {
+            assert_eq!(shown, &json!({"id": id, "label": label}));
+        }
         for (button, action) in [("up", "escape"), ("page", "jump")] {
             let bad = rig.set(button, action).await;
             assert_eq!(bad["ok"], false);
@@ -478,9 +502,74 @@ fn another_number_of_the_device_is_found_but_no_other_device() {
         rig.state().name = "Lenovo Legion Go 2".into();
         rig.state().caps.pop();
         assert_eq!(rig.set("page", "f4").await["error"], text);
+        rig.state().caps = ["Guide", "North"]
+            .map(|button| format!("Gamepad:Button:{button}"))
+            .into();
+        assert_eq!(rig.set("page", "f4").await["error"], text);
         assert!(!rig.profile().contains("KeyF4"));
         rig.unload().await;
     });
+}
+
+/// A device that only stalls is still there: taken for a missing one, its buttons would never be given back.
+#[test]
+fn a_device_that_stalls_is_not_a_missing_one() {
+    run(async {
+        let rig = Rig::new();
+        rig.start().await;
+        rig.enable(true).await;
+        let found = || {
+            let error = rig.module.worker().find_device().unwrap_err();
+            error.message().to_owned()
+        };
+        rig.state().fail_device = Some(STALLED.into());
+        rig.state().names = 0;
+        assert_eq!(found(), STALLED);
+        assert_eq!(rig.state().names, 1, "each question may take seconds");
+        let reply = rig.enable(false).await;
+        assert_eq!(reply["error"], STALLED);
+        assert_eq!(rig.saved()["enabled"], true);
+
+        rig.state().fail_device = Some(ABSENT.into());
+        let path = "/org/shadowblip/InputPlumber/CompositeDevice0";
+        for known in [path, ""] {
+            rig.module.worker().lock().device_path = known.into();
+            let text = "InputPlumber is not managing a compatible Go 2 controller.";
+            assert_eq!(found(), text, "{known}");
+        }
+        rig.state().fail_device = None;
+        assert_eq!(rig.enable(false).await["ok"], true);
+        assert_eq!(rig.profile(), BASELINE_YAML);
+        rig.unload().await;
+    });
+}
+
+#[test]
+fn a_profile_that_replaced_ours_is_the_one_that_comes_back() {
+    run(async {
+        let rig = Rig::new();
+        rig.start().await;
+        rig.enable(true).await;
+        let other = BASELINE_YAML
+            .replace("Legion Go 2 Default", "Steam")
+            .replace("button: Screenshot", "button: QuickAccess");
+        rig.state().profile = other.clone();
+        assert_eq!(rig.set("page", "f3").await["ok"], true);
+        assert!(rig.profile().contains("KeyF3"));
+        rig.enable(false).await;
+        assert_eq!(rig.profile(), other);
+        rig.unload().await;
+    });
+}
+
+/// With what busctl answers without a bus.
+#[test]
+fn the_bus_is_asked_through_busctl() {
+    let long = Duration::from_secs(20);
+    let text = |answer: Result<String, Error>| answer.map_err(|e| e.message().to_owned());
+    let version = RealHw.busctl_text(&["--version"], long);
+    let wanted = crate::inputplumber::run_busctl(&["--version"], long);
+    assert_eq!(text(version), text(wanted));
 }
 
 #[test]
@@ -524,9 +613,54 @@ fn the_watch_repairs_fast_after_an_event_and_slowly_otherwise() {
         assert!(ours(), "within the first 30 s");
         rig.seconds(40).await;
         lose();
+        rig.module.resumed();
+        rig.seconds(1).await;
+        assert!(ours(), "told of a wake");
+        rig.seconds(40).await;
+        lose();
         rig.env.clock.sleep_until(Some(Duration::from_secs(900)));
         rig.seconds(6).await;
         assert!(ours(), "after a wake");
+        rig.unload().await;
+    });
+}
+
+#[test]
+fn a_new_process_of_inputplumber_gets_the_buttons_at_once() {
+    run(async {
+        let rig = Rig::new();
+        let stat = "42 (inputplumber) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 12345 0 0\n";
+        rig.scratch.write("proc/42/stat", stat);
+        rig.state().pid = 42;
+        rig.start().await;
+        rig.enable(true).await;
+        rig.seconds(40).await;
+        rig.state().profile = BASELINE_YAML.to_owned();
+        std::fs::remove_dir_all(rig.scratch.0.join("proc/42")).unwrap();
+        rig.seconds(6).await;
+        assert_eq!(profile_name(&rig.profile()), PROFILE_NAME);
+        rig.unload().await;
+    });
+}
+
+/// 5, 10, 20, 40 and then 60 s after each failure.
+#[test]
+fn an_inputplumber_that_stays_away_is_asked_less_and_less_often() {
+    run(async {
+        let rig = Rig::new();
+        rig.start().await;
+        rig.enable(true).await;
+        rig.seconds(40).await;
+        rig.down(Some(ABSENT));
+        rig.module.controller_event();
+        rig.state().trees = 0;
+        rig.seconds(300).await;
+        let asked = rig.state().trees;
+        assert!((7..=9).contains(&asked), "{asked}");
+        rig.down(None);
+        rig.state().profile = BASELINE_YAML.to_owned();
+        rig.seconds(65).await;
+        assert_eq!(profile_name(&rig.profile()), PROFILE_NAME);
         rig.unload().await;
     });
 }
@@ -553,6 +687,39 @@ fn the_buttons_come_back_after_controller_maintenance() {
         core.unload().await;
         assert_eq!(rig.profile(), BASELINE_YAML);
     });
+}
+
+#[test]
+fn what_is_not_understood_is_refused() {
+    assert!(valid_profile(BASELINE_YAML));
+    assert!(!valid_profile(&format!("{BASELINE_YAML}\0")));
+    for (button, action) in [("desktop", "jump"), ("up", "escape")] {
+        assert!(action_events(button, action).is_err(), "{button} {action}");
+    }
+    let mapping = render_mapping("desktop", "disabled").unwrap();
+    for event in [
+        "  - mouse:\n",
+        "  - mouse:\n      button:\n",
+        "  - gamepad:\n      button: Left Bumper\n",
+    ] {
+        assert_eq!(events_for_block(&format!("{mapping}{event}")), None);
+    }
+    let saved = |desktop| {
+        let previous = json!({"desktop": desktop, "page": null});
+        json!({"enabled": true, "baseline_profile": BASELINE_YAML, "previous_actions": previous})
+    };
+    assert!(RemapState::sanitize(&saved("escape")).is_ok());
+    assert!(RemapState::sanitize(&saved("jump")).is_err());
+}
+
+#[test]
+fn a_restored_profile_needs_every_mapping() {
+    let (header, blocks) = mapping_blocks(BASELINE_YAML).unwrap();
+    let without_last = format!("{header}{}{}", blocks[0], blocks[1]);
+    let changed = BASELINE_YAML.replace("button: Screenshot", "button: QuickAccess");
+    for restored in [without_last, changed] {
+        assert!(!restore_confirmed(&restored, BASELINE_YAML), "{restored}");
+    }
 }
 
 #[test]
