@@ -142,6 +142,10 @@ struct Slot {
     running: Cell<bool>,
     /// Why its last start failed, "" when it did not or there was none.
     failure: RefCell<String>,
+    /// How many times it was asked to be on or off: an older request that still waits is dropped.
+    asked: Cell<u64>,
+    /// Held while turning it off is being saved, which may go on beside a start.
+    marking: Queue<()>,
     /// `None` until the console is known.
     applies: Cell<Option<bool>>,
     /// Held by whatever runs in the module. Controller and remap share one: both use InputPlumber's filters and
@@ -233,6 +237,8 @@ impl Core {
                 starting: Cell::default(),
                 running: Cell::default(),
                 failure: RefCell::default(),
+                asked: Cell::default(),
+                marking: Queue::default(),
                 applies: Cell::default(),
                 queue: match name {
                     Name::Controller | Name::Remap => shared.clone(),

@@ -329,3 +329,69 @@ fn a_failed_save_leaves_the_newer_choice() {
         assert_eq!(fakes.status("wifi")["enabled"], false);
     });
 }
+
+/// Ask for each a second after the one before, the last once the module starts; what the last came to.
+async fn asked(fakes: &Fakes, first: &[bool], last: bool) -> Value {
+    for method in ["withdraw", "start"] {
+        takes(fakes, Name::Wifi, method, 10);
+    }
+    let ask = |on: bool| {
+        let (core, args) = (fakes.core.clone(), vec![json!("wifi"), json!(on)]);
+        tokio::task::spawn_local(async move {
+            core.call(Source::Decky, "modules_set_enabled", args).await
+        })
+    };
+    let mut answers = vec![];
+    for on in first {
+        answers.push(ask(*on));
+        seconds(1).await;
+    }
+    seconds(12 - first.len() as u64).await;
+    answers.push(ask(last));
+    for answer in answers {
+        answer.await.unwrap().unwrap();
+    }
+    seconds(600).await;
+    fakes.status("wifi")
+}
+
+#[test]
+fn of_several_switches_the_last_counts() {
+    run(async {
+        // also both frontends turning it on, then one turning it off while it starts
+        for first in [&[false, true, true][..], &[false, true, true, true]] {
+            let fakes = started().await;
+            let status = asked(&fakes, first, false).await;
+            assert_eq!(status["enabled"], false, "{first:?}: {:?}", fakes.did());
+            assert_eq!(fakes.saved("wifi"), json!({"enabled": false}));
+        }
+        let fakes = started().await;
+        let first = [false, true, false];
+        let status = asked(&fakes, &first, true).await;
+        assert_eq!(status["ready"], true, "{:?}", fakes.did());
+        assert_eq!(status["enabled"], true);
+    });
+}
+
+#[test]
+fn turned_on_again_while_off_is_being_saved_it_is_on() {
+    run(async {
+        let fakes = comes(Name::Fan, |fakes| {
+            takes(fakes, Name::Fan, "start", 5);
+            takes(fakes, Name::Fan, "fan_set_enabled", 5);
+        })
+        .await;
+        seconds(4).await;
+        let (off, on) = tokio::join!(fakes.switch("fan", false), async {
+            seconds(2).await; // the start has ended
+            fakes.switch("fan", true).await
+        });
+        off.unwrap();
+        on.unwrap();
+        seconds(60).await;
+        let did = fakes.did();
+        assert_eq!(did.last().unwrap(), "fan.start", "{did:?}");
+        assert_eq!(fakes.saved("fan"), json!({"enabled": true}));
+        assert_eq!(fakes.status("fan")["ready"], true);
+    });
+}

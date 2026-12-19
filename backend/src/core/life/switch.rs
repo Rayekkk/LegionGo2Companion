@@ -440,8 +440,11 @@ impl Core {
                 "This module is still starting. Try again when it has finished.",
             ));
         }
+        let asked = slot.asked.get() + 1;
+        slot.asked.set(asked);
         if !enabled && slot.starting.get() {
-            self.turn_off_starting(name).await?;
+            // its hardware work is never cut short: it is given back when the start ends
+            self.mark_off(name).await?;
             self.settle(name);
             self.publish();
             return Ok(self.modules());
@@ -450,6 +453,10 @@ impl Core {
         let own = [name];
         let group: &[Name] = if name.is_controller() { &group } else { &own };
         let held = self.hold(group).await;
+        drop(slot.marking.lock().await);
+        if slot.asked.get() != asked {
+            return Ok(self.modules()); // the user has changed their mind since
+        }
         // it may have waited: what let it in is checked again
         self.admit_open()?;
         if self.paused(name) {
@@ -465,6 +472,9 @@ impl Core {
 
     async fn turn_on(self: &Rc<Self>, name: Name, held: Held) -> Result<(), Error> {
         let slot = self.slot(name);
+        if slot.choice().pending && slot.choice().error.is_empty() {
+            self.withdraw(name, "module_withdraw_failed").await; // turned off just before
+        }
         let choice = slot.choice();
         if choice.pending {
             return Err(Error::refusal(
@@ -478,7 +488,8 @@ impl Core {
             resume: choice.resume.clone(),
             ..Choice::on()
         };
-        self.choose(name, |_| Some(on.clone())).await?;
+        self.choose(name, |now| (!now.pending).then(|| on.clone()))
+            .await?;
         match self.start_in_turn(name, Some(held)).await {
             None => Ok(()), // it goes on alone: the status says "starting"
             Some((Ok(()), _held)) => self.bring_back(name).await,
@@ -497,20 +508,9 @@ impl Core {
         if !slot.enabled() && !slot.choice().pending {
             return Ok(());
         }
-        if slot.enabled() {
-            self.release_fan(name).await?;
-        }
         self.mark_off(name).await?;
         self.withdraw(name, "module_withdraw_failed").await;
         Ok(())
-    }
-
-    /// Its hardware work is never cut short: the module is withdrawn when the start ends.
-    async fn turn_off_starting(&self, name: Name) -> Result<(), Error> {
-        if self.slot(name).enabled() {
-            self.release_fan(name).await?;
-        }
-        self.mark_off(name).await
     }
 
     /// The fan goes back to the firmware first, also when the choice cannot be saved and beside a start that hangs.
@@ -534,6 +534,12 @@ impl Core {
     /// Save that the module is to be off, with what turning it on again brings back.
     async fn mark_off(&self, name: Name) -> Result<(), Error> {
         let slot = self.slot(name);
+        let _one = slot.marking.lock().await;
+        if slot.enabled() {
+            self.release_fan(name).await?;
+        } else if !slot.choice().pending {
+            return Ok(()); // off already
+        }
         let choice = slot.choice();
         // what is still to be brought back is the user's choice; the live state is only what came before it
         let resume = match choice.pending || choice.update || !choice.resume.is_empty() {
