@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 
-//! Switches, hardware that comes, updaters, maintenance, failed scans and a predecessor in random order beside each
-//! other, over modules whose work takes random time. Then it gets quiet, and what must always hold is checked.
+//! Switches, hardware that comes, updaters, maintenance, failed scans, a full disk and a predecessor in random order
+//! beside each other, over modules whose work takes random time. Then it gets quiet, and what must always hold is
+//! checked.
 
 use proptest::prelude::*;
 use proptest::sample::select;
@@ -17,6 +18,7 @@ enum Event {
     Updater { seconds: u64 },
     Maintenance { seconds: u64 },
     ScanFails,
+    DiskFull { seconds: u64 },
     Predecessor,
 }
 
@@ -35,6 +37,7 @@ fn event() -> impl Strategy<Value = Event> {
         2 => (0..20u64).prop_map(|seconds| Event::Updater { seconds }),
         2 => (0..20u64).prop_map(|seconds| Event::Maintenance { seconds }),
         1 => Just(Event::ScanFails),
+        2 => (0..20u64).prop_map(|seconds| Event::DiskFull { seconds }),
         1 => Just(Event::Predecessor),
     ]
 }
@@ -167,6 +170,19 @@ async fn happen(fakes: Rc<Fakes>, event: Event, refused: Rc<Cell<bool>>) {
                 std::fs::rename(&away, &plugins).unwrap();
             }
         }
+        Event::DiskFull { seconds: time } => {
+            let (settings, away) = (root.join("settings"), root.join("no-space"));
+            let saving = fakes.core.saving.lock().await;
+            if settings.is_dir() {
+                std::fs::rename(&settings, &away).unwrap();
+                fakes.root.write("settings", "a full disk");
+                drop(saving);
+                seconds(time).await;
+                let _saving = fakes.core.saving.lock().await;
+                std::fs::remove_file(&settings).unwrap();
+                std::fs::rename(&away, &settings).unwrap();
+            }
+        }
         Event::Predecessor => {
             let _ = std::fs::create_dir(root.join("plugins/LeGoTDP"));
         }
@@ -182,6 +198,8 @@ async fn play(round: Round) -> Vec<String> {
     let (quiet, turn) = (Rc::new(Cell::new(false)), Rc::default());
     let seen = Name::ALL.map(|name| watch(&fakes, name, &round, &quiet, &turn));
     fakes.core.start().await;
+    let full = |(_, event): &(u64, Event)| matches!(event, Event::DiskFull { .. });
+    let was_full = round.events.iter().any(full);
     let mut last: [Option<(bool, Rc<Cell<bool>>)>; 9] = Default::default();
     let mut running = vec![];
     for (wait, event) in round.events {
@@ -225,7 +243,9 @@ async fn play(round: Round) -> Vec<String> {
         let file = fakes.root.0.join("settings/module_settings.json");
         if file.exists() {
             check(
-                fakes.saved(name.as_str()) == saved.unwrap_or_default(),
+                // that the hardware is not given back counts also when it could not be saved
+                fakes.saved(name.as_str()) == saved.unwrap_or_default()
+                    || was_full && choice.pending,
                 "not saved",
             );
         }
@@ -238,7 +258,8 @@ async fn play(round: Round) -> Vec<String> {
         if slot.enabled() && slot.applies() {
             check(runs || failed, "on but does not run");
             check(
-                !runs || choice == Choice::on(),
+                // a band policy that could not be saved as brought back waits for the next start
+                !runs || choice == Choice::on() || was_full && name == Name::Wifi,
                 "its choices did not come back",
             );
             check(status["ready"] == (runs && !failed), "the status is wrong");
