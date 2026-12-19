@@ -393,6 +393,7 @@ fn the_finished_report_has_every_section_and_nothing_private() {
         }
         // reading a value of hid-lenovo-go sends a request to the controller: names only
         assert!(!text.contains("0x41a") && !text.contains("windows"));
+        assert!(!text.contains("  uevent\n"), "the driver's own files only");
     }
 }
 
@@ -602,7 +603,56 @@ fn empty_values_and_errors_without_a_text_are_named() {
     root.write("sys/class/power_supply/BAT0/status", "\n");
     let power = collect::power(&context(&root, facts(), &Arc::default())).unwrap();
     assert!(power.join("\n").contains(" status=(empty) "), "{power:?}");
-    assert_eq!(collect::reason(&Error::new("ValueError", "")), "ValueError");
+    for (name, text, reason) in [
+        ("ValueError", "", "ValueError"),
+        ("ValueError", "ValueError", "ValueError"),
+        ("ValueError", "odd", "ValueError: odd"),
+        ("TimeoutError", "command timed out", "timed out"),
+    ] {
+        assert_eq!(collect::reason(&Error::new(name, text)), reason);
+    }
+}
+
+#[test]
+fn a_failed_program_is_told_from_a_slow_one() {
+    let root = console();
+    let mut context = context(&root, facts(), &Arc::default());
+    context.tools = Arc::new(Ends(Some(3), "", ""));
+    let (_, devices) = SECTIONS
+        .iter()
+        .find(|(name, _)| *name == "fwupd devices")
+        .unwrap();
+    let refused = devices(&context).unwrap_err();
+    assert_eq!(refused.message(), "busctl exited with 3");
+}
+
+#[test]
+fn only_a_peripherals_battery_loses_its_name() {
+    let root = Scratch::new();
+    for (path, value) in [
+        ("BAT1/type", "Battery"),
+        ("BAT1/scope", "Device"),
+        ("dock/type", "USB"),
+        ("SECRET/type", "Battery"),
+        ("SECRET/scope", "Device"),
+    ] {
+        root.write(&format!("sys/class/power_supply/{path}"), value);
+    }
+    let power = collect::power(&context(&root, facts(), &Arc::default())).unwrap();
+    for line in ["BAT1: type=Battery", "dock: type=USB"] {
+        assert!(power.contains(&line.to_owned()), "{power:?}");
+    }
+    assert!(!power.concat().contains("SECRET"), "{power:?}");
+}
+
+#[test]
+fn what_fan_controls_self_test_passed_on_is_listed() {
+    let root = console();
+    let saved = r#"{"validated": [["RRCN99WW", "1.20"]]}"#;
+    root.write("var/lib/legiongo2companion-fan/fan_firmware.json", saved);
+    let text = report(&root, facts());
+    let list = "Fan self-tested BIOS/EC pairs: RRCN16WW/1.16, RRCN99WW/1.20\n";
+    assert!(text.contains(list), "{text}");
 }
 
 /// The lines of a section.
@@ -648,6 +698,15 @@ fn the_systems_programs_and_memory_are_read_for_real() {
     write_bytes(&root, "dev/mem", &memory);
     let read = collect::System.memory(&root.0.join("dev/mem"), 4096 + 0x300, 0xFF);
     assert_eq!(read.unwrap(), memory[4096 + 0x300..][..0xFF]);
+    if !Path::new("/var/lib/legiongo2companion-tdp").exists() {
+        assert!(!collect::System.ryzenadj_verified());
+    }
+    // another test may hold it for a moment
+    let began = Instant::now();
+    while collect::System.ryzenadj_lock().is_none() {
+        assert!(began.elapsed() < Duration::from_secs(60), "never free");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 #[cfg(unix)]
@@ -659,6 +718,10 @@ fn a_journal_full_of_the_longest_records_is_read_whole() {
     let (long, most) = (Duration::from_secs(20), super::logs::JOURNAL_BYTES);
     let done = super::program::run(&program, "C", long, most).unwrap();
     assert_eq!((done.code, done.flooded), (Some(0), false));
+    // and what it may complain
+    let script = "exec head -c 16384 /dev/zero >&2";
+    let done = super::program::run(&["/bin/sh", "-c", script], "C", long, most).unwrap();
+    assert_eq!((done.stderr.len(), done.flooded), (16384, false));
 }
 
 #[test]
@@ -780,6 +843,12 @@ fn ec_memory_is_read_only_where_the_dsdt_says_and_private_fields_are_blanked() {
     assert!(reads.is_empty() && text.unwrap().contains("declares no EC memory window"));
     let (text, reads) = read(&dsdt()[1..], go1());
     assert!(reads.is_empty() && text.unwrap_err().message() == "not a complete DSDT");
+    for (at, byte) in [(0, b'X'), (4, !dsdt()[4])] {
+        let mut damaged = dsdt(); // its name or its length
+        damaged[at] = byte;
+        let (text, reads) = read(&damaged, go1());
+        assert!(reads.is_empty() && text.unwrap_err().message() == "not a complete DSDT");
+    }
     let (text, reads) = read(&vec![0; (512 << 10) + 5], go1());
     assert!(reads.is_empty() && text.unwrap_err().message() == "larger than 512 KiB");
     let mut largest = vec![0; 512 << 10];
@@ -898,6 +967,15 @@ fn log_records_are_normalised_as_in_2_5_0() {
 }
 
 #[test]
+fn a_place_in_the_code_has_a_line() {
+    let mut record = event(60, "error", "tdp", "apply_failed");
+    let frame = |line: i64| json!({"file": "tdp.rs", "function": "apply", "line": line});
+    record["error"] = json!({"type": "OSError", "frames": [frame(0), frame(1), frame(-1)]});
+    let event = normalize_event(&record, "backend").unwrap();
+    assert_eq!(event["error"]["frames"], json!([frame(1)]));
+}
+
+#[test]
 fn only_a_whole_time_with_its_offset_is_a_records_time() {
     let read = |rest: &str| {
         let time = format!("2026-12-15T10:11:12{rest}");
@@ -954,6 +1032,11 @@ fn only_a_log_that_was_read_can_say_that_nothing_went_wrong() {
     write_log(&root, "events.jsonl.2", &format!("{info}\n").repeat(12_000));
     let cut = "no warnings or errors\nthe oldest part of the log was not read";
     assert_eq!(events(&root).unwrap(), cut);
+    let newest = event(60, "warning", "tdp", "apply_slow");
+    let long = format!("{info}\n").repeat(12_000) + &format!("{newest}\n");
+    write_log(&root, "events.jsonl.2", &long);
+    let found = "tdp.apply_slow warning: 1\nthe oldest part of the log was not read";
+    assert_eq!(events(&root).unwrap(), found);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -1051,6 +1134,11 @@ fn a_log_file_that_could_be_somebody_elses_is_not_read() {
     std::fs::remove_file(&file).unwrap();
     nix::unistd::mkfifo(&file, nix::sys::stat::Mode::from_bits_truncate(0o600)).unwrap();
     unsafe_file("a pipe");
+    let moved = root.0.join("moved");
+    std::fs::rename(&folder, &moved).unwrap();
+    symlink(&moved, &folder).unwrap();
+    let log = read_events(&folder);
+    assert!(log.events.is_empty() && log.warnings.contains("backend_unsafe"));
 }
 
 #[test]
@@ -1184,6 +1272,14 @@ fn modules_that_run_are_asked_and_one_that_does_not_answer_is_left_out() {
         assert!(text.contains("Fan: unavailable: timed out\n"), "{text}");
         assert!(text.contains("skipped: the Fan module is on"));
         assert_eq!(plugin.did(), ["tdp.get_caps", "fan.fan_get_state"]);
+        tdp.on("get_caps", |_, _| async {
+            Ok(json!({"ok": false, "error": "The limits are busy.", "state": {}}))
+        });
+        let text = read().await;
+        assert!(
+            text.contains("TDP: unavailable: The limits are busy.\n"),
+            "{text}"
+        );
         plugin.switch("tdp", false).await.unwrap();
         plugin.did();
         let text = read().await;

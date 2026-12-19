@@ -126,9 +126,26 @@ mod tests {
         // the limit holds for all of it, not for each piece that is read
         let done = sh("exec head -c 100000 /dev/zero", long, [70_000, 64]);
         assert!(done.flooded && done.stdout.len() == 70_000);
+        let done = sh("exec head -c 70000 /dev/zero", long, [70_000, 64]);
+        assert!(!done.flooded && done.stdout.len() == 70_000);
         assert!(began.elapsed() < Duration::from_secs(10));
         let missing = run(&["/nowhere/tool"], "C", long, [1, 1]).unwrap_err();
         assert_eq!(missing.name(), "FileNotFoundError");
+    }
+
+    #[test]
+    fn an_ended_program_does_not_run_on() {
+        let script = "echo $$ xxxxxxxxxxxxxxxxxxxx; exec sleep 120";
+        let done = sh(script, Duration::from_secs(60), [20, 64]);
+        assert!(done.flooded);
+        let text = String::from_utf8(done.stdout).unwrap();
+        let stat = format!("/proc/{}/stat", text.split(' ').next().unwrap());
+        let began = Instant::now();
+        // gone, or dead and not waited for
+        while std::fs::read_to_string(&stat).is_ok_and(|stat| !stat.contains(") Z ")) {
+            assert!(began.elapsed() < Duration::from_secs(60), "still running");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     #[test]
