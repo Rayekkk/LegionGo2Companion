@@ -141,6 +141,8 @@ struct Slot {
     health: RefCell<Health>,
     /// It starts, or its choices are being brought back: its calls are refused.
     starting: Cell<bool>,
+    /// It was started at least once, whatever came of it.
+    begun: Cell<bool>,
     /// `None` until the console is known.
     applies: Cell<Option<bool>>,
     /// Held by whatever runs in the module. Controller and remap share one: both use InputPlumber's filters and
@@ -235,6 +237,7 @@ impl Core {
                     error: String::new(),
                 }),
                 starting: Cell::default(),
+                begun: Cell::default(),
                 applies: Cell::default(),
                 queue: match name {
                     Name::Controller | Name::Remap => shared.clone(),
@@ -279,6 +282,12 @@ impl Core {
 
     fn slot(&self, name: Name) -> &Slot {
         &self.slots[name as usize]
+    }
+
+    /// It starts, or a running pass over the modules still has to come to it.
+    fn starting(&self, slot: &Slot) -> bool {
+        let waits = slot.enabled() && !slot.ready() && !slot.begun.get();
+        slot.starting.get() || waits && self.pass.try_lock().is_err()
     }
 
     fn op(&self, name: Name, kind: Kind) -> Op {
@@ -399,9 +408,9 @@ impl Core {
             .with(Key::NotApplicable, names(&|s| !s.applies()))
             .with(
                 Key::Failed,
-                names(&|s| !s.ready() && !s.starting.get() || s.choice().pending),
+                names(&|s| !s.ready() && !self.starting(s) || s.choice().pending),
             )
-            .with(Key::Starting, names(&|s| s.starting.get()))
+            .with(Key::Starting, names(&|s| self.starting(s)))
             .log();
     }
 
@@ -529,9 +538,7 @@ impl Core {
         }
         for name in &new {
             self.slot(*name).applies.set(Some(true));
-            if self.paused(*name) {
-                self.slot(*name).health.borrow_mut().ready = false; // it starts after the pause
-            }
+            self.slot(*name).health.borrow_mut().ready = false; // until it has started
         }
         if let Some(known) = self.device.borrow_mut().as_mut() {
             known.controller_driver |= device.controller_driver;
@@ -539,7 +546,14 @@ impl Core {
         self.plugin_event("modules_now_applicable")
             .with(Key::Modules, join(&new))
             .log();
-        if self.started.get() && !self.shut() {
+        if self.shut() {
+            // the start waits for a clean scan, the caller does not
+            let me = self.clone();
+            spawn(&self.env.diag, async move {
+                me.start_modules(&new).await;
+                me.publish();
+            });
+        } else {
             self.start_modules(&new).await;
         }
         self.publish();
@@ -583,7 +597,7 @@ impl Core {
                 "error": error,
                 "note": "",
             });
-            if slot.starting.get() {
+            if self.starting(slot) {
                 // also once turned off meanwhile: it is withdrawn when the start ends
                 entry["ready"] = json!(false);
                 entry["starting"] = json!(true);

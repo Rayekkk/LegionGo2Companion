@@ -31,6 +31,8 @@ pub(super) const REFUSALS: [&str; 8] = [
 /// After an update the band policy waits for Wi-Fi to connect again: about two minutes, then the next start tries.
 const BAND_RETRY: Duration = Duration::from_secs(20);
 const BAND_ATTEMPTS: u32 = 6;
+/// How often a start that waits for a clean conflict scan looks again.
+const GUARD_POLL: Duration = Duration::from_secs(1);
 
 /// Work ended by a stop or a pause: nothing failed, and what is saved says how to go on.
 fn interrupted(error: &Error) -> bool {
@@ -38,9 +40,18 @@ fn interrupted(error: &Error) -> bool {
 }
 
 impl Core {
-    /// Start these modules, the enabled ones that apply, and let what is left from before go on beside the calls.
+    /// Start these modules, the enabled ones that apply and do not run yet, and let what is left from before go on
+    /// beside the calls. While the conflict scan fails nothing starts; after a conflict or a stop nothing ever does.
     pub(super) async fn start_modules(self: &Rc<Self>, names: &[Name]) {
         let _one = self.pass.lock().await;
+        while self.started.get() && self.shut() {
+            if self.wait_or_close(GUARD_POLL).await {
+                return;
+            }
+        }
+        if !self.started.get() {
+            return;
+        }
         for &name in names {
             let slot = self.slot(name);
             if slot.choice().pending && slot.applies() && !self.paused(name) {
@@ -59,8 +70,9 @@ impl Core {
             if self.closing.requested() || !self.started.get() {
                 return;
             }
-            // the user may be turning it on right now
-            if !slot.enabled() || !slot.applies() || self.paused(name) || slot.starting.get() {
+            // the user may be turning it on right now, or have done so while this waited
+            let runs = slot.starting.get() || slot.begun.get() && slot.ready();
+            if !slot.enabled() || !slot.applies() || self.paused(name) || runs {
                 continue;
             }
             if let Some((Ok(()), held)) = self.start_in_turn(name, None).await
@@ -170,7 +182,7 @@ impl Core {
             stop.request();
         }
         *slot.stop.borrow_mut() = stop;
-        let failed_before = !slot.ready();
+        let failed_before = slot.begun.replace(true) && !slot.ready();
         *slot.health.borrow_mut() = Health {
             ready: false,
             error: String::new(),
@@ -440,7 +452,7 @@ impl Core {
                 "This module does not apply to this console.",
             ));
         }
-        if enabled && slot.starting.get() {
+        if enabled && self.starting(slot) {
             return Err(Error::refusal(
                 "This module is still starting. Try again when it has finished.",
             ));

@@ -305,6 +305,60 @@ mod startup {
         });
     }
 
+    #[test]
+    fn a_module_that_comes_during_startup_starts_once() {
+        run(async {
+            let fakes = Fakes::new();
+            let rgb = fakes.module(Name::Rgb);
+            rgb.applies.set(false);
+            let comes = async {
+                while fakes.core.device().is_none() {
+                    tokio::task::yield_now().await;
+                }
+                rgb.applies.set(true);
+                fakes.core.controller_event().await;
+            };
+            tokio::join!(fakes.core.start(), comes);
+            assert_eq!(ending(&fakes.did(), "rgb.start"), 1);
+            assert_eq!(fakes.status("rgb")["ready"], true);
+        });
+    }
+
+    #[test]
+    fn of_two_modules_that_come_the_second_is_not_ready_before_its_turn() {
+        run(async {
+            let fakes = Fakes::new();
+            for name in [Name::Vibration, Name::Rgb] {
+                fakes.module(name).applies.set(false);
+            }
+            fakes.core.start().await;
+            fakes.did();
+            for name in [Name::Vibration, Name::Rgb] {
+                fakes.module(name).applies.set(true);
+            }
+            takes(&fakes, Name::Vibration, "start", 3);
+            let core = fakes.core.clone();
+            let event = tokio::task::spawn_local(async move { core.controller_event().await });
+            seconds(1).await;
+            let rgb = fakes.status("rgb");
+            assert_eq!(
+                (&rgb["ready"], &rgb["starting"]),
+                (&json!(false), &json!(true))
+            );
+            let refused = fakes.call("rgb_get_status", vec![]).await.unwrap_err();
+            assert_eq!(refused, STARTING);
+            // turned on by hand meanwhile it would start twice
+            let refused = fakes.switch("rgb", true).await.unwrap_err();
+            assert_eq!(
+                refused,
+                "This module is still starting. Try again when it has finished."
+            );
+            event.await.unwrap();
+            assert_eq!(fakes.did(), ["vibration.start", "rgb.start"]);
+            assert_eq!(fakes.status("rgb")["ready"], true);
+        });
+    }
+
     /// A Go 1 whose controllers' driver binds after Decky started.
     #[cfg(unix)]
     #[test]
@@ -800,6 +854,10 @@ mod band {
             let fakes = started().await;
             fakes.switch("rgb", false).await.unwrap();
             takes(&fakes, Name::Vibration, "start", 1);
+            for name in [Name::Vibration, Name::Controller] {
+                fakes.core.slot(name).begun.set(false); // still to be started
+            }
+            fakes.did();
             let began = tokio::time::Instant::now();
             let core = fakes.core.clone();
             let late = tokio::task::spawn_local(async move {
@@ -810,6 +868,8 @@ mod band {
             fakes.switch("rgb", true).await.unwrap();
             late.await.unwrap();
             assert!(began.elapsed() < Duration::from_secs(5));
+            let did = fakes.did();
+            assert!(has(&did, "vibration.start") && has(&did, "controller.start"));
         });
     }
 
@@ -1199,6 +1259,76 @@ mod guard {
             fakes.module(Name::Rgb).applies.set(true);
             fakes.core.controller_event().await;
             assert!(fakes.did().is_empty());
+        });
+    }
+
+    /// RGB's hardware came while the folder of the plugins could not be read; the folder is at the second path.
+    async fn came_unscanned() -> (Fakes, std::path::PathBuf, std::path::PathBuf) {
+        let fakes = Fakes::new();
+        fakes.module(Name::Rgb).applies.set(false);
+        fakes.core.start().await;
+        fakes.did();
+        let (plugins, away) = (fakes.root.0.join("plugins"), fakes.root.0.join("away"));
+        std::fs::rename(&plugins, &away).unwrap();
+        seconds(6).await;
+        fakes.module(Name::Rgb).applies.set(true);
+        fakes.core.controller_event().await;
+        assert_eq!(fakes.core.status()["latched"], false);
+        assert_eq!(fakes.status("rgb")["ready"], false);
+        (fakes, plugins, away)
+    }
+
+    #[test]
+    fn hardware_that_came_while_the_scan_failed_starts_after_a_clean_one() {
+        run(async {
+            let (fakes, plugins, away) = came_unscanned().await;
+            std::fs::rename(&away, &plugins).unwrap();
+            seconds(7).await;
+            assert_eq!(fakes.did(), ["rgb.start"]);
+            assert_eq!(fakes.status("rgb")["ready"], true);
+            fakes.call("rgb_get_status", vec![]).await.unwrap();
+            fakes.did();
+            fakes.core.controller_event().await;
+            seconds(300).await;
+            assert!(fakes.did().is_empty());
+        });
+    }
+
+    #[test]
+    fn hardware_that_came_while_the_scan_failed_never_starts_beside_a_predecessor() {
+        run(async {
+            let (fakes, plugins, away) = came_unscanned().await;
+            std::fs::rename(&away, &plugins).unwrap();
+            install_predecessor(&fakes);
+            seconds(60).await;
+            assert_eq!(fakes.core.status()["latched"], true);
+            assert!(!has(&fakes.did(), "rgb.start"));
+            assert_eq!(fakes.status("rgb")["ready"], false);
+        });
+    }
+
+    #[test]
+    fn hardware_that_came_while_the_scan_failed_never_starts_once_it_failed_for_good() {
+        run(async {
+            let (fakes, plugins, away) = came_unscanned().await;
+            seconds(20).await;
+            std::fs::rename(&away, &plugins).unwrap();
+            seconds(60).await;
+            assert_eq!(fakes.core.status()["latched"], true);
+            assert!(!has(&fakes.did(), "rgb.start"));
+            assert_eq!(fakes.status("rgb")["ready"], false);
+        });
+    }
+
+    #[test]
+    fn a_stop_ends_the_wait_for_a_clean_scan() {
+        run(async {
+            let (fakes, plugins, away) = came_unscanned().await;
+            fakes.core.unload().await;
+            std::fs::rename(&away, &plugins).unwrap();
+            seconds(60).await;
+            assert!(!has(&fakes.did(), "rgb.start"));
+            assert_eq!(fakes.status("rgb")["ready"], false);
         });
     }
 

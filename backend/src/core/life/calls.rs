@@ -225,7 +225,7 @@ impl Core {
             "This module does not apply to this console."
         } else if !slot.enabled() {
             "This module is disabled. Enable it in Manage modules."
-        } else if slot.starting.get() {
+        } else if self.starting(slot) {
             "This module is still starting. Try again in a moment."
         } else if !slot.ready() {
             "This module could not start. Retry it in Manage modules."
