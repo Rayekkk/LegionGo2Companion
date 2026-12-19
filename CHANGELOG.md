@@ -58,6 +58,9 @@ All notable changes to Legion Go 2 Companion, newest first.
 - RGB, vibration, button mapping and gyro now also wait for a firmware update that Steam or Discover starts while the
   plugin runs, and a failed check or download says what went wrong.
 
+**Device report**
+- It says when a module is off or the plugin's log could not be read.
+
 **Desktop app**
 - An open window waits for the new version during an update instead of closing with unsaved changes.
 - The full-screen fan curve editor asks about unsaved changes in its own window and says why a curve was not saved.
