@@ -1011,7 +1011,7 @@ fn mac(text: &[u8]) -> usize {
 }
 
 /// The last pass over all that was collected: MAC addresses, lines that name a serial number, UUID, asset tag or
-/// SSID, home folders and the user's name become "<removed>" or "/home/<user>".
+/// SSID, home folders and the user's name become `<removed>` or `/home/<user>`.
 pub(super) fn scrub(text: &str, user: &str) -> String {
     let private = regex(r"(?i)serial|uuid|asset|ssid");
     let home = regex(r"/home/[^/\s]+");

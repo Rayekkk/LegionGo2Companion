@@ -185,7 +185,7 @@ pub(super) struct Net {
 /// The lock held by everything that changes the network; dropping it frees it.
 pub(super) struct LockFile(
     #[cfg(unix)]
-    #[allow(dead_code)]
+    #[allow(dead_code)] // held for its Drop, which frees the lock
     nix::fcntl::Flock<fs::File>,
 );
 

@@ -290,7 +290,7 @@ impl Op {
     }
 
     /// The lock around one WMI or EC call: the Legion's AML aborts methods that run at once ("cannot release Mutex
-    /// [ECMT]"). Innermost, in a thread ([`Op::blocking`]): never take another lock or wait for anything while it is
+    /// \[ECMT\]"). Innermost, in a thread ([`Op::blocking`]): never take another lock or wait for anything while it is
     /// held. A start that was stopped gets no further call: with the EC busy each can take seconds of the 5 s Decky
     /// gives a stop.
     pub fn firmware(&self) -> Result<Held<'_>, Error> {
