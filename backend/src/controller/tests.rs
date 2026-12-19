@@ -731,6 +731,98 @@ mod a_journal {
         });
     }
 
+    /// 2.5.0's journal of a console whose pads had the switch on when Companion first saw them.
+    fn found_on(source: &str) -> Value {
+        let on = json!({"left": true, "right": true});
+        let mut journal = journal_250();
+        journal["gyro_source"] = json!(source);
+        let owner = &mut journal["ownership"];
+        for key in ["applied", "previous"] {
+            owner[key] = json!(desired_filters(source));
+        }
+        for key in ["imu_baseline", "imu_applied", "imu_previous"] {
+            owner[key] = on.clone();
+        }
+        journal
+    }
+
+    /// A pad that had no power comes back with the switch off, whatever Companion found when it first saw it.
+    #[test]
+    fn of_pads_that_lost_their_power_is_no_conflict() {
+        run(async {
+            for source in ["combined", "left", "right"] {
+                for bypass in [[false, true], [true, false], [false, false]] {
+                    for late in [None, Some(0), Some(1)] {
+                        let case = format!("{source} {bypass:?} {late:?}");
+                        let rig = Rig::new();
+                        rig.save(&found_on(source));
+                        {
+                            let mut state = rig.state();
+                            state.hw.filters.insert(NODE.into(), filtered(source));
+                            for (pad, bypass) in state.hw.pads.iter_mut().zip(bypass) {
+                                pad.bypass = bypass;
+                            }
+                            if let Some(late) = late {
+                                state.hw.pads[late].asleep = true;
+                            }
+                        }
+                        rig.start().await;
+                        if let Some(late) = late {
+                            assert_eq!(rig.status().await["conflict"], false, "{case}");
+                            rig.seconds(30).await;
+                            rig.state().hw.pads[late].asleep = false;
+                            rig.seconds(65).await;
+                        }
+                        let status = rig.status().await;
+                        assert_eq!(status["error"], "", "{case}");
+                        assert_eq!(status["conflict"], false, "{case}");
+                        assert_eq!(status["controlled"], true, "{case}");
+                        assert_eq!(rig.state().bypass(), [true, true], "{case}");
+                        assert_eq!(rig.saved(), found_on(source), "{case}");
+                        let first: Value = serde_json::from_str(&rig.state().moments[0].0).unwrap();
+                        assert_eq!(first["state"]["ownership"]["pending"], true, "{case}");
+                        // from now on it would be someone else's change
+                        rig.writes();
+                        rig.state().hw.pads[0].bypass = false;
+                        rig.seconds(65).await;
+                        assert_eq!(rig.status().await["conflict"], true, "{case}");
+                        assert!(rig.writes().is_empty(), "{case}");
+                        rig.state().hw.pads[0].bypass = true;
+                        rig.choose("system").await.unwrap();
+                        assert_eq!(rig.state().bypass(), [true, true], "{case}");
+                        assert_eq!(rig.state().ours(), [FOREIGN], "{case}");
+                        rig.unload().await;
+                    }
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn of_a_pad_that_lost_its_power_outlives_a_failed_change() {
+        run(async {
+            let rig = Rig::new();
+            rig.save(&found_on("combined"));
+            {
+                let mut state = rig.state();
+                let filters = filtered("combined");
+                state.hw.filters.insert(NODE.into(), filters);
+                state.hw.pads[1].bypass = true;
+                state.hw.pads[0].deaf = true;
+            }
+            rig.start().await;
+            let status = rig.status().await;
+            assert_eq!(status["conflict"], false);
+            assert_eq!(status["controlled"], false);
+            assert_eq!(rig.saved(), found_on("combined"));
+            rig.state().hw.pads[0].deaf = false;
+            rig.seconds(10).await;
+            assert_eq!(rig.status().await["controlled"], true);
+            assert_eq!(rig.state().bypass(), [true, true]);
+            rig.unload().await;
+        });
+    }
+
     #[test]
     fn that_is_lost_stops_the_module_until_it_is_back() {
         run(async {

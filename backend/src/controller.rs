@@ -283,6 +283,8 @@ struct Inner {
     /// confirmed after.
     reconnects: u64,
     reconnects_seen: u64,
+    /// Pads that did not answer since the gyro source was last confirmed with them: they may have had no power.
+    silent: [bool; 2],
 }
 
 impl Inner {
@@ -305,6 +307,7 @@ impl Inner {
             gyro_due: now + CHECK_INTERVAL,
             reconnects: 0,
             reconnects_seen: 0,
+            silent: [false; 2],
         }
     }
 }
@@ -623,10 +626,18 @@ impl Worker {
         let pads = Pads::open(&*self.hw, op, console)?;
         let reads = SIDES.map(|side| pads.read(side));
         op.check()?;
+        let silent = {
+            let mut g = self.lock();
+            for (silent, read) in g.silent.iter_mut().zip(&reads) {
+                *silent |= read.is_err();
+            }
+            g.silent
+        };
         let current = imu_values(&device.filters, &device.source);
         let desired = desired_filters(&source);
 
-        // After a new connection, or when the user chooses, values back at the baseline are no one else's change.
+        // After a new connection, or when the user chooses, values back at the baseline are no one else's change, and
+        // neither is a pad's switch that is off: so it is whenever the pad had no power, whatever the baseline.
         let returned = requested.is_some() || {
             let g = self.lock();
             g.generation.as_ref() != Some(&device.generation) || reconnects != g.reconnects_seen
@@ -650,13 +661,15 @@ impl Worker {
         }
         let mut unfinished = false;
         let mut writes = Vec::new();
-        for (side, read) in SIDES.into_iter().zip(reads) {
+        let mut still_silent = [false; 2];
+        for (n, (side, read)) in SIDES.into_iter().zip(reads).enumerate() {
             let selected = selects(&source, side);
             let actual = match read {
                 Ok(actual) => actual,
                 Err(error) if selected => return Err(error),
                 // It sleeps, and is not the one chosen: it gets its own value back when it answers.
                 Err(_) => {
+                    still_silent[n] = true;
                     let left = owner.pad_changed(side);
                     owner.pad_returns(side, !left);
                     unfinished |= left;
@@ -667,7 +680,7 @@ impl Worker {
                 owner.unread.retain(|unread| *unread != side);
                 owner.imu_baseline.set(side, actual);
             } else if !owner.pad_ours(side, actual)
-                && !(returned && actual == owner.imu_baseline.get(side))
+                && !((returned || silent[n]) && (!actual || owner.imu_baseline.get(side)))
             {
                 self.lock().conflict = true;
                 return Err(ctl_err(
@@ -732,6 +745,7 @@ impl Worker {
             let mut g = self.lock();
             g.generation = Some(device.generation.clone());
             g.reconnects_seen = reconnects;
+            g.silent = still_silent;
             g.conflict = false;
             g.error.clear();
             g.status_cache = None;

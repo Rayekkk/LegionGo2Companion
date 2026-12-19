@@ -41,6 +41,7 @@ All notable changes to Legion Go 2 Companion, newest first.
 
 **Gyro**
 - It returns at once after a controller is detached and attached, and **System default** works without one.
+- It returns after the console was off, instead of reporting that the motion controls were changed outside Companion.
 
 **Button mapping**
 - It returns within seconds after a controller is attached again.
