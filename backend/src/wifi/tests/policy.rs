@@ -165,6 +165,7 @@ fn strict_can_be_turned_off_without_a_connection() {
     let answer = rig.set(OFF);
     assert_eq!(answer["success"], true, "{answer}");
     assert_eq!(answer["reconnected"], false);
+    assert_eq!(answer["message"], "Band policy applied and verified.");
     assert_eq!((rig.conf(), rig.ran("try-restart")), (None, 1));
 }
 
@@ -576,6 +577,146 @@ fn a_change_that_is_stopped_before_it_began_changes_nothing() {
     let error = rig.net().set_band_policy(&json!(STRICT), &json!(false));
     assert_eq!(error.unwrap_err().name(), crate::core::work::STOPPED);
     assert_eq!((rig.conf(), rig.ran("systemd-run")), (None, 0));
+}
+
+#[test]
+fn a_stop_after_the_change_was_saved_does_not_hide_it() {
+    let rig = Rig::iwd();
+    let stop = rig.stop.clone();
+    let stops = Box::new(move |_: &mut World| stop.request());
+    rig.world().before.push(("systemctl stop", stops));
+    assert_eq!(rig.set(PREFER)["success"], true);
+    assert_eq!(rig.policy(), PREFER);
+}
+
+#[test]
+fn one_usable_high_band_is_enough_for_only_5_6() {
+    for (channel, gone) in [(5180, SIX), (5955, FIVE)] {
+        let rig = Rig::iwd();
+        rig.world().ap(gone).seen = Seen::Never;
+        let channels = format!("\t\t* {channel} MHz [1] (20.0 dBm)\n");
+        rig.world().says.push(("iw list", channels));
+        let answer = rig.set(STRICT);
+        assert_eq!(answer["success"], true, "{channel}: {answer}");
+    }
+}
+
+#[test]
+fn a_band_the_user_set_stands_in_the_way_of_only_6() {
+    let rig = Rig::wpa();
+    rig.world().home().band = "a".into();
+    let answer = rig.set(SIX_ONLY);
+    let reason = "The active profile already has an external band setting.";
+    assert_eq!(answer["message"], reason);
+    assert_eq!(rig.world().home().band, "a");
+}
+
+/// A system update put the file back: that is nobody's other policy.
+#[test]
+fn a_lost_preference_can_be_replaced_by_only_5_6() {
+    let rig = Rig::iwd().with(PREFER);
+    std::fs::remove_file(rig.env.root.path("etc/iwd/main.conf")).unwrap();
+    let answer = rig.set(STRICT);
+    assert_eq!(answer["success"], true, "{answer}");
+}
+
+#[test]
+fn a_policy_chosen_again_is_written_only_when_its_value_is_an_old_one() {
+    let rig = Rig::iwd().with(STRICT);
+    let answer = rig.set(STRICT);
+    assert_eq!(answer["message"], "Band policy is already active.");
+    assert_eq!(rig.ran("try-restart"), 0);
+
+    let rig = Rig::iwd().with(PREFER);
+    let mut saved = rig.net().load_settings().unwrap();
+    saved["band_policy_state"]["applied"]["iwd_modifier_value"] = json!("0.1");
+    rig.net().save_settings(&saved).unwrap();
+    let old = "[Rank]\nBandModifier2_4GHz=0.1\n";
+    rig.scratch.write("etc/iwd/main.conf", old);
+    assert_eq!(rig.set(PREFER)["success"], true);
+    assert_eq!(rig.conf().unwrap(), "[Rank]\nBandModifier2_4GHz=0.01\n");
+    assert_eq!(rig.ran("try-restart"), 1);
+}
+
+#[test]
+fn only_6_is_replaced_after_a_switch_to_iwd_unless_iwds_file_changed() {
+    let rig = Rig::wpa().with(SIX_ONLY);
+    rig.world().backend = "iwd";
+    let foreign = "[Rank]\nBandModifier2_4GHz=0.5\n";
+    rig.scratch.write("etc/iwd/main.conf", foreign);
+    assert_eq!(rig.set(PREFER)["error"], "transition_conflict");
+    assert_eq!(rig.conf().as_deref(), Some(foreign));
+    assert_eq!(rig.world().home().band, "6GHz");
+
+    std::fs::remove_file(rig.env.root.path("etc/iwd/main.conf")).unwrap();
+    let answer = rig.set(PREFER);
+    assert_eq!(answer["success"], true, "{answer}");
+    assert_eq!(rig.world().home().band, "");
+    assert_eq!(rig.policy(), PREFER);
+}
+
+/// For a forgotten profile nothing is left to put back; for one that cannot be read there is.
+#[test]
+fn a_profile_that_cannot_be_read_is_not_taken_for_a_forgotten_one() {
+    const READ: &str = "802-11-wireless.band con show";
+    let on_wpa = Rig::wpa().with(SIX_ONLY);
+    // the check before it can still read it
+    on_wpa.world().before.push((READ, Box::new(|_| {})));
+    let fails = Box::new(|world: &mut World| world.fails.push((READ, "timeout")));
+    on_wpa.world().before.push((READ, fails));
+    let on_iwd = Rig::iwd().with(PREFER);
+    on_iwd.world().fails.push((READ, "timeout"));
+    for (rig, policy) in [(on_wpa, SIX_ONLY), (on_iwd, PREFER)] {
+        let answer = rig.set(OFF);
+        assert_eq!(answer["error"], "profile_read_failed", "{answer}");
+        assert_eq!(answer["detail"], "timeout");
+        assert_eq!((rig.policy(), rig.ran("systemd-run")), (json!(policy), 0));
+    }
+}
+
+/// iwd holds one password for the name; which one is not to be guessed.
+#[test]
+fn prefer_is_refused_while_iwd_knows_the_network_twice() {
+    let rig = Rig::iwd();
+    let mut second = Profile::new(OTHER, "Home");
+    second.autoconnect = false;
+    rig.world().profiles.push(second);
+    let answer = rig.set(PREFER);
+    assert_eq!(answer["error"], "ambiguous_iwd_profiles", "{answer}");
+    assert_eq!((rig.conf(), rig.ran("systemd-run")), (None, 0));
+}
+
+#[test]
+fn undoing_a_change_made_offline_connects_nothing() {
+    let rig = Rig::wpa().with(SIX_ONLY);
+    rig.world().link = None;
+    rig.killed_before("con mod", |net| {
+        drop(net.set_band_policy(&json!(OFF), &json!(false)));
+    });
+    rig.restarts().unwrap();
+    assert_eq!(rig.world().home().band, "6GHz");
+    assert_eq!((rig.ran("con up"), rig.world().on()), (0, None));
+}
+
+/// The network came back, but not on the band that was asked for.
+#[test]
+fn a_link_on_another_band_does_not_count() {
+    for (rig, policy, step, lands) in [
+        (Rig::wpa(), SIX_ONLY, "con up", FIVE),
+        (Rig::iwd(), STRICT, "try-restart iwd", LOW),
+    ] {
+        let roams = Box::new(move |world: &mut World| world.roam(lands));
+        let later = Box::new(move |world: &mut World| {
+            world.before.push(("iw dev wlan0 link", roams));
+        });
+        rig.world().before.push((step, later));
+        let answer = rig.set(policy);
+        assert_eq!(answer["error"], "band_policy_apply_failed", "{answer}");
+        assert_eq!(answer["rolled_back"], true, "{answer}");
+        assert_eq!((rig.policy(), rig.conf()), (json!(OFF), None));
+        assert_eq!(rig.world().home().band, "");
+        assert_eq!(rig.world().on().unwrap().0, HOME);
+    }
 }
 
 // ---- the one-time reconnection ----

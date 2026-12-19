@@ -8,8 +8,10 @@ use std::time::Duration;
 use dk::json;
 
 use super::super::hw::Net;
-use super::super::monitor::{IDLE, POLL, RETRY, Watch};
+use super::super::monitor::{self, IDLE, POLL, RETRY, Watch};
 use super::fake::{FIVE, HOME, LOW, OTHER, Profile, Rig, SIX, Seen, World};
+use crate::core::testing::run;
+use crate::core::work::STOPPED;
 
 const PREFER: &str = "five_six_no_24";
 /// iwd is asked to scan.
@@ -250,6 +252,141 @@ fn a_stop_ends_the_scan_but_not_a_reconnection() {
     let asked = Box::new(move |_: &mut World| stop.request());
     rig.world().before.push(("con down", asked));
     watch.step(&rig.net()).unwrap();
+    assert_eq!(rig.world().on(), Some((HOME, 5180)));
+    rig.assert_closed();
+}
+
+#[test]
+fn another_network_taken_after_a_reconnection_is_looked_at_at_once() {
+    let (rig, mut watch) = on_low();
+    rig.world().profiles.push(Profile::new(OTHER, "Office"));
+    looks(&rig, &mut watch, 1);
+    assert_eq!(rig.ran(ASKS), 1);
+    rig.world().connect(OTHER, "aa:bb:cc:00:00:99");
+    looks(&rig, &mut watch, 1);
+    assert_eq!(rig.ran(ASKS), 2);
+}
+
+#[test]
+fn a_fall_from_six_ghz_is_looked_at_again() {
+    let (rig, mut watch) = on_low();
+    rig.world().ap(FIVE).seen = Seen::Never;
+    looks(&rig, &mut watch, 30);
+    assert_eq!(rig.ran(ASKS), 2, "nothing is left to try");
+    rig.world().roam(SIX);
+    looks(&rig, &mut watch, 1);
+    rig.world().roam(LOW);
+    looks(&rig, &mut watch, 1);
+    assert_eq!(rig.ran(ASKS), 3);
+}
+
+#[test]
+fn it_rests_on_six_ghz_at_once() {
+    let (rig, mut watch) = on_low();
+    rig.world().connect(HOME, SIX);
+    assert_eq!(watch.step(&rig.net()).unwrap(), Some(IDLE));
+    assert_eq!(rig.ran(ASKS), 0);
+}
+
+/// 6 GHz may be seen only from 5 GHz, so a move up from 2.4 GHz gives one look more; a start on 5 GHz does not.
+#[test]
+fn a_move_up_from_low_gives_one_look_more() {
+    let (rig, mut watch) = on_low();
+    looks(&rig, &mut watch, 9);
+    assert_eq!((rig.ran(ASKS), rig.world().on()), (2, Some((HOME, 5180))));
+    rig.world().ap(SIX).seen = Seen::Broad;
+    rig.world().ap(SIX).signal = -30;
+    looks(&rig, &mut watch, 9);
+    assert_eq!((rig.ran(ASKS), rig.world().on()), (3, Some((HOME, 5955))));
+
+    // also on the lowest frequency of the band
+    for frequency in [5180, 4900] {
+        let (rig, mut watch) = on_low();
+        rig.world().ap(FIVE).frequency = frequency;
+        rig.world().connect(HOME, FIVE);
+        rig.world().ap(SIX).seen = Seen::Broad;
+        rig.world().ap(SIX).signal = -90; // iwd stays on 5 GHz
+        looks(&rig, &mut watch, 1);
+        assert_eq!(rig.ran("con down"), 1);
+        rig.world().ap(SIX).seen = Seen::Never;
+        looks(&rig, &mut watch, 40);
+        let ran = (rig.ran(ASKS), rig.ran("con down"));
+        assert_eq!(ran, (2, 1), "{frequency}");
+    }
+}
+
+#[test]
+fn the_lowest_frequency_of_six_ghz_is_six_ghz() {
+    let (rig, mut watch) = on_low();
+    rig.world().ap(SIX).frequency = 5925;
+    rig.world().ap(SIX).seen = Seen::Broad;
+    let roams = Box::new(|world: &mut World| world.roam(SIX));
+    rig.world().before.push(("iw dev wlan0 scan", roams));
+    looks(&rig, &mut watch, 3);
+    assert_eq!(rig.ran("con down"), 0);
+    assert_eq!(rig.world().on(), Some((HOME, 5925)));
+}
+
+#[test]
+fn the_log_says_whether_a_look_was_completed() {
+    for (fails, level, outcome) in [(false, "info", "ready"), (true, "warning", "failed")] {
+        let (rig, mut watch) = on_low();
+        if fails {
+            rig.world().fails.push(("Station Scan", "no"));
+        }
+        looks(&rig, &mut watch, 1);
+        let logged = rig.env.diag.find("automatic_discovery").unwrap();
+        assert_eq!(logged["level"], level);
+        assert_eq!(logged["context"]["outcome"], outcome);
+    }
+}
+
+/// The connection is NetworkManager's own there: nothing is left to wait for.
+#[test]
+fn a_switch_to_wpa_supplicant_ends_a_failed_attempt() {
+    let (rig, mut watch) = on_low();
+    rig.world().joining = Duration::from_secs(99);
+    looks(&rig, &mut watch, 1);
+    assert_eq!(rig.journal().unwrap()["phase"], "rollback_failed");
+    rig.world().backend = "wpa_supplicant";
+    rig.world().log.clear();
+    looks(&rig, &mut watch, 1);
+    rig.assert_closed();
+    assert_eq!((rig.ran("con up"), rig.world().on()), (0, None));
+}
+
+/// Another number of the card after a restart of the console does not make it another card.
+#[test]
+fn a_restarted_console_gets_its_connection_back() {
+    let (rig, mut watch) = on_low();
+    rig.killed_before("con up", |net: &Net| drop(watch.step(net)));
+    let boot = "proc/sys/kernel/random/boot_id";
+    rig.scratch.write(boot, "the-next-boot\n");
+    rig.scratch.write("sys/class/net/wlan0/ifindex", "9\n");
+    rig.restarts().unwrap();
+    assert_eq!(rig.world().on().unwrap().0, HOME);
+    rig.assert_closed();
+}
+
+#[test]
+fn it_goes_on_after_a_failed_look_and_ends_with_the_stop() {
+    const CONFIG: &str = "NetworkManager --print-config";
+    let (rig, _) = on_low();
+    let lock = rig.env.root.path("run/wifi-optimizer-go2");
+    let path = lock.clone();
+    let breaks = Box::new(move |_: &mut World| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "a file").unwrap();
+    });
+    let mends = Box::new(move |_: &mut World| std::fs::remove_file(&lock).unwrap());
+    let stop = rig.stop.clone();
+    let stops = Box::new(move |_: &mut World| stop.request());
+    rig.world().before.push((CONFIG, breaks)); // in the first look
+    rig.world().before.push((CONFIG, mends)); // in the second
+    rig.world().before.push(("con down", stops));
+    let ended = run(monitor::run(rig.op.clone(), rig.net()));
+    assert_eq!(ended.unwrap_err().name(), STOPPED);
+    assert!(rig.env.diag.find("automatic_discovery_failed").is_some());
     assert_eq!(rig.world().on(), Some((HOME, 5180)));
     rig.assert_closed();
 }

@@ -158,3 +158,13 @@ fn a_failed_rollback_is_tried_again_as_in_2_5_0() {
     let missing = recovery_issues(Some(&Default::default()));
     assert_eq!(missing, ["band policy journal has unknown phase: missing"]);
 }
+
+#[test]
+fn a_space_inside_a_value_is_no_control_character() {
+    let ambiguous = |inside: &str| {
+        let text = format!("[Rank]\nBandModifier2_4GHz=1{inside}5\n");
+        iwd_rank_snapshot_from_str(&text, true, false).ambiguous
+    };
+    assert!(!ambiguous(" "));
+    assert!(ambiguous("\u{1f}") && ambiguous("\u{7f}"));
+}

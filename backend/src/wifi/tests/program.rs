@@ -51,3 +51,14 @@ fn a_program_is_ended_at_its_limit_and_by_a_stop() {
     assert_eq!(stopped.stderr, "Command cancelled");
     assert!(!in_use(&script), "it still runs after the stop");
 }
+
+/// The panel shows the reason: only a program that is not there is called missing.
+#[test]
+fn a_program_that_may_not_run_is_not_called_missing() {
+    let root = Scratch::new();
+    root.write("tool", "not a program");
+    let tool = root.0.join("tool");
+    let ran = System.run(&[tool.to_str().unwrap()], LONG, &|| false);
+    assert!(!ran.success);
+    assert!(ran.stderr.contains("Permission denied"), "{}", ran.stderr);
+}
