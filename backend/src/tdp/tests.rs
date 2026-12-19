@@ -28,7 +28,7 @@ use super::hw::RaplTracker;
 use super::io::{Io, Ran, RealIo};
 use super::presets::{
     HARD_MIN_MW, Mw, WmiCaps, canonical_epp_syntax, clamp_triplet, limits_match_target,
-    parse_ryzenadj_output, presets_json, presets_table,
+    parse_ryzenadj_output, presets_json, presets_table, saved_triplet,
 };
 use crate::core::clock::Clock;
 use crate::core::device::{Console, Device};
@@ -61,8 +61,10 @@ struct Behaviour {
     refused_once: Option<&'static str>,
     /// Writes that begin like these change nothing.
     ignored: Vec<&'static str>,
-    /// Reads of paths with these fail with EBUSY.
-    busy: Vec<&'static str>,
+    /// Reads of paths with these fail with this error number.
+    unreadable: Vec<(&'static str, i32)>,
+    /// From a write that begins like the first on, reads of the second fail too.
+    breaks: Vec<(&'static str, &'static str, i32)>,
     /// The limits hold only after a change to "custom".
     needs_profile_change: bool,
     fresh: bool,
@@ -74,6 +76,7 @@ struct Behaviour {
     /// How RyzenAdj ends a write, and what `--info` says instead of the truth; -1 is a timeout.
     smu_code: i32,
     info: Option<(i32, &'static str)>,
+    infos: usize,
     archive: Archive,
     downloads: usize,
 }
@@ -120,8 +123,12 @@ impl Io for Machine {
     fn read_text(&self, path: &Path) -> io::Result<String> {
         let text = path.to_string_lossy().replace('\\', "/");
         let mut state = self.state.lock().unwrap();
-        if state.busy.iter().any(|part| text.contains(part)) {
-            return Err(io::Error::from_raw_os_error(16));
+        let broken = state
+            .unreadable
+            .iter()
+            .find(|(part, _)| text.contains(part));
+        if let Some((_, errno)) = broken {
+            return Err(io::Error::from_raw_os_error(*errno));
         }
         state.online_reads += usize::from(text.ends_with("online"));
         RealIo.read_text(path)
@@ -140,6 +147,11 @@ impl Io for Machine {
         };
         let mut state = self.state.lock().unwrap();
         state.log.push(name.clone());
+        let breaks = state.breaks.clone().into_iter();
+        let breaks = breaks.filter(|(write, ..)| name.starts_with(write));
+        state
+            .unreadable
+            .extend(breaks.map(|(_, path, errno)| (path, errno)));
         if let Some(hook) = &mut state.on_write {
             hook(&name);
         }
@@ -196,7 +208,12 @@ impl Io for Machine {
             })
         };
         if args == ["--info"] {
-            if let Some((code, text)) = self.state.lock().unwrap().info {
+            let info = {
+                let mut state = self.state.lock().unwrap();
+                state.infos += 1;
+                state.info
+            };
+            if let Some((code, text)) = info {
                 return ran(code, text.into());
             }
             let [spl, sppt, fppt] = self.smu();
@@ -331,7 +348,8 @@ impl Bench {
                 refused: vec![],
                 refused_once: None,
                 ignored: vec![],
-                busy: vec![],
+                unreadable: vec![],
+                breaks: vec![],
                 needs_profile_change: false,
                 fresh: false,
                 on_write: None,
@@ -340,6 +358,7 @@ impl Bench {
                 wmi_written: Duration::ZERO,
                 smu_code: 0,
                 info: None,
+                infos: 0,
                 archive: Archive::Offline,
                 downloads: 0,
             }),
@@ -583,9 +602,12 @@ fn limits_are_latched_by_a_change_of_mode_through_the_lowest_one() {
         let context = &bench.event("limits_applied")["context"];
         assert_eq!(context["reason"], "startup", "{context}");
         assert_eq!(
-            (&context["spl"], &context["fppt"]),
-            (&json!(16), &json!(30))
+            (&context["spl"], &context["sppt"], &context["fppt"]),
+            (&json!(16), &json!(25), &json!(30))
         );
+        let records = bench.env.diag.records();
+        let told = records.iter().find(|record| record["level"] != "info");
+        assert_eq!(told, None, "a good start warns of nothing");
 
         // in "custom" already: no dip through another mode while a write holds
         bench.set("", [20, 32, 35], "performance").await;
@@ -813,6 +835,15 @@ fn set_advanced_tdp_control_off_immediately_syncs_custom_limits() {
         // Balanced's SPL with other boosts is Custom too
         bench.set("", [16; 3], "custom").await;
         assert_eq!(bench.firmware(), [16, 26, 31]);
+        // so are Balanced's own values when Custom was picked
+        bench.set("", [16, 25, 30], "custom").await;
+        assert_eq!(bench.firmware(), [16, 26, 31]);
+        let answer = bench.answer("set_advanced_tdp_control", json!([true]));
+        assert_eq!(answer.await.unwrap(), json!({"ok": true}));
+        bench.set("", [16, 25, 30], "custom").await;
+        assert_eq!(bench.firmware(), [16, 25, 30]);
+        let state = bench.call("get_settings", json!([])).await;
+        assert_eq!(state["running"]["preset"], "custom");
         let text = bench.refusal("set_advanced_tdp_control", json!([1])).await;
         assert_eq!(text, "enabled must be a boolean");
     });
@@ -838,6 +869,9 @@ fn the_panel_shows_each_console_its_own_range() {
         bench.range([5, 12, 8], [35, 37, 45]);
         bench.set("", [5; 3], "custom").await;
         assert_eq!(bench.firmware(), [5, 12, 12]);
+        bench.range([5, 6, 20], [35, 37, 45]);
+        bench.set("", [5; 3], "custom").await;
+        assert_eq!(bench.firmware(), [5, 6, 20]);
         // the number of a sysfs instance is not fixed
         let attributes = bench.root.0.join("sys/class/firmware-attributes");
         let instance = |n| attributes.join(format!("lenovo-wmi-other-{n}"));
@@ -913,6 +947,14 @@ fn without_firmware_limits_only_a_go_2_has_another_way() {
             bench.event("startup_limits_unconfirmed");
         });
     }
+    // Extras of a Go 1 only go beyond its firmware, never in its place
+    run(async {
+        let bench = without("83E1").with_helper().started().await;
+        let performance = limits("", [20, 32, 35], "");
+        let text = bench.refusal("apply_tdp", performance).await;
+        assert!(text.starts_with(go1), "{text}");
+        assert_eq!(bench.wrote(), [""; 0]);
+    });
     run(async {
         let bench = without("83N0").with_helper().started().await;
         let mw = "--stapm-limit=16000 --slow-limit=25000 --fast-limit=30000";
@@ -920,7 +962,49 @@ fn without_firmware_limits_only_a_go_2_has_another_way() {
     });
 }
 
+#[test]
+fn the_consoles_files_are_written_and_read_without_the_space_around() {
+    let root = Scratch::new();
+    root.write("sys/limit", "20\n");
+    let path = root.0.join("sys/limit");
+    assert_eq!(RealIo.read_text(&path).unwrap(), "20");
+    RealIo.write_text(&path, "35").unwrap();
+    assert_eq!(root.read("sys/limit"), "35");
+}
+
 // ---- pure ----
+
+/// RyzenAdj's table has limits of other things between the ones that count.
+#[test]
+fn ryzenadjs_other_limits_are_not_taken_for_the_three() {
+    let others = "| THM LIMIT CORE | 100.000 | tctl-temp |
+| THM VALUE CORE | 61.000 | |
+| TDC LIMIT VDD | 75.000 | vrm-current |
+| TDC VALUE VDD | 12.000 | |
+| PPT LIMIT APU | 70.000 | apu-slow-limit |
+| PPT VALUE APU | 9.000 | |";
+    assert!(parse_ryzenadj_output(others).is_empty());
+    let slow = "| PPT LIMIT SLOW | 25 |\n| PPT VALUE SLOW | 8 |";
+    let last = "| PPT LIMIT | 99 |\n| PPT VALUE | 98 |\n| STAPM LIMIT | 16";
+    let found = parse_ryzenadj_output(&[slow, others, last].join("\n"));
+    let wanted = json!({"sppt_limit": 25.0, "sppt_value": 8.0, "spl_limit": 16.0});
+    assert_eq!(json!(found), wanted);
+    // a table with one power limit only
+    let found = parse_ryzenadj_output(&[others, last].join("\n"));
+    assert_eq!((found["sppt_limit"], found["sppt_value"]), (99.0, 98.0));
+}
+
+#[test]
+fn odd_saved_values_and_an_unknown_go_1_read_as_in_2_5_0() {
+    let (yes, missing) = (json!(true), (16_000, 25_000, 30_000));
+    let read = saved_triplet([Some(&yes), None, None], missing, (7_000, 8_000, 9_000));
+    assert_eq!(read, (5_000, 25_000, 30_000), "a true counts as 1");
+    for wrong in ["07", "007", "00"] {
+        assert_eq!(canonical_epp_syntax(Some(&json!(wrong))), None, "{wrong}");
+    }
+    let table = presets_table(Some(Console::Go1), None, None, false);
+    assert_eq!(table[1], ("balanced", (15_000, 25_000, 30_000)));
+}
 
 #[test]
 fn stale_rapl_sample_is_dropped_after_long_gap() {

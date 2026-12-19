@@ -23,6 +23,7 @@ fn extras_run_after_the_firmware_took_its_nearest_limits_and_settled() {
             ["ppt_pl1_spl=35", "ppt_pl2_sppt=37", "ppt_pl3_fppt=45", FULL]
         );
         assert_eq!(bench.machine.smu(), [35.0, 50.0, 50.0], "not overwritten");
+        assert_eq!(bench.call("get_extras_unlocked", json!([])).await, true);
 
         // the firmware has them: a write to it would only bring its own limits back
         bench.call("reapply", json!([])).await;
@@ -34,11 +35,16 @@ fn extras_run_after_the_firmware_took_its_nearest_limits_and_settled() {
         assert_eq!(bench.wrote().len(), 6);
         assert_eq!(bench.machine.smu(), [35.0, 50.0, 50.0]);
 
+        // SPPT alone beyond the firmware's range needs it too
+        bench.set("", [35, 45, 45], "custom").await;
+        let sppt = "ryzenadj --stapm-limit=35000 --slow-limit=45000 --fast-limit=45000";
+        assert_eq!(bench.wrote(), [sppt]);
+
         // RyzenAdj never runs over a firmware mode that was not confirmed
         bench.machine.put(&format!("{PROFILE}/profile"), "balanced");
         bench.state().refused = vec!["profile=custom"];
         bench.refusal("reapply", json!([])).await;
-        assert!(!bench.wrote().contains(&FULL.to_owned()));
+        assert!(!bench.wrote().iter().any(|w| w.starts_with("ryzenadj")));
     });
 }
 
@@ -103,10 +109,12 @@ fn a_start_without_the_helper_stays_inside_the_firmwares_range_and_keeps_the_cho
 #[test]
 fn a_start_downloads_only_what_the_console_can_use() {
     let on = json!({"settings": {"extras_unlocked": true}});
-    for (model, saved, firmware) in [
-        ("83N0", json!({}), true),
-        ("83N6", on.clone(), true),
-        ("83E1", on, false),
+    for (model, saved, firmware, downloads) in [
+        ("83N0", json!({}), true, 0),
+        ("83N6", on.clone(), true, 0),
+        ("83E1", on.clone(), false, 0),
+        ("83E1", on.clone(), true, 1),
+        ("83N0", on, false, 1),
     ] {
         run(async {
             let bench = Bench::new(model).saved_as(saved);
@@ -116,7 +124,7 @@ fn a_start_downloads_only_what_the_console_can_use() {
             }
             let bench = bench.started().await;
             tokio::time::sleep(Duration::from_secs(1)).await;
-            assert_eq!(bench.state().downloads, 0, "{model}");
+            assert_eq!(bench.state().downloads, downloads, "{model} {firmware}");
             bench.unload().await;
         });
     }
@@ -132,8 +140,11 @@ fn a_download_is_installed_only_when_both_checksums_are_right() {
             "ryzenadj binary not found inside tarball",
         ),
         (archive_of("pkg/ryzenadj", b"other"), "checksum mismatch"),
-        (Archive::Bytes(b"no gzip".to_vec()), ""),
-        (Archive::Bytes(vec![]), ""),
+        (Archive::Bytes(vec![b'x'; 600]), "Invalid argument"),
+        (
+            Archive::Bytes(vec![]),
+            "ryzenadj binary not found inside tarball",
+        ),
     ] {
         run(async {
             let bench = Bench::new("83N0").started().await;
@@ -201,6 +212,8 @@ fn a_changed_helper_never_runs_and_is_replaced() {
         let error = bench.refusal("reapply", json!([])).await;
         assert_eq!(error, "verified ryzenadj is unavailable");
         assert_eq!(bench.wrote(), [""; 0]);
+        let event = bench.event("limits_apply_failed");
+        assert_eq!(event["context"]["returncode"], -1, "{event}");
         bench.unload().await;
 
         // the next start replaces it
@@ -212,6 +225,22 @@ fn a_changed_helper_never_runs_and_is_replaced() {
         assert_eq!(std::fs::read(binary).unwrap(), HELPER);
         bench.pass().await;
         assert_eq!(bench.wrote(), [FULL]);
+        bench.unload().await;
+    });
+}
+
+#[test]
+fn a_helper_that_cannot_be_taken_away_ends_before_the_download() {
+    run(async {
+        let bench = Bench::new("83N0").with_helper();
+        let binary = bench.helper_folder().join("ryzenadj");
+        std::fs::remove_file(&binary).unwrap();
+        std::fs::create_dir(&binary).unwrap(); // no file, so it cannot be removed as one
+        let bench = bench.started().await;
+        bench.state().archive = archive_of("pkg/ryzenadj", HELPER);
+        bench.refusal("retry_extras", json!([])).await;
+        assert_eq!(bench.state().downloads, 0);
+        assert_eq!(bench.helper_files(), ["ryzenadj"]);
         bench.unload().await;
     });
 }
