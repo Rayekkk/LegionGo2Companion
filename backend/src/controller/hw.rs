@@ -265,8 +265,8 @@ fn find_imu_device(root: &Root, console: Console) -> Result<PathBuf, Error> {
 }
 
 #[cfg(unix)]
-struct HidrawReader {
-    file: fs::File,
+pub(super) struct HidrawReader {
+    pub(super) file: fs::File,
 }
 
 #[cfg(unix)]

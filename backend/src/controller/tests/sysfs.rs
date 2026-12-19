@@ -59,7 +59,7 @@ fn unplug(rig: &Rig) {
     }
 }
 
-fn plugged() -> (Rig, String) {
+pub fn plugged() -> (Rig, String) {
     let rig = Rig::new();
     rig.state().files = true;
     let device = plug(&rig, "2", "61EB", 5, 0);
@@ -240,4 +240,121 @@ fn a_device_node_that_changed_is_not_read() {
     assert_eq!(levels["available"], false);
     assert_eq!(levels["reason"], "The controller device node changed.");
     assert!(rig.env.diag.find("battery_read_failed").is_some());
+}
+
+/// A HID device below `sys/devices` with its hidraw node.
+fn hid(rig: &Rig, number: u32, folder: &str, id: &str, name: &str, driver: &str) -> HidRecord {
+    let root = fs::canonicalize(&rig.scratch.0).unwrap();
+    let write = |path: String, text: String| rig.scratch.write(&path, &text);
+    let parent = format!("sys/devices/{folder}");
+    let device = format!("{parent}/0003:{id}.{number:04X}");
+    let (vendor, product) = id.split_once(':').unwrap();
+    let hid_id = format!("HID_ID=0003:0000{vendor}:0000{product}");
+    write(
+        format!("{device}/uevent"),
+        format!("{hid_id}\nHID_NAME={name}\n"),
+    );
+    let drivers = root.join("sys/bus/hid/drivers").join(driver);
+    fs::create_dir_all(&drivers).unwrap();
+    symlink(drivers, root.join(&device).join("driver")).unwrap();
+    let class = format!("sys/class/hidraw/hidraw{number}");
+    let devnum = format!("240:{number}");
+    write(format!("{class}/dev"), format!("{devnum}\n"));
+    symlink(root.join(&device), root.join(class).join("device")).unwrap();
+    let path = |path: &str| root.join(path).to_str().unwrap().to_owned();
+    HidRecord {
+        path: format!("/dev/hidraw{number}"),
+        sysfs: path(&device),
+        pid: product.to_lowercase(),
+        driver: driver.into(),
+        devnum,
+        identity: path(&parent),
+    }
+}
+
+#[test]
+fn only_the_receivers_own_interface_is_the_physical_controller() {
+    for (id, driver, interface, ours) in [
+        ("17EF:61EB", "hid-lenovo-go", "02", true),
+        ("17EF:61EE", "hid-lenovo-go", "02", true),
+        ("17EF:61EB", "hid-generic", "02", false),
+        ("17EF:61EB", "hid-lenovo-go", "01", false),
+        ("17EF:6182", "hid-lenovo-go", "02", false),
+        ("1A86:61EB", "hid-lenovo-go", "02", false),
+    ] {
+        let rig = Rig::new();
+        let record = hid(&rig, 3, "usb3/3-1:1.2", id, "Legion", driver);
+        let path = "sys/devices/usb3/3-1:1.2/bInterfaceNumber";
+        rig.scratch.write(path, &format!("{interface}\n"));
+        let found = RealHw.hid_inventory(&rig.scratch.root(), Console::Go2);
+        let expected = (ours.then_some(record), None);
+        assert_eq!(found, expected, "{id} {driver} {interface}");
+    }
+}
+
+#[test]
+fn only_steams_own_pad_is_the_virtual_controller() {
+    const UHID: &str = "virtual/misc/uhid";
+    const NAME: &str = "Legion Go 2 Controller";
+    for (folder, id, name, driver, ours) in [
+        (UHID, "28DE:12FB", NAME, "hid-steam", true),
+        (UHID, "28DE:12FB", NAME, "hid-generic", true),
+        ("usb3/3-2:1.0", "28DE:12FB", NAME, "hid-steam", false),
+        (UHID, "28DE:12FB", NAME, "hid-other", false),
+        (UHID, "28DE:12FB", "Steam Deck", "hid-steam", false),
+        (UHID, "28DE:1205", NAME, "hid-steam", false),
+        (UHID, "17EF:12FB", NAME, "hid-steam", false),
+    ] {
+        let rig = Rig::new();
+        let record = hid(&rig, 4, folder, id, name, driver);
+        let found = || RealHw.hid_inventory(&rig.scratch.root(), Console::Go2);
+        let expected = (None, ours.then_some(record));
+        assert_eq!(found(), expected, "{folder} {id} {name} {driver}");
+        hid(&rig, 5, folder, id, name, driver);
+        assert_eq!(found(), (None, None), "none of two is picked");
+    }
+}
+
+#[test]
+fn a_hidraw_node_without_a_proper_number_is_not_used() {
+    let (rig, _) = plugged();
+    for (number, ours) in [
+        ("240:0", true),
+        ("240", false),
+        (":0", false),
+        ("240:", false),
+        ("x:0", false),
+        ("240:x", false),
+    ] {
+        let path = "sys/class/hidraw/hidraw0/dev";
+        rig.scratch.write(path, &format!("{number}\n"));
+        let found = RealHw.hid_inventory(&rig.scratch.root(), Console::Go2).0;
+        assert_eq!(found.is_some(), ours, "{number}");
+    }
+}
+
+#[test]
+fn only_a_hid_id_of_the_receiver_is_looked_at() {
+    let (rig, device) = plugged();
+    let hid = rig.scratch.0.join("sys/bus/hid/devices");
+    for (id, ours) in [
+        ("0003:17EF:61EB.0005", true),
+        ("0003:17ef:61ee.00af", true),
+        ("0005:17EF:61EB.0005", false),
+        ("0003:1A86:61EB.0005", false),
+        ("0003:17EF:61EA.0005", false),
+        ("0003:17EF:61EF.0005", false),
+        ("0003:17EF:618B.0005", false),
+        ("0003:17EF:61EBB.0005", false),
+        ("0003:17EF:61EB", false),
+        ("0003:17EF:61EB.", false),
+        ("0003:17EF:61EB.000G", false),
+        ("0003:17EF:61EB.0005:1", false),
+    ] {
+        fs::remove_dir_all(&hid).unwrap();
+        fs::create_dir_all(&hid).unwrap();
+        symlink(rig.scratch.0.join(&device), hid.join(id)).unwrap();
+        let found = RealHw.imu_device(&rig.scratch.root(), Console::Go2);
+        assert_eq!(found.is_ok(), ours, "{id}");
+    }
 }

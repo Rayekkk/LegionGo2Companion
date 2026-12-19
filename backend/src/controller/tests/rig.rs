@@ -33,6 +33,7 @@ pub struct Hardware {
 pub struct State {
     pub hw: Hardware,
     pub physical: Option<HidRecord>,
+    pub virtual_pad: Option<HidRecord>,
     /// Another motion sensor InputPlumber reads.
     pub other_imu: bool,
     /// InputPlumber does not answer.
@@ -54,6 +55,8 @@ pub struct State {
     pub settings: PathBuf,
     pub battery: u8,
     pub packets: VecDeque<Result<Vec<u8>, Error>>,
+    /// What a test of this node reads, in place of `packets`.
+    pub streams: BTreeMap<String, Box<dyn PacketReader>>,
     /// Whether the files of the scratch folder are the pads.
     pub files: bool,
 }
@@ -109,7 +112,7 @@ impl ControllerHw for FakeHw {
         let s = self.lock();
         match s.files {
             true => RealHw.hid_inventory(root, console),
-            false => (s.physical.clone(), None),
+            false => (s.physical.clone(), s.virtual_pad.clone()),
         }
     }
 
@@ -257,9 +260,10 @@ impl ControllerHw for FakeHw {
         &self,
         _root: &Root,
         _console: Console,
-        _record: &HidRecord,
+        record: &HidRecord,
     ) -> Result<Box<dyn PacketReader>, Error> {
-        Ok(Box::new(FakeReader(self.0.clone())))
+        let stream = self.lock().streams.remove(&record.path);
+        Ok(stream.unwrap_or_else(|| Box::new(FakeReader(self.0.clone()))))
     }
 }
 
@@ -297,6 +301,7 @@ impl Rig {
                 devnum: "240:0".into(),
                 identity: USB.into(),
             }),
+            virtual_pad: None,
             other_imu: false,
             down: false,
             stubborn: false,
@@ -310,6 +315,7 @@ impl Rig {
             settings: env.settings.join("controller_settings.json"),
             battery: 85,
             packets: VecDeque::new(),
+            streams: BTreeMap::new(),
             files: false,
         }));
         let module = Rc::new(Controller::with_hw(Arc::new(FakeHw(state.clone()))));

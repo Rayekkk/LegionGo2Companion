@@ -4,6 +4,8 @@
 mod random;
 mod rig;
 #[cfg(unix)]
+mod streams;
+#[cfg(unix)]
 mod sysfs;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -21,8 +23,8 @@ use super::packets::{
     IMU_KEYS, SIDES, ctl_err, desired_filters, filter_map, imu_err, imu_values,
     parse_physical_report, parse_virtual_report, selects,
 };
-use super::{Controller, ControllerState, read_batteries};
-use crate::core::device::Console;
+use super::{Controller, ControllerState, battery_result, read_batteries};
+use crate::core::device::{Console, Device};
 use crate::core::root::Root;
 use crate::core::testing::{Scratch, env, op, run, vectors};
 use crate::core::work::{Kind, Op};
@@ -333,6 +335,65 @@ mod a_pad_that_does_not_answer {
     }
 
     #[test]
+    fn holds_up_no_release_when_it_still_has_its_own_value() {
+        run(async {
+            let rig = Rig::new();
+            let before = rig.hw();
+            rig.start().await;
+            rig.choose("left").await.unwrap();
+            rig.state().hw.pads[1].asleep = true;
+            let status = rig.choose("system").await.unwrap();
+            assert_eq!(status["error"], "");
+            assert_eq!(status["recovery_pending"], false);
+            assert_eq!(rig.state().bypass(), [false, false]);
+            assert_eq!(rig.hw().filters, before.filters);
+            rig.unload().await;
+        });
+    }
+
+    #[test]
+    fn is_given_back_without_inputplumber_once_the_filters_are() {
+        run(async {
+            let rig = Rig::new();
+            let before = rig.hw();
+            rig.start().await;
+            rig.choose("left").await.unwrap();
+            rig.state().hw.pads[0].asleep = true;
+            rig.choose("system").await.unwrap();
+            rig.state().down = true;
+            rig.state().hw.pads[0].asleep = false;
+            rig.seconds(65).await;
+            assert_eq!(rig.hw(), before);
+            let status = rig.status().await;
+            assert_eq!(status["recovery_pending"], false);
+            assert_eq!(status["error"], "");
+            rig.unload().await;
+        });
+    }
+
+    #[test]
+    fn leaves_no_motion_source_only_when_the_other_one_is_silent_too() {
+        run(async {
+            let rig = Rig::new();
+            rig.start().await;
+            let status = rig.status().await;
+            assert_eq!(status["available"], true);
+            assert_eq!(status["reason"], "");
+            rig.state().hw.pads[0].asleep = true;
+            assert_eq!(rig.status().await["available"], true);
+            rig.state().hw.pads[1].asleep = true;
+            let status = rig.status().await;
+            assert_eq!(status["available"], false);
+            assert_eq!(status["reason"], SILENT_LEFT);
+            let imu = json!({
+                "available": false, "actual": null, "identity": null, "reason": SILENT_LEFT,
+            });
+            assert_eq!(status["imu"], imu);
+            rig.unload().await;
+        });
+    }
+
+    #[test]
     fn one_bad_or_stale_reply_does_not_count() {
         run(async {
             let rig = Rig::new();
@@ -463,6 +524,56 @@ mod a_failed_change {
     }
 
     #[test]
+    fn does_not_undo_what_another_application_set_meanwhile() {
+        run(async {
+            let rig = Rig::new();
+            rig.start().await;
+            let theirs = vec!["Gyroscope:Center".to_owned()];
+            rig.state().instead = Some(theirs.clone());
+            let error = rig.choose("left").await.unwrap_err();
+            let text = "InputPlumber did not confirm the motion settings. Recovery is pending: An external change prevents rollback.";
+            assert_eq!(error, text);
+            assert_eq!(rig.writes(), ["left=true", "filters=5", "left=false"]);
+            assert_eq!(rig.state().ours(), theirs);
+            rig.unload().await;
+        });
+    }
+
+    #[test]
+    fn of_the_pad_that_is_not_chosen_is_finished_later() {
+        run(async {
+            let rig = Rig::new();
+            rig.start().await;
+            rig.choose("left").await.unwrap();
+            rig.state().hw.pads[0].deaf = true;
+            let status = rig.choose("right").await.unwrap();
+            assert_eq!(status["gyro_source"], "right");
+            assert_eq!(status["recovery_pending"], true);
+            assert_eq!(status["controlled"], false);
+            assert_eq!(rig.state().bypass(), [true, true]);
+            rig.state().hw.pads[0].deaf = false;
+            rig.seconds(65).await;
+            assert_eq!(rig.state().bypass(), [false, true]);
+            assert_eq!(rig.status().await["recovery_pending"], false);
+            rig.unload().await;
+        });
+    }
+
+    #[test]
+    fn of_the_filters_is_known_after_a_quarter_of_a_second() {
+        let rig = Rig::new();
+        let worker = rig.module.worker();
+        let physical = rig.state().physical.clone().unwrap();
+        let device = worker.discover(Console::Go2, &physical, true).unwrap();
+        rig.state().stubborn = true;
+        let began = rig.env.clock.now();
+        let written = worker.write_filters(&rig.op(), &device, &[], &desired_filters("left"));
+        let text = "InputPlumber did not confirm the motion settings.";
+        assert_eq!(written.unwrap_err().message(), text);
+        assert_eq!(rig.env.clock.now() - began, Duration::from_millis(250));
+    }
+
+    #[test]
     fn whose_answer_alone_was_lost_is_no_failure_of_a_release() {
         run(async {
             let rig = Rig::new();
@@ -587,6 +698,24 @@ mod a_journal {
     }
 
     #[test]
+    fn of_a_finished_change_does_not_claim_the_value_before_it() {
+        run(async {
+            let mut journal = journal_250();
+            journal["ownership"]["imu_previous"]["right"] = json!(true);
+            let rig = started_over(&journal, &filtered("left"), [true, true]).await;
+            assert_eq!(rig.status().await["conflict"], true);
+            assert!(rig.writes().is_empty());
+            rig.unload().await;
+            // while the change is pending, the pad may still have it
+            journal["ownership"]["pending"] = json!(true);
+            let rig = started_over(&journal, &filtered("left"), [true, true]).await;
+            assert_eq!(rig.status().await["controlled"], true);
+            assert_eq!(rig.state().bypass(), [true, false]);
+            rig.unload().await;
+        });
+    }
+
+    #[test]
     fn that_is_lost_stops_the_module_until_it_is_back() {
         run(async {
             let rig = Rig::new();
@@ -669,6 +798,25 @@ mod another_application {
                 assert!(rig.writes().is_empty());
                 rig.unload().await;
             }
+        });
+    }
+
+    #[test]
+    fn shows_in_the_status_before_the_next_check() {
+        run(async {
+            let rig = Rig::new();
+            rig.start().await;
+            rig.choose("left").await.unwrap();
+            let ours = rig.hw();
+            rig.state().hw.filters.insert(NODE.into(), vec![]);
+            assert_eq!(rig.status().await["controlled"], false);
+            for side in [0, 1] {
+                rig.state().hw = ours.clone();
+                assert_eq!(rig.status().await["controlled"], true);
+                rig.state().hw.pads[side].bypass ^= true;
+                assert_eq!(rig.status().await["controlled"], false);
+            }
+            rig.unload().await;
         });
     }
 
@@ -756,6 +904,34 @@ mod the_watch {
         });
     }
 
+    #[test]
+    fn follows_inputplumber_into_its_next_process() {
+        run(async {
+            let rig = Rig::new();
+            let process = |pid: u32, owner: &str| {
+                let stat = format!(
+                    "{pid} (inputplumber) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 12345 0 0\n"
+                );
+                rig.scratch.write(&format!("proc/{pid}/stat"), &stat);
+                let mut state = rig.state();
+                (state.pid, state.owner) = (pid, owner.into());
+                state.hw.filters.insert(NODE.into(), vec![FOREIGN.into()]);
+            };
+            process(42, ":1.42");
+            rig.start().await;
+            rig.choose("left").await.unwrap();
+            // the old process is still there when the new one answers
+            process(43, ":1.77");
+            rig.seconds(65).await;
+            assert_eq!(rig.state().ours(), filtered("left"));
+            process(44, ":1.99");
+            std::fs::remove_dir_all(rig.scratch.0.join("proc/43")).unwrap();
+            rig.seconds(6).await;
+            assert_eq!(rig.state().ours(), filtered("left"));
+            rig.unload().await;
+        });
+    }
+
     /// The seconds from now at which a check read the pads.
     async fn checks(rig: &Rig, seconds: u64) -> Vec<u64> {
         let began = tokio::time::Instant::now();
@@ -788,6 +964,63 @@ mod the_watch {
             rig.module.controller_event();
             let at = checks(&rig, 20).await;
             assert_eq!(at.len(), 3, "{at:?}");
+            // and so does a wake
+            rig.seconds(300).await;
+            rig.env.clock.sleep_until(Some(Duration::from_secs(100)));
+            let at = checks(&rig, 22).await;
+            assert_eq!(at.len(), 3, "{at:?}");
+            rig.unload().await;
+        });
+    }
+
+    #[test]
+    fn tries_a_release_again_after_5_seconds_and_not_at_once() {
+        run(async {
+            let rig = Rig::new();
+            rig.start().await;
+            rig.choose("left").await.unwrap();
+            rig.seconds(7).await;
+            rig.state().hw.pads[0].asleep = true;
+            rig.choose("system").await.unwrap();
+            assert!(checks(&rig, 4).await.is_empty());
+            assert_eq!(checks(&rig, 5).await.len(), 1);
+            rig.unload().await;
+        });
+    }
+
+    #[test]
+    fn reads_the_sleep_time_every_2_minutes_and_sooner_after_a_failure() {
+        run(async {
+            let rig = Rig::new();
+            rig.start().await;
+            let set = rig.call("controller_set_sleep_time", vec![json!(30)]);
+            set.await.unwrap();
+            let gaps = |at: &[u64]| Vec::from_iter(at.windows(2).map(|w| w[1] - w[0]));
+            let at = checks(&rig, 370).await;
+            assert_eq!(gaps(&at), [120, 120, 120], "{at:?}");
+            rig.state().hw.pads[0].asleep = true;
+            rig.module.controller_event();
+            let at = checks(&rig, 400).await;
+            assert_eq!(gaps(&at), [5, 10, 20, 40, 80, 120, 120], "{at:?}");
+            rig.unload().await;
+        });
+    }
+
+    #[test]
+    fn forgets_a_failed_sleep_time_that_is_no_longer_wanted() {
+        run(async {
+            let rig = Rig::new();
+            rig.start().await;
+            rig.state().hw.pads[0].asleep = true;
+            let set = rig.call("controller_set_sleep_time", vec![json!(30)]);
+            let text = set.await.unwrap_err();
+            assert_eq!(rig.status().await["sleep"]["error"], text);
+            let worker = rig.module.worker();
+            let none = worker.save_key(&rig.env, "sleep_minutes", Value::Null);
+            none.unwrap();
+            assert!(worker.apply_sleep(&rig.op()));
+            let sleep = json!({"available": true, "minutes": null, "error": ""});
+            assert_eq!(rig.status().await["sleep"], sleep);
             rig.unload().await;
         });
     }
@@ -951,6 +1184,65 @@ mod diagnostics {
     }
 
     #[test]
+    fn say_why_they_ended_also_when_nobody_asked_meanwhile() {
+        run(async {
+            let rig = Rig::new();
+            rig.start().await;
+            for (seconds, reason) in [(3, "lease_expired"), (30, "completed")] {
+                let token = begin(&rig).await;
+                rig.env.clock.advance(Duration::from_secs(seconds));
+                finished(&rig);
+                let test = rig.call("controller_get_diagnostics", token).await.unwrap();
+                assert_eq!(test["reason"], reason);
+            }
+            rig.unload().await;
+        });
+    }
+
+    #[test]
+    fn count_the_reports_of_the_last_second() {
+        run(async {
+            let rig = Rig::new();
+            rig.start().await;
+            let token = begin(&rig).await;
+            rig.env.clock.advance(Duration::from_secs(2));
+            let now = rig.env.clock.now();
+            let worker = rig.module.worker();
+            if let Some(test) = worker.capture.lock().unwrap().as_mut() {
+                test.physical.reports = 3;
+                let ago = [1001, 1000, 1].map(|ms| now - Duration::from_millis(ms));
+                test.physical.times = ago.into();
+            }
+            let test = rig.call("controller_get_diagnostics", token).await.unwrap();
+            assert_eq!(test["physical"]["received"], true);
+            assert_eq!(test["physical"]["rate_hz"], 2.0);
+            assert_eq!(test["virtual"]["received"], false);
+            assert_eq!(test["virtual"]["rate_hz"], Value::Null);
+            rig.unload().await;
+        });
+    }
+
+    #[test]
+    fn give_the_battery_levels_they_read() {
+        run(async {
+            let rig = Rig::new();
+            rig.start().await;
+            let mut packet = vec![0; 64];
+            packet[..3].copy_from_slice(&[0x04, 0x3c, 0x74]);
+            (packet[5], packet[7]) = (40, 41);
+            rig.state().packets = [Ok(packet), Err(ctl_err("gone"))].into();
+            begin(&rig).await;
+            finished(&rig);
+            let levels = || rig.call("battery_get_controller_levels", vec![]);
+            let read = levels().await.unwrap();
+            assert_eq!((&read["left"], &read["right"]), (&json!(40), &json!(41)));
+            rig.env.clock.advance(Duration::from_secs(15));
+            assert_eq!(levels().await.unwrap()["left"], 85, "too old");
+            rig.unload().await;
+        });
+    }
+
+    #[test]
     fn are_read_and_stopped_only_with_their_token() {
         run(async {
             let rig = Rig::new();
@@ -1043,6 +1335,94 @@ fn the_module_turned_off_and_on_again_has_its_choices_back() {
 }
 
 #[test]
+fn a_choice_the_pads_have_not_confirmed_is_back_but_one_they_cannot_have_is_not() {
+    run(async {
+        let rig = Rig::new();
+        rig.start().await;
+        let saved = json!({"source": "system", "sleep": 30});
+        let saved = saved.as_object().unwrap();
+        let restore = || rig.module.restore(rig.op(), saved.clone());
+        rig.state().hw.pads[0].asleep = true;
+        restore().await.unwrap();
+        assert_eq!(rig.status().await["sleep"]["minutes"], 30);
+        rig.state().physical = None;
+        let text = "These controllers do not offer a sleep timer.";
+        assert_eq!(restore().await.unwrap_err().message(), text);
+        rig.unload().await;
+    });
+}
+
+#[test]
+fn the_module_is_for_a_go_2_and_a_go_1_with_the_kernel_driver() {
+    run(async {
+        for (console, controller_driver, ours) in [
+            (Some(Console::Go2), false, true),
+            (Some(Console::Go1), true, true),
+            (Some(Console::Go1), false, false),
+            (Some(Console::GoS), true, false),
+            (None, true, false),
+        ] {
+            let rig = Rig::new();
+            rig.module.worker().lock().console = None;
+            let device = Device {
+                console,
+                controller_driver,
+                ..Device::default()
+            };
+            let applicable = rig.module.applicable(&rig.env, &device).await;
+            assert_eq!(applicable.unwrap(), ours, "{console:?} {controller_driver}");
+            let known = rig.module.worker().lock().console;
+            assert_eq!(known, console.filter(|_| ours));
+        }
+    });
+}
+
+#[test]
+fn the_status_is_kept_for_5_seconds() {
+    run(async {
+        let rig = Rig::new();
+        let worker = rig.module.worker();
+        let left = || {
+            let status = worker.status(&rig.op(), false).unwrap();
+            status["imu"]["actual"]["left"].clone()
+        };
+        assert_eq!(left(), false);
+        rig.state().hw.pads[0].bypass = true;
+        tokio::time::advance(Duration::from_millis(4999)).await;
+        assert_eq!(left(), false);
+        tokio::time::advance(Duration::from_millis(1)).await;
+        assert_eq!(left(), true);
+    });
+}
+
+#[test]
+fn the_battery_level_of_one_pad_is_enough() {
+    let read = |left: Value, right: Value| {
+        let sample = json!({"battery_left": left, "battery_right": right});
+        let result = battery_result(Some(&sample), "");
+        (result["available"] == true, result["reason"] == "")
+    };
+    assert_eq!(read(json!(40), json!(41)), (true, true));
+    assert_eq!(read(json!(40), Value::Null), (true, true));
+    assert_eq!(read(Value::Null, json!(41)), (true, true));
+    assert_eq!(read(Value::Null, Value::Null), (false, false));
+}
+
+#[test]
+fn the_time_the_console_slept_makes_battery_levels_old() {
+    run(async {
+        let rig = Rig::new();
+        rig.start().await;
+        let levels = || rig.call("battery_get_controller_levels", vec![]);
+        assert_eq!(levels().await.unwrap()["left"], 85);
+        rig.state().battery = 20;
+        rig.env.clock.sleep_until(Some(Duration::from_secs(15)));
+        assert_eq!(levels().await.unwrap()["left"], 20);
+        rig.unload().await;
+    });
+}
+
+#[test]
 fn battery_levels_are_kept_15_seconds_and_a_firmware_update_reads_them_anew() {
     run(async {
         let rig = Rig::new();
@@ -1105,6 +1485,27 @@ fn bad_arguments_are_refused() {
         assert!(rig.writes().is_empty());
         rig.unload().await;
     });
+}
+
+#[test]
+fn a_finger_is_on_the_touchpad_only_with_both_axes() {
+    for (x, y, touching) in [
+        (0, 0, false),
+        (0, 512, false),
+        (512, 0, false),
+        (512, 256, true),
+    ] {
+        let mut packet = [0; 64];
+        packet[..3].copy_from_slice(&[0x04, 0x3c, 0x74]);
+        packet[26..28].copy_from_slice(&u16::to_be_bytes(x));
+        packet[28..30].copy_from_slice(&u16::to_be_bytes(y));
+        let at = |axis: u16| touching.then(|| f64::from(axis) / 1024.0);
+        let expected = json!({
+            "x": at(x), "y": at(y), "is_touching": touching, "raw_x": x, "raw_y": y,
+        });
+        let read = parse_physical_report(&packet).unwrap();
+        assert_eq!(read["touchpad"], expected);
+    }
 }
 
 #[test]
