@@ -1115,7 +1115,7 @@ mod console {
     #[cfg(unix)]
     mod linux {
         use super::*;
-        use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+        use std::os::unix::fs::{MetadataExt, symlink};
 
         /// The sysfs of a docked Legion Go 2; `change` spoils a file, `second` adds another receiver interface.
         fn tree(change: Option<(&str, &str)>, driver: &str, second: bool) -> Scratch {
@@ -1213,13 +1213,11 @@ mod console {
             assert!(Folder::remove(&root.root()).is_err());
         }
 
-        /// A program in the place of fwupdtool.
+        /// A program in the place of fwupdtool: a script given to the shell, because a file just written cannot run while
+        /// a child of another test still holds it open.
         fn program(root: &Scratch, script: &str) -> Box<dyn Tool> {
-            root.write("tool", &format!("#!/bin/sh\n{script}\n"));
-            let path = root.0.join("tool");
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
             let log = root.0.join("log");
-            RealHw.start(&[path.to_str().unwrap()], &log).unwrap()
+            RealHw.start(&["/bin/sh", "-c", script], &log).unwrap()
         }
 
         fn wait(what: impl Fn() -> bool) {
