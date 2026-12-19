@@ -109,6 +109,28 @@ fn the_speed_follows_the_temperature_as_before() {
     }
 }
 
+/// A lower curve slows the fan while it gets no more than 2 °C warmer: a sensor can say exactly that.
+#[test]
+fn two_degrees_more_do_not_end_the_way_down_to_a_lower_curve() {
+    for (warmer, slower) in [(2.0, true), (2.125, false)] {
+        let high = BALANCED.map(|[t, rpm]| [t, rpm.max(3000)]);
+        let mut control = CurveControl::new(0.0, 45.0, &high);
+        assert_eq!(control.target, 3000);
+        control.retarget(45.0, 0.0);
+        for quarter in 1..=20 {
+            control.step(&BALANCED, 45.0 + warmer, f64::from(quarter) * 0.25);
+        }
+        assert_eq!(control.target < 3000, slower, "{warmer}");
+    }
+}
+
+#[test]
+fn a_fan_is_stalled_only_after_its_whole_grace() {
+    let control = CurveControl::new(0.0, 45.0, &BALANCED);
+    assert!(!control.is_stalled(0, 12.0, 12.0));
+    assert!(control.is_stalled(0, 12.25, 12.0));
+}
+
 /// Issue #11: a fan that had to start again runs for a minute and stops only 5 °C below where it started.
 #[test]
 fn a_restarted_fan_stops_late() {
@@ -427,4 +449,28 @@ fn the_ec_version_may_not_change_within_a_session() {
     assert_eq!(error.message(), "EC address outside the fan whitelist.");
     let error = ec.transaction(|ec| ec.write_byte(0xC683, 1, &|| false));
     assert_eq!(error.unwrap_err().message(), "Unsafe EC data write.");
+}
+
+#[test]
+fn only_a_possible_speed_is_read_or_written() {
+    let model = model(1800);
+    let mut ec = Ec::new(Box::new(ModelPorts(model.clone())), &diag(), None);
+    for address in [0xC6C0, 0xC6C2] {
+        let set = |rpm: u16| {
+            let [low, high] = rpm.to_le_bytes();
+            let mut model = model.lock().unwrap();
+            model.memory.extend([(address, low), (address + 1, high)]);
+        };
+        set(10000);
+        ec.transaction(Ec::status).unwrap();
+        set(10001);
+        let error = ec.transaction(Ec::status).unwrap_err();
+        assert_eq!(error.message(), "Implausible EC fan telemetry.");
+        set(0);
+    }
+    // the high byte of 4800 is the highest there is
+    let mut write = |byte| ec.transaction(|ec| ec.write_byte(0xC6C9, byte, &|| false));
+    write(18).unwrap();
+    assert_eq!(write(19).unwrap_err().message(), "Unsafe EC data write.");
+    assert_eq!(model.lock().unwrap().memory[&0xC6C9], 18);
 }

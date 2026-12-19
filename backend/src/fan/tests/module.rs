@@ -385,6 +385,17 @@ fn a_beta_console_says_so_and_another_one_has_no_fan() {
         assert_eq!(state["ownership"]["blocked"], true);
         refused(test.enable().await, "Unsupported BIOS.");
         assert!(test.did().is_empty()); // the EC is never looked at
+        assert_eq!(test.saved()["enabled"], false);
+
+        // settings that cannot be read stay for the user to review, also there
+        let test = Test::new();
+        let broken = r#"{"state": {"schema": 99}}"#;
+        test.scratch.write("settings/fan_settings.json", broken);
+        test.fake.world().platform = Err(fault("Unsupported BIOS."));
+        test.start().await;
+        assert_eq!(test.state().await["error"], "Unsupported BIOS.");
+        let file = test.scratch.read("settings/fan_settings.json");
+        assert_eq!(file, broken);
     });
 }
 
@@ -562,6 +573,11 @@ fn a_pause_starts_again_without_a_limit() {
                 state["error"],
                 "Fan Control paused; resuming automatically. Suspend requested."
             );
+            // the last readings of the ended session are no fresh ones
+            let readings = &state["readings"];
+            assert_eq!(readings["valid"], false);
+            let text = "Waiting for fresh controller readings.";
+            assert_eq!(readings["error"], text);
             test.wait(1.0).await;
             assert_eq!(
                 test.did(),
@@ -703,6 +719,11 @@ fn an_unproven_release_is_done_again_and_then_off() {
         assert_eq!(test.state().await["error"], text);
         assert_eq!(test.saved()["enabled"], false);
         assert!(test.env.diag.find("orphan_release_failed").is_some());
+        // turning it off once more tries once more
+        test.did();
+        test.fake.world().closes = [Err(fault(LOST)), Err(fault(LOST))].into();
+        test.disable().await.unwrap();
+        assert_eq!(test.did(), ["close", "close", "start", "close", "look"]);
     });
 }
 
@@ -836,6 +857,7 @@ fn off_and_a_stop_end_a_pending_start() {
         test.wait(0.6).await;
         test.did();
         test.disable().await.unwrap();
+        assert_eq!(test.did(), ["close", "look"]); // the fan is proven to be back already
         test.wait(60.0).await;
         assert!(!test.did().contains(&"start".to_owned()));
         assert_eq!(test.state().await["error"], "");

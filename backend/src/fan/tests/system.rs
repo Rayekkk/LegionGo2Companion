@@ -9,7 +9,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::process::Command;
-use std::sync::mpsc;
+use std::sync::{Barrier, mpsc};
 
 use dk::{Error, Map, Value, json};
 use nix::sys::socket::{ControlMessage, MsgFlags, sendmsg};
@@ -22,8 +22,8 @@ use crate::fan::client::{accepted, recovered};
 use crate::fan::ec::{Ec, Ports, outcome_of};
 use crate::fan::guardian::{check_awake, confirm_change, stop_release};
 use crate::fan::hw::{
-    Channel, Console, DevPort, Files, Host, Sensors, ec_port_claims, last_session, own_fan,
-    remember_firmware, validated_firmware,
+    Channel, Console, DevPort, Files, Host, Sensors, check_owners, ec_port_claims, fan_unowned,
+    foreign_writers, last_session, own_fan, remember_firmware, validated_firmware,
 };
 use crate::fan::sleep::{Login, SleepGuard};
 
@@ -135,11 +135,67 @@ fn the_processes_need_what_only_the_plugin_passes_on() {
 }
 
 #[test]
+fn everyone_with_the_ports_open_is_found() {
+    let bench = Bench::new();
+    let root = bench.root();
+    std::fs::create_dir(bench.path("proc/300")).unwrap(); // ended while it was looked at
+    check_owners(&root).unwrap();
+    bench.holder(301, "one", "");
+    bench.holder(302, "two", "");
+    let text = foreign_writers(&root);
+    let (one, two) = ("one (pid 301)", "two (pid 302)");
+    let either = [(one, two), (two, one)];
+    let either = either.map(|(a, b)| format!(" {a}, {b} have the fan controller open."));
+    assert!(either.contains(&text), "{text}");
+    // what cannot be read may be the one that has them
+    for pid in [301, 302] {
+        std::fs::remove_dir_all(bench.path(&format!("proc/{pid}/fd"))).unwrap();
+    }
+    check_owners(&root).unwrap();
+    bench.scratch.write("proc/301/fd/7", "no link");
+    assert!(check_owners(&root).is_err());
+    std::fs::remove_dir_all(bench.path("proc/301/fd")).unwrap();
+    bench.scratch.write("proc/301/fd", "no folder");
+    assert!(check_owners(&root).is_err());
+}
+
+/// Programs open and close files all the time: one that is gone when its turn comes stops no session.
+#[test]
+fn a_file_closed_while_they_are_looked_at_is_no_error() {
+    let bench = Bench::new();
+    let root = bench.root();
+    let folder = bench.path("proc/300/fd");
+    std::fs::create_dir_all(&folder).unwrap();
+    let all: Vec<_> = (0..300).map(|n| folder.join(n.to_string())).collect();
+    for _ in 0..20 {
+        for file in &all {
+            symlink("socket:[1]", file).unwrap();
+        }
+        let together = Barrier::new(2);
+        let looked = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                together.wait();
+                for file in all.iter().rev() {
+                    std::fs::remove_file(file).unwrap();
+                }
+            });
+            together.wait();
+            check_owners(&root)
+        });
+        if let Err(error) = looked {
+            assert_eq!(error.name(), "Retry", "{error}"); // too slow a machine
+        }
+    }
+}
+
+#[test]
 fn the_owners_lock_is_ours_alone() {
     let bench = Bench::new();
     let root = bench.root();
     let folder = bench.run("");
+    assert!(fan_unowned(&root)); // there is no lock yet
     let held = own_fan(&root).unwrap();
+    assert!(!fan_unowned(&root));
     let busy = "Another Fan Control instance still owns EC recovery.";
     fails(own_fan(&root), "Retry", busy);
     drop(held);
@@ -156,6 +212,11 @@ fn the_owners_lock_is_ours_alone() {
     std::fs::remove_file(bench.run("owner.lock")).unwrap();
     symlink(bench.path("other"), bench.run("owner.lock")).unwrap();
     assert!(own_fan(&root).is_err());
+    assert!(!fan_unowned(&root)); // not surely
+    std::fs::remove_file(bench.run("owner.lock")).unwrap();
+    let private = nix::sys::stat::Mode::S_IRWXU;
+    nix::unistd::mkfifo(&bench.run("owner.lock"), private).unwrap();
+    fails(own_fan(&root), "RuntimeError", "Unsafe fan ownership file.");
     std::fs::remove_dir_all(&folder).unwrap();
     std::fs::create_dir(bench.path("elsewhere")).unwrap();
     symlink(
@@ -168,6 +229,51 @@ fn the_owners_lock_is_ours_alone() {
         "RuntimeError",
         "Unsafe fan runtime directory.",
     );
+}
+
+#[test]
+fn something_else_in_the_place_of_the_runtime_folder_is_refused() {
+    let bench = Bench::new();
+    let (root, run) = (bench.root(), bench.path("run"));
+    let folder = run.join("legiongo2companion-fan");
+    let mode = |path: &Path, mode| {
+        std::fs::set_permissions(path, PermissionsExt::from_mode(mode)).unwrap();
+    };
+    std::fs::write(&folder, "").unwrap();
+    mode(&folder, 0o700);
+    let text = "Unsafe fan runtime directory.";
+    fails(own_fan(&root), "RuntimeError", text);
+    std::fs::remove_file(&folder).unwrap();
+    if !nix::unistd::geteuid().is_root() {
+        mode(&run, 0o500);
+        let error = own_fan(&root).unwrap_err();
+        mode(&run, 0o700);
+        assert_eq!(error.name(), "PermissionError"); // why there is none, not that there is none
+    }
+}
+
+#[test]
+#[ignore = "needs root, to give files away"]
+fn owners_files_of_someone_else_are_not_trusted() {
+    let bench = Bench::new();
+    let (root, diag) = (bench.root(), env(&bench.scratch).diag);
+    let give = |path: &Path, uid| std::os::unix::fs::chown(path, Some(uid), None).unwrap();
+    // a forged record would skip the self-test
+    remember_firmware(&root, &diag, &("RRCN17WW".into(), "1.17".into()));
+    let file = bench.path(FIRMWARE);
+    for path in [&*file, file.parent().unwrap()] {
+        assert_eq!(validated_firmware(&root).len(), 2);
+        give(path, 1000);
+        assert_eq!(validated_firmware(&root).len(), 1);
+        give(path, 0);
+    }
+    drop(own_fan(&root).unwrap());
+    for name in ["owner.lock", ""] {
+        give(&bench.run(name), 1000);
+        assert_eq!(own_fan(&root).unwrap_err().name(), "RuntimeError");
+        give(&bench.run(name), 0);
+    }
+    own_fan(&root).unwrap();
 }
 
 #[test]
@@ -241,6 +347,20 @@ fn a_release_that_never_works_says_why_once() {
 }
 
 #[test]
+fn a_marker_is_there_until_it_is_taken_away() {
+    let bench = Bench::new();
+    let _held = own_fan(&bench.root()).unwrap();
+    let files = Files::create(&bench.root()).unwrap();
+    files.unmark("armed").unwrap(); // none is fine
+    files.mark("armed").unwrap();
+    assert!(files.has("armed"));
+    files.unmark("armed").unwrap();
+    assert!(!files.has("armed"));
+    std::fs::create_dir(bench.run(&files.session).join("armed")).unwrap();
+    assert!(files.unmark("armed").is_err());
+}
+
+#[test]
 fn the_first_cause_of_a_fault_stays() {
     let bench = Bench::new();
     let _held = own_fan(&bench.root()).unwrap();
@@ -260,6 +380,13 @@ fn the_first_cause_of_a_fault_stays() {
     next.record_fault("another session", "tach", "fault", Map::new());
     let record = bench.json("last-fault.json");
     assert_eq!(record["reason"], "another session");
+    // a file of 8 KiB is none of ours
+    for (size, reason) in [(8191, "another session"), (8192, "new")] {
+        let text = std::fs::read_to_string(bench.run("last-fault.json")).unwrap();
+        std::fs::write(bench.run("last-fault.json"), format!("{text:size$}")).unwrap();
+        next.record_fault("new", "tach", "fault", Map::new());
+        assert_eq!(bench.json("last-fault.json")["reason"], reason);
+    }
     assert!(last_session(&bench.root()).is_empty());
     std::fs::write(bench.run("last.json"), "[]").unwrap();
     assert!(last_session(&bench.root()).is_empty());
@@ -287,6 +414,12 @@ fn only_our_own_file_skips_the_self_test() {
     ] {
         std::fs::write(&file, bad).unwrap();
         assert_eq!(known(), std::slice::from_ref(&shipped));
+    }
+    // valid, but with more behind it than a file of ours can have
+    let text = String::from_utf8(good.clone()).unwrap();
+    for (size, pairs) in [(8192, 2), (8193, 1)] {
+        std::fs::write(&file, format!("{text:size$}")).unwrap();
+        assert_eq!(known().len(), pairs);
     }
     let folder = file.parent().unwrap();
     let mode = |mode| std::fs::set_permissions(folder, PermissionsExt::from_mode(mode)).unwrap();
