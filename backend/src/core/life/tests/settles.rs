@@ -3,6 +3,8 @@
 
 //! Whatever comes while a module starts, waits or is given back: in the end it is what the user chose last.
 
+use std::sync::mpsc;
+
 use super::*;
 
 const CONTROLLERS: [Name; 4] = [Name::Vibration, Name::Rgb, Name::Remap, Name::Controller];
@@ -370,6 +372,94 @@ fn a_failed_save_leaves_the_newer_choice() {
         seconds(60).await;
         assert_eq!(fakes.saved("wifi")["enabled"], false);
         assert_eq!(fakes.status("wifi")["enabled"], false);
+    });
+}
+
+/// A disk that gets stuck while it is written to.
+struct Stuck(mpsc::Sender<()>, mpsc::Receiver<()>);
+
+impl From<Stuck> for Value {
+    fn from(Stuck(reached, freed): Stuck) -> Self {
+        reached.send(()).unwrap();
+        let _ = freed.recv();
+        Value::Null
+    }
+}
+
+/// No choice gets saved before the result is dropped.
+fn disk_stuck(fakes: &Fakes) -> mpsc::Sender<()> {
+    let store = fakes.core.store.borrow().clone().unwrap();
+    let ((reached, stuck), (free, freed)) = (mpsc::channel(), mpsc::channel());
+    std::thread::spawn(move || store.set("modules", Stuck(reached, freed)));
+    stuck.recv().unwrap();
+    free
+}
+
+#[derive(Debug, PartialEq)]
+enum Met {
+    /// The pass over the modules comes to it.
+    Pass,
+    /// It waits for its turn, which comes.
+    Turn,
+    /// Its start ends.
+    Started,
+}
+
+#[test]
+fn a_module_that_could_not_be_saved_as_off_goes_on() {
+    run(async {
+        for met in [Met::Pass, Met::Turn, Met::Started] {
+            let fakes = Fakes::new();
+            let resume = json!({"fix": true});
+            fakes.save_choices(
+                json!({"display": {"enabled": true, "update": true, "resume": resume}}),
+            );
+            // before it in the pass
+            let first = fakes.module(Name::Tdp);
+            first.applies.set(met != Met::Pass);
+            let display = fakes.module(Name::Display);
+            display.applies.set(false);
+            fakes.core.start().await;
+            first.applies.set(true);
+            display.applies.set(true);
+            takes(&fakes, Name::Tdp, "start", 5);
+            takes(&fakes, Name::Display, "start", 5);
+            takes(&fakes, Name::Display, "restore", 1);
+            let turn = match met {
+                Met::Turn => Some(fakes.core.turn.lock().await),
+                _ => None,
+            };
+            let core = fakes.core.clone();
+            let pass = tokio::task::spawn_local(async move { core.controller_event().await });
+            seconds(1).await;
+
+            let slot = fakes.core.slot(Name::Display);
+            let disk = disk_stuck(&fakes);
+            let (settings, away) = (fakes.root.0.join("settings"), fakes.root.0.join("away"));
+            std::fs::rename(&settings, &away).unwrap();
+            fakes.root.write("settings", "a full disk");
+            let (off, ()) = tokio::join!(fakes.switch("display", false), async {
+                while slot.enabled() {
+                    tokio::task::yield_now().await;
+                }
+                drop(turn);
+                // the clock does not run by itself while something is being saved
+                tokio::time::advance(Duration::from_secs(5)).await;
+                pass.await.unwrap();
+                while slot.starting.get() {
+                    tokio::task::yield_now().await;
+                }
+                drop(disk);
+            });
+            off.unwrap_err();
+            std::fs::remove_file(&settings).unwrap();
+            std::fs::rename(&away, &settings).unwrap();
+            seconds(60).await;
+            let status = fakes.status("display");
+            assert_eq!(status["ready"], true, "{met:?}: {status}");
+            assert!(has(&fakes.did(), "display.restore"), "{met:?}");
+            assert_eq!(fakes.saved("display"), json!({"enabled": true}));
+        }
     });
 }
 

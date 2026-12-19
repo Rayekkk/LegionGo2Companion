@@ -519,7 +519,7 @@ impl Core {
         }
     }
 
-    async fn turn_off(&self, name: Name, _held: Held) -> Result<(), Error> {
+    async fn turn_off(self: &Rc<Self>, name: Name, _held: Held) -> Result<(), Error> {
         let slot = self.slot(name);
         if !slot.enabled() && !slot.choice().pending {
             return Ok(());
@@ -548,7 +548,7 @@ impl Core {
     }
 
     /// Save that the module is to be off, with what turning it on again brings back.
-    async fn mark_off(&self, name: Name) -> Result<(), Error> {
+    async fn mark_off(self: &Rc<Self>, name: Name) -> Result<(), Error> {
         let slot = self.slot(name);
         let _one = slot.marking.lock().await;
         if slot.enabled() {
@@ -567,7 +567,11 @@ impl Core {
             resume,
             ..Choice::default()
         };
-        self.choose(name, |_| Some(off)).await?;
+        let saved = self.choose(name, |_| Some(off)).await;
+        if saved.is_err() {
+            self.settle(name); // it is on again: a start that met it as off left it to this
+        }
+        saved?;
         slot.reason.take();
         self.publish();
         Ok(())
