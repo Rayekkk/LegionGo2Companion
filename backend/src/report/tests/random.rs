@@ -8,7 +8,7 @@ use proptest::sample::{Index, select};
 
 use super::*;
 use crate::core::testing::random::{any_json, cases, damage, with_other};
-use crate::diag::safe_text;
+use crate::diag::{safe_text, stamp};
 
 /// A record with every field, as the log writes them.
 fn record() -> impl Strategy<Value = Value> {
@@ -27,7 +27,7 @@ fn record() -> impl Strategy<Value = Value> {
         .prop_map(
             |((seconds, millis), level, component, event, pid, text, line)| {
                 json!({
-                    "time": super::super::logs::stamp(seconds, millis),
+                    "time": stamp(seconds, millis),
                     "level": level,
                     "component": component,
                     "event": event,
@@ -89,9 +89,9 @@ proptest! {
             let record = json!({"time": time, "level": "info", "component": "a", "event": "b"});
             Some(normalize_event(&record, "fan")?["time"].as_str().unwrap().to_owned())
         };
-        let utc = super::super::logs::stamp(seconds, millis);
+        let utc = stamp(seconds, millis);
         let offset = (hours * 3600 + minutes * 60) * if east { 1 } else { -1 };
-        let local = super::super::logs::stamp(seconds + offset, millis);
+        let local = stamp(seconds + offset, millis);
         let sign = if east { '+' } else { '-' };
         let zoned = local.replace("+00:00", &format!("{sign}{hours:02}:{minutes:02}"));
         prop_assert_eq!(read(&zoned), Some(utc.clone()), "{}", zoned);

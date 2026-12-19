@@ -919,7 +919,7 @@ fn decky_plugins(context: &Context) -> Lines {
 
 /// Warnings and errors by name and number; what they say stays in the log.
 pub(super) fn events(context: &Context) -> Lines {
-    let since = logs::stamp(dk::time::now_secs() - 86400, 0);
+    let since = crate::diag::stamp(dk::time::now_secs() - 86400, 0);
     let wanted = |event: &Value| {
         let level = event["level"].as_str().unwrap_or_default();
         ["warning", "error", "critical"].contains(&level)

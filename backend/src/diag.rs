@@ -212,14 +212,17 @@ fn name(value: &str) -> &str {
     }
 }
 
-/// `2026-12-15T10:11:12.123+00:00`.
+/// `2026-12-15T10:11:12.123+00:00`: seconds since 1970 as the log writes them, so that text order is time order.
+pub(crate) fn stamp(seconds: i64, millis: u32) -> String {
+    let seconds = dk::time::iso(seconds);
+    format!("{}.{millis:03}+00:00", seconds.trim_end_matches('Z'))
+}
+
 fn now_utc() -> String {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
-    let seconds = dk::time::iso(now.as_secs() as i64);
-    let seconds = seconds.trim_end_matches('Z');
-    format!("{seconds}.{:03}+00:00", now.subsec_millis())
+    stamp(now.as_secs() as i64, now.subsec_millis())
 }
 
 /// JSON on one line of plain ASCII, as the files always had.

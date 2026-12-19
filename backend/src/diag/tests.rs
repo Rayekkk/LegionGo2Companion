@@ -53,6 +53,12 @@ fn a_record_has_the_documented_shape() {
 }
 
 #[test]
+fn a_time_is_written_to_the_millisecond_in_utc() {
+    assert_eq!(stamp(0, 7), "1970-01-01T00:00:00.007+00:00");
+    assert_eq!(stamp(1_000_000_000, 120), "2001-09-09T01:46:40.120+00:00");
+}
+
+#[test]
 fn the_fields_that_name_modules_and_times_are_written() {
     let (diag, ..) = log();
     diag.event("plugin", "module_stop_timeout")

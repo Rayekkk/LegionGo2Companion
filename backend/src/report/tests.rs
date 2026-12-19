@@ -194,7 +194,7 @@ fn write_log(root: &Scratch, name: &str, text: &str) {
 }
 
 fn event(ago: i64, level: &str, component: &str, event: &str) -> Value {
-    let time = super::logs::stamp(dk::time::now_secs() - ago, 0);
+    let time = crate::diag::stamp(dk::time::now_secs() - ago, 0);
     json!({"time": time, "level": level, "component": component, "event": event})
 }
 
