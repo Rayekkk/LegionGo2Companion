@@ -3,6 +3,7 @@
 
 //! The watch that makes "Prefer 5/6 GHz" come true. iwd connects with what its first quick scan saw, often only
 //! 2.4 GHz, and then stays there. For each new connection this looks again, and reconnects at most twice.
+//! With every policy it also ends a journal that only waits for a network to work again.
 
 use std::time::Duration;
 
@@ -124,7 +125,7 @@ impl Watch {
         self.next_attempt = Duration::ZERO;
     }
 
-    /// Look once and do what is needed; the time until the next look, or `None` when the policy is gone.
+    /// Look once and do what is needed; the time until the next look, or `None` when there is nothing to watch.
     pub(super) fn step(&mut self, net: &Net) -> Result<Option<Duration>, Error> {
         if let Some(until) = self.quiet_until {
             if net.clock.now() < until && net.carrier_down(&self.iface) {
@@ -134,10 +135,14 @@ impl Watch {
         }
         let mut settings = net.load_settings()?;
         if !Net::prefers_high_bands(&settings) {
-            return Ok(None);
+            if net.only_connection_left() {
+                net.close_when_connected(net.current_backend());
+                self.iface = net.wifi_interface().unwrap_or_default();
+            }
+            return Ok(net.unfinished().then(|| self.without_link(net)));
         }
         let backend = net.current_backend();
-        net.close_own_journal(backend);
+        net.close_when_connected(backend);
         if backend != Some("iwd") {
             // SteamOS is on wpa_supplicant: the preference waits for iwd
             self.begin(None);
@@ -261,16 +266,6 @@ impl Net {
             .with(Key::Stage, "completed")
             .with(Key::Outcome, if ready { "ready" } else { "failed" })
             .log();
-    }
-
-    /// An attempt of ours whose undoing failed wrote nothing: with a connection again, nothing is left to undo.
-    fn close_own_journal(&self, backend: Option<&str>) {
-        if self.only_connection_left()
-            && (backend == Some("wpa_supplicant") || self.connected_uuid(None).is_some())
-            && let Ok(Some(_lock)) = self.lock(Duration::ZERO)
-        {
-            let _ = self.recover(); // logged, and tried again at the next look
-        }
     }
 
     /// The card's connection, bound to one activation.

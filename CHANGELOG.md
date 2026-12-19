@@ -35,7 +35,8 @@ All notable changes to Legion Go 2 Companion, newest first.
 **WiFi**
 - Band settings work with network names that are not ASCII and with more than 32 saved networks, and undoing a change
   never drops a network that works.
-- When a network does not come back after a change was undone, the plugin keeps trying instead of calling it done.
+- When a network does not come back after a change was undone, the plugin tries again instead of calling it done, and
+  the Wi-Fi settings unlock by themselves once a network works.
 - The module turns on again also when the saved band policy does not apply any more.
 
 **Gyro**

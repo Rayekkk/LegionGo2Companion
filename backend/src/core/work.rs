@@ -416,6 +416,11 @@ pub(super) fn stopped() -> Error {
 pub struct Monitor(JoinHandle<()>);
 
 impl Monitor {
+    /// Whether it has ended by itself.
+    pub fn ended(&self) -> bool {
+        self.0.is_finished()
+    }
+
     /// End it and wait until it has (a thread it waited for ends on its own).
     pub async fn stop(mut self) {
         self.0.abort();

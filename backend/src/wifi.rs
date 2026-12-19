@@ -104,11 +104,14 @@ impl Wifi {
         Net::of(op, &self.memory, &self.runner)
     }
 
-    /// Run the monitor when the saved policy is "Prefer", also after a change of it was refused or failed.
+    /// Run the monitor when the saved policy is "Prefer", also after a change of it was refused or failed, and while a
+    /// change waits for its network.
     async fn start_monitor(&self, op: &Op) {
         let net = self.net(op);
         let wanted = op
-            .blocking(move |_| Ok(Net::prefers_high_bands(&net.load_settings()?)))
+            .blocking(move |_| {
+                Ok(Net::prefers_high_bands(&net.load_settings()?) || net.unfinished())
+            })
             .await;
         if !self.ready.get() || !wanted.unwrap_or(false) {
             return;
@@ -223,7 +226,17 @@ impl Module for Wifi {
                         "message": "The network-operation lock is unavailable.",
                     });
                     let change = move |net: &Net| net.rescan_and_reconnect(&target);
-                    self.locked(&op, no_lock, change).await.map(answer)
+                    let result = self.locked(&op, no_lock, change).await;
+                    // one that runs for "Prefer" goes on with what it knows
+                    if self
+                        .monitor
+                        .borrow()
+                        .as_ref()
+                        .is_none_or(|(_, m)| m.ended())
+                    {
+                        self.start_monitor(&op).await;
+                    }
+                    result.map(answer)
                 }
                 _ => Err(Error::refusal(format!("Unknown wifi call: {rpc}"))),
             }
