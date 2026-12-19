@@ -180,6 +180,9 @@ impl Core {
         if !slot.enabled() {
             return Ok(()); // turned off while this waited for its turn: `bring_back` ends it
         }
+        if slot.running.get() {
+            return Ok(()); // started by a switch or a pass while this waited for the queue
+        }
         let stop = Stop::default();
         if self.closing.requested() {
             stop.request();
@@ -201,6 +204,7 @@ impl Core {
         match result {
             Ok(()) => {
                 slot.health.borrow_mut().ready = true;
+                slot.running.set(true);
                 Ok(())
             }
             Err(error) if error.name() == STOPPED => {
@@ -396,6 +400,7 @@ impl Core {
 
     /// End the module's work (its queue is held).
     pub(super) async fn stop_module(&self, name: Name) -> Result<(), Error> {
+        self.slot(name).running.set(false);
         let unloaded = self
             .slot(name)
             .module

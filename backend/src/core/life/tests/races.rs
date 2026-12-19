@@ -198,3 +198,54 @@ fn a_module_turned_off_while_it_waits_for_its_turn_does_not_start() {
         }
     });
 }
+
+#[test]
+fn a_module_retried_while_a_pass_comes_to_it_starts_once() {
+    run(async {
+        for pass_first in [false, true] {
+            // the second is longer than a start may hold back the next module
+            for time in [5, 40] {
+                let fakes = Fakes::new();
+                fakes.save_choices(json!({"rgb": waiting().to_json()}));
+                fakes.module(Name::Rgb).fails("start", "Busy.");
+                fakes.core.start().await;
+                takes(&fakes, Name::Rgb, "start", time);
+                fakes.did();
+                // the switch waits for the controller's queue before it comes to the one of RGB
+                let held = match pass_first {
+                    true => fakes.core.hold(&[Name::Controller]).await,
+                    false => vec![],
+                };
+                let (on, ()) = tokio::join!(fakes.switch("rgb", true), async {
+                    match pass_first {
+                        true => seconds(1).await,
+                        // until the switch has the queue, before it marks the module as starting
+                        false => {
+                            while fakes.core.slot(Name::Rgb).queue.try_lock().is_ok() {
+                                tokio::task::yield_now().await;
+                            }
+                        }
+                    }
+                    fakes.core.start_modules(&[Name::Rgb]).await;
+                    drop(held);
+                });
+                let on = &on.unwrap()["rgb"];
+                assert_eq!(on["enabled"], true);
+                assert!(on["ready"] == true || on["starting"] == true, "{on}");
+                seconds(90).await;
+                let did = fakes.did();
+                let once = ["rgb.unload", "rgb.start", "rgb.restore"];
+                assert_eq!(did, once, "pass first: {pass_first}, {time} s");
+                assert_eq!(fakes.saved("rgb"), json!({"enabled": true}));
+                let status = fakes.status("rgb");
+                assert_eq!(status["ready"], true);
+                assert!(status.get("starting").is_none());
+                // turned off and on again it does start
+                fakes.switch("rgb", false).await.unwrap();
+                fakes.switch("rgb", true).await.unwrap();
+                seconds(90).await;
+                assert_eq!(ending(&fakes.did(), "rgb.start"), 1);
+            }
+        }
+    });
+}

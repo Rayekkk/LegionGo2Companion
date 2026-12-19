@@ -143,6 +143,8 @@ struct Slot {
     starting: Cell<bool>,
     /// It was started at least once, whatever came of it.
     begun: Cell<bool>,
+    /// Its last start worked and nothing has stopped it since; `ready` stays as it was when the module is turned off.
+    running: Cell<bool>,
     /// `None` until the console is known.
     applies: Cell<Option<bool>>,
     /// Held by whatever runs in the module. Controller and remap share one: both use InputPlumber's filters and
@@ -238,6 +240,7 @@ impl Core {
                 }),
                 starting: Cell::default(),
                 begun: Cell::default(),
+                running: Cell::default(),
                 applies: Cell::default(),
                 queue: match name {
                     Name::Controller | Name::Remap => shared.clone(),

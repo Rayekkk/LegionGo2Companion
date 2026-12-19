@@ -855,7 +855,9 @@ mod band {
             fakes.switch("rgb", false).await.unwrap();
             takes(&fakes, Name::Vibration, "start", 1);
             for name in [Name::Vibration, Name::Controller] {
-                fakes.core.slot(name).begun.set(false); // still to be started
+                let slot = fakes.core.slot(name);
+                slot.begun.set(false); // still to be started
+                slot.running.set(false);
             }
             fakes.did();
             let began = tokio::time::Instant::now();
