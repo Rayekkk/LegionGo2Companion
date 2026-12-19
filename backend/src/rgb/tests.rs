@@ -463,6 +463,37 @@ fn enabling_control_takes_over_and_restore_returns_original() {
 }
 
 #[test]
+fn a_damaged_original_keeps_the_settings_and_writes_nothing() {
+    run(async {
+        let most = i64::MAX;
+        for (key, max_key, value) in [
+            ("brightness", "brightness_max", json!(most)),
+            ("rgb", "rgb_max", json!([most, most, most])),
+        ] {
+            let rig = Rig::go2();
+            let mut state = json!({
+                "configured": true, "control_enabled": true, "effect": "breathe", "hue": 12, "brightness": 37,
+                "original_rgb": {
+                    "profile": 1, "mode": "custom", "effect": "monocolor", "brightness": 80, "brightness_max": 100,
+                    "rgb": [128, 64, 32], "rgb_max": [255, 255, 255], "speed": 40, "enabled": true,
+                },
+            });
+            state["original_rgb"][key] = value.clone();
+            state["original_rgb"][max_key] = value;
+            let file = json!({ "state": state }).to_string();
+            rig._scratch.write("settings/rgb_settings.json", &file);
+
+            rig.module.withdraw(rig.op(Kind::Cleanup).0).await.unwrap();
+            assert!(rig.written().is_empty(), "{key}");
+            let settings = rig.call("rgb_get_status", vec![]).await["settings"].take();
+            assert_eq!(settings["effect"], json!("breathe"));
+            assert_eq!(settings["hue"], json!(12));
+            assert_eq!(settings["brightness"], json!(37));
+        }
+    });
+}
+
+#[test]
 fn enabling_control_with_out_of_range_profile_seeds_profile_3_and_succeeds() {
     run(async {
         let rig = Rig::go2();

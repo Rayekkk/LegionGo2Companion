@@ -12,7 +12,7 @@ use crate::rgb::aml::{aml_fields, aml_region};
 
 /// What the driver may have said: each channel and the brightness with its own maximum.
 fn snapshot() -> impl Strategy<Value = RgbSnapshot> {
-    let part = (0..=1000i64, 1..=1000i64).prop_map(|(value, max)| (value.min(max), max));
+    let part = (0..=255i64, 1..=255i64).prop_map(|(value, max)| (value.min(max), max));
     let profile = prop::option::of(1..=3i64);
     let mode = select(vec!["dynamic", "custom"]);
     let names = (mode, select(RGB_EFFECTS.to_vec()));
@@ -85,6 +85,12 @@ fn state() -> impl Strategy<Value = RgbState> {
         });
         RgbState { pending, ..state }
     })
+}
+
+/// A number a damaged file may hold, often at an edge of what is accepted.
+fn number() -> impl Strategy<Value = i64> {
+    let edges = vec![i64::MIN, -1, 0, 1, 255, 256, i64::MAX - 1, i64::MAX];
+    prop_oneof![select(edges), 0..=255i64, any::<i64>()]
 }
 
 fn layout() -> impl Strategy<Value = PowerLedLayout> {
@@ -178,11 +184,42 @@ proptest! {
 
     #[test]
     fn a_snapshot_scaled_to_another_driver_stays_inside_its_range(
-        snapshot in snapshot(), maxima in prop::array::uniform3(1..=1000i64), most in 1..=1000i64
+        snapshot in snapshot(), maxima in prop::array::uniform3(1..=255i64), most in 1..=255i64
     ) {
         let scaled = snapshot.scaled(maxima, most);
         prop_assert_eq!(RgbSnapshot::sanitize(&scaled.to_json()), Some(scaled));
         prop_assert_eq!(snapshot.scaled(snapshot.rgb_max, snapshot.brightness_max), snapshot);
+    }
+
+    /// Four values with their maxima: three channels and the brightness.
+    #[test]
+    fn a_saved_snapshot_no_driver_can_give_is_dropped_and_the_settings_stay(
+        state in settled(), snapshot in snapshot(),
+        levels in prop::array::uniform4(prop_oneof![
+            (number(), number()),
+            number().prop_map(|n| (n, n)),
+            (1..=255i64).prop_map(|n| (n, n)),
+        ]),
+        maxima in prop::array::uniform3(1..=255i64), most in 1..=255i64
+    ) {
+        let [r, g, b, light] = levels;
+        let damaged = RgbSnapshot {
+            rgb: [r.0, g.0, b.0],
+            rgb_max: [r.1, g.1, b.1],
+            brightness: light.0,
+            brightness_max: light.1,
+            ..snapshot
+        };
+        let possible = levels.iter().all(|(value, max)| (1..=255).contains(max) && (0..=*max).contains(value));
+        let state = RgbState { original_rgb: Some(damaged.clone()), ..state };
+        let read = RgbState::sanitize(&state.to_json(), true);
+        prop_assert_eq!(&read.original_rgb, &possible.then_some(damaged));
+        if let Some(original) = &read.original_rgb {
+            let scaled = original.scaled(maxima, most);
+            prop_assert_eq!(RgbSnapshot::sanitize(&scaled.to_json()), Some(scaled));
+        }
+        let control_enabled = state.control_enabled && possible;
+        prop_assert_eq!(&read, &RgbState { control_enabled, original_rgb: read.original_rgb.clone(), ..state });
     }
 
     /// The light's address is written only where the table says the light is.

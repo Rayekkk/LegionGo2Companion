@@ -233,13 +233,14 @@ impl RgbSnapshot {
         let Value::Bool(enabled) = obj.get("enabled")? else {
             return None;
         };
+        // No accepted driver has a maximum above 255 (`rgb_capability`).
         if !matches!(mode.as_str(), "dynamic" | "custom")
             || !RGB_EFFECTS.contains(&effect.as_str())
             || rgb
                 .iter()
                 .zip(rgb_max.iter())
-                .any(|(&v, &m)| m <= 0 || v < 0 || v > m)
-            || brightness_max <= 0
+                .any(|(&v, &m)| !(1..=255).contains(&m) || v < 0 || v > m)
+            || !(1..=255).contains(&brightness_max)
             || brightness < 0
             || brightness > brightness_max
             || !(0..=100).contains(&speed)
