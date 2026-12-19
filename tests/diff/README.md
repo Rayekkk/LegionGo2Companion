@@ -42,6 +42,7 @@ Errors of 2.5.0 that are fixed, each with the test that fails on its behaviour:
 | Non-ASCII SSIDs were escaped differently by `nmcli`, `iw` and `iwd`, breaking reconnect and `Only 5/6 GHz` on `iwd`. | `nmcli` runs with `LC_ALL=C.UTF-8` and escaped hex/octal UTF-8 SSIDs are decoded consistently across `nmcli`, `iw` and `iwd`. | `forty_saved_networks_and_names_that_are_not_ascii_work` |
 | After a failed turn-off `Prefer 5/6 GHz` left its monitor stopped until the module was toggled. | The monitor goes on. | `a_change_that_failed_leaves_the_monitor_running` |
 | A reconnection by the monitor that could not be undone blocked every Wi-Fi setting. | It ends once there is a connection and does not keep the module off. | `a_connection_the_monitor_could_not_bring_back_does_not_keep_the_module_off` |
+| A band change undone without its network coming back kept the Wi-Fi settings locked, also once a network worked again. | They unlock by themselves once a network works, with every policy. | `a_network_that_returns_opens_the_settings_with_every_policy`, `the_module_watches_for_the_network_with_every_policy` |
 | The rollback guard ran from the plugin's folder, which an update deletes, and tried once. | It runs from its own checked copy in `/var/lib` and tries three times. | `without_a_guard_nothing_changes`, `the_guard_tries_again_while_wifi_is_still_starting` |
 | After an uninstall the guard put the plugin's band policy back. | It ends with the system's own settings. | `when_the_plugin_is_gone_the_guard_ends_with_the_systems_own_settings` |
 | The iwd restart of a rollback dropped another network the user had chosen meanwhile. | That network is joined again. | `a_working_network_is_never_dropped_by_a_recovery` |
@@ -67,6 +68,7 @@ Differences that are intended:
 - Errors in the log have no traceback locations; the runtime record has no `python` field.
 - Module choices that cannot be read (not only damaged ones) keep every module off until the next start.
 - The button remapping status has no `inputplumber_version`: no interface read it. The device report still names the version.
+- A module the console does not have is not reported as `ready`; both interfaces hide it either way.
 - A fan reading that fails because `/dev/port` is missing does not name the file: errors in the panel have no paths.
 - An empty `resume` of a module that is off is not saved; 2.5.0 reads a missing one as empty.
 - `nmcli` is asked for more fields at once, and the device report asks `journalctl` in another order. Both only read.
