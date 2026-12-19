@@ -569,6 +569,8 @@ mod tests {
             stop.request();
             cleanup.sleep(minute).await.unwrap();
             assert!(began.elapsed() >= minute);
+            cleanup.wait_stop(minute).await.unwrap();
+            assert!(began.elapsed() >= 2 * minute);
         });
     }
 
@@ -684,6 +686,30 @@ mod tests {
     }
 
     #[test]
+    fn a_monitor_ends_with_its_handle_and_logs_for_itself() {
+        run(async {
+            let env = env(&Scratch::new());
+            let (work, _) = op(&env, Name::Fan, Kind::Work);
+            let call = work.with_diag(env.diag.operation("decky", "fan_set_enabled"));
+            call.event("asked").log();
+            let monitor = call.monitor(|op| async move {
+                loop {
+                    op.event("tick").log();
+                    op.sleep(Duration::from_secs(1)).await?;
+                }
+            });
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            drop(monitor);
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            let records = env.diag.records();
+            assert_eq!(records.len(), 3, "{records:?}");
+            assert!(records[0]["operation_id"].is_string());
+            // it outlives the call it began in
+            assert!(records[1].get("operation_id").is_none());
+        });
+    }
+
+    #[test]
     fn an_updater_is_looked_for_every_two_seconds_of_work() {
         let root = Scratch::new();
         let env = env(&root);
@@ -712,6 +738,25 @@ mod tests {
             let mut left = reads.into_iter();
             let value = settled_read(&op, || Ok(left.next().unwrap())).unwrap();
             assert_eq!(value, expected);
+        }
+    }
+
+    #[test]
+    fn failed_reads_agree_with_no_other() {
+        let env = env(&Scratch::new());
+        let (op, _) = op(&env, Name::Rgb, Kind::Work);
+        for (reads, expected) in [
+            ([None, None, Some(1), Some(1)], Some(1)),
+            ([Some(1), None, Some(1), Some(1)], Some(1)),
+            ([None, None, None, None], None),
+        ] {
+            let count = Cell::new(0);
+            let read = || {
+                let read = reads[count.replace(count.get() + 1)];
+                read.ok_or_else(|| Error::os(Some(110), "timed out"))
+            };
+            let value = settled_read_past_errors(&op, read);
+            assert_eq!(value.ok().flatten(), expected, "{reads:?}");
         }
     }
 }

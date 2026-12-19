@@ -229,6 +229,20 @@ mod tests {
         assert_eq!(plugins.2.records().len(), 5, "repeats are kept back");
     }
 
+    /// Only one that is not there is passed over in silence.
+    #[cfg(unix)]
+    #[test]
+    fn a_manifest_that_cannot_be_looked_at_is_logged() {
+        let mut plugins = Plugins::new();
+        plugins.add("loop", "{}");
+        let manifest = plugins.0.0.join("plugins/loop/plugin.json");
+        std::fs::remove_file(&manifest).unwrap();
+        std::os::unix::fs::symlink(&manifest, &manifest).unwrap();
+        assert!(plugins.scan().is_empty());
+        let logged = plugins.2.find("sibling_manifest_unreadable").unwrap();
+        assert_eq!(logged["context"]["scope"], "loop");
+    }
+
     #[test]
     fn a_manifest_is_read_again_only_after_it_changed() {
         let mut plugins = Plugins::new();

@@ -218,6 +218,18 @@ fn the_old_copy_helps_when_the_good_one_cannot_be_read() {
     assert_eq!(root.read(FILE), "{", "nothing was written");
 }
 
+/// The name leaves no room for that of the good copy.
+#[cfg(unix)]
+#[test]
+fn a_file_that_can_have_no_good_copy_is_used_itself() {
+    let root = Scratch::new();
+    let name = "x".repeat(245);
+    root.write(&format!("settings/{name}.json"), r#"{"hue": 7}"#);
+    root.write(&format!("settings/{name}.json.bak"), r#"{"hue": 5}"#);
+    let store = Store::open(&env(&root).diag, &root.0.join("settings"), &name);
+    assert_eq!(store.get("hue").unwrap(), Some(json!(7)));
+}
+
 /// What cannot be read now is an error with a text for the user, and is read again at the next use.
 #[cfg(unix)]
 #[test]
@@ -373,6 +385,18 @@ fn a_failed_write_says_whether_its_path_is_unsafe() {
     let folder = root.0.join("var/folder");
     std::fs::create_dir(&folder).unwrap();
     let error = write_file(&diag, &folder, b"", Replace::default()).unwrap_err();
+    assert!(error.name() == UNSAFE && error.is_refusal(), "{error}");
+
+    let (store, _) = open(&root);
+    store.set("hue", 1).unwrap();
+    fault::fail_after_bytes(0, fault::ENOSPC);
+    let full = store.commit();
+    fault::clear();
+    let full = full.unwrap_err();
+    assert_eq!(full.errno(), Some(fault::ENOSPC));
+    assert_ne!(full.name(), UNSAFE);
+    std::fs::create_dir(root.0.join(FILE)).unwrap();
+    let error = store.commit().unwrap_err();
     assert!(error.name() == UNSAFE && error.is_refusal(), "{error}");
 }
 
