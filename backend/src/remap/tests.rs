@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 
 use super::profile::{
     ACTION_LABELS, PROFILE_NAME, RemapState, action_events, build_profile, events_for_block,
-    mapping_blocks, profile_matches, profile_name, render_mapping, restore_confirmed,
-    source_for_block, valid_profile,
+    join_profile, mapping_blocks, previous_actions, profile_matches, profile_name, render_mapping,
+    restore_confirmed, source_for_block, valid_profile,
 };
 use super::{RealHw, Remap, RemapHw, remap_err};
 use crate::core::testing::{Scratch, env, op, run, vectors};
@@ -264,6 +264,7 @@ fn the_buttons_change_and_the_original_profile_comes_back() {
         for (shown, (id, label)) in actions.iter().zip(ACTION_LABELS) {
             assert_eq!(shown, &json!({"id": id, "label": label}));
         }
+        assert_eq!(rig.call("remap_get_status", vec![]).await, reply["state"]);
         for (button, action) in [("up", "escape"), ("page", "jump")] {
             let bad = rig.set(button, action).await;
             assert_eq!(bad["ok"], false);
@@ -573,6 +574,56 @@ fn the_bus_is_asked_through_busctl() {
 }
 
 #[test]
+fn a_running_system_is_not_shutting_down() {
+    assert!(!RealHw.system_stopping());
+}
+
+#[test]
+fn an_unknown_action_is_never_saved() {
+    run(async {
+        let rig = Rig::new();
+        rig.start().await;
+        rig.enable(true).await;
+        let (saved, profile) = (rig.saved(), rig.profile());
+        for key in ["desktop_action", "page_action"] {
+            let change = [(key.to_owned(), json!("jump"))];
+            let refused = rig.module.worker().mutate(&rig.env, &change).unwrap_err();
+            assert_eq!(refused.message(), "invalid remapper setting", "{key}");
+            assert_eq!(
+                (rig.saved(), rig.profile()),
+                (saved.clone(), profile.clone())
+            );
+        }
+        rig.unload().await;
+    });
+}
+
+/// Only then may they be replaced when the buttons are given back.
+#[test]
+fn mappings_are_ours_only_in_our_profile_and_while_it_is_on() {
+    let on = RemapState {
+        enabled: true,
+        baseline_profile: Some(BASELINE_YAML.into()),
+        ..RemapState::default()
+    };
+    let off = RemapState {
+        enabled: false,
+        ..on.clone()
+    };
+    let ours = build_profile(BASELINE_YAML, &on).unwrap();
+    for (profile, state, action) in [
+        (ours.as_str(), &on, Some("default")),
+        (BASELINE_YAML, &on, None),
+        (&ours, &off, None),
+    ] {
+        let found = previous_actions(profile, state).unwrap();
+        for button in ["desktop", "page"] {
+            assert_eq!(found[button].as_deref(), action, "{button} {state:?}");
+        }
+    }
+}
+
+#[test]
 fn a_stop_during_the_shutdown_of_the_system_is_no_failure() {
     run(async {
         for (stopping, event) in [(true, "restore"), (false, "restore_failed")] {
@@ -704,12 +755,32 @@ fn what_is_not_understood_is_refused() {
     ] {
         assert_eq!(events_for_block(&format!("{mapping}{event}")), None);
     }
-    let saved = |desktop| {
-        let previous = json!({"desktop": desktop, "page": null});
-        json!({"enabled": true, "baseline_profile": BASELINE_YAML, "previous_actions": previous})
+    let with = |events| mapping.replace("target_events:", events);
+    assert_eq!(events_for_block(&with("target_events: []")), Some(vec![]));
+    assert_eq!(events_for_block(&with("target_events: x")), None);
+    let spaced = format!("{mapping}\n  - keyboard: KeyEsc\n");
+    let escape = ("keyboard".to_owned(), "KeyEsc".to_owned());
+    assert_eq!(events_for_block(&spaced), Some(vec![escape]));
+    let readable = |previous: Value| {
+        let saved = json!({"enabled": true, "baseline_profile": BASELINE_YAML, "previous_actions": previous});
+        RemapState::sanitize(&saved).is_ok()
     };
-    assert!(RemapState::sanitize(&saved("escape")).is_ok());
-    assert!(RemapState::sanitize(&saved("jump")).is_err());
+    assert!(readable(json!({"desktop": "escape", "page": null})));
+    assert!(!readable(json!({"desktop": "jump", "page": null})));
+    assert!(!readable(json!({"desktop": "escape"})));
+    assert!(!readable(
+        json!({"desktop": "escape", "page": null, "up": null})
+    ));
+}
+
+#[test]
+fn a_profile_left_without_mappings_says_so() {
+    for (header, whole) in [
+        ("mapping:\n", "mapping: []\n"),
+        ("mapping: \t\r\n", "mapping: []\r\n"),
+    ] {
+        assert_eq!(join_profile(header.into(), &[]).unwrap(), whole);
+    }
 }
 
 #[test]

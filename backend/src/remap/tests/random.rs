@@ -10,7 +10,7 @@ use proptest::sample::{Index, select};
 
 use super::*;
 use crate::core::testing::random::{any_json, cases, damage, with_other};
-use crate::remap::profile::{MAX_PROFILE_BYTES, join_profile, replace_name, restore_confirmed};
+use crate::remap::profile::replace_name;
 
 fn action() -> impl Strategy<Value = String> {
     select(ACTION_LABELS.to_vec()).prop_map(|(id, _)| id.to_owned())
@@ -185,8 +185,14 @@ proptest! {
 #[test]
 fn a_profile_has_a_largest_size() {
     let fill = |size: usize| BASELINE_YAML.to_owned() + &" ".repeat(size - BASELINE_YAML.len());
-    assert!(valid_profile(&fill(MAX_PROFILE_BYTES)));
-    assert!(!valid_profile(&fill(MAX_PROFILE_BYTES + 1)));
-    let blocks = [" ".repeat(MAX_PROFILE_BYTES)];
-    assert!(join_profile("mapping:\n".into(), &blocks).is_err());
+    let most = 131_072;
+    assert!(valid_profile(&fill(most)));
+    assert!(!valid_profile(&fill(most + 1)));
+    let header = "mapping:\n";
+    let join = |size: usize| {
+        let block = " ".repeat(size - header.len() - 1) + "\n";
+        join_profile(header.into(), &[block])
+    };
+    assert_eq!(join(most).unwrap().len(), most);
+    assert!(join(most + 1).is_err());
 }
