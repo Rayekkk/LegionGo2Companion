@@ -731,3 +731,50 @@ fn cpu_choices_follow_limits_the_firmware_refused_and_their_own_failure_is_told(
         bench.unload().await;
     });
 }
+
+/// Without the system's own values saved nothing is written, and the module starts all the same.
+#[test]
+fn a_start_that_cannot_save_the_systems_values_leaves_the_cpu_alone() {
+    run(async {
+        let mut settings = values([16, 25, 30], "balanced");
+        settings["enabled"] = json!(false);
+        settings["epp"] = json!("power");
+        let saved = json!({"settings": settings, "baseline": {"pending": true}});
+        let bench = Bench::new("83N0").saved_as(saved);
+        let (file, away) = (
+            bench.root.0.join("settings/tdp_settings.json"),
+            bench.root.0.join("away"),
+        );
+        // the disk is full by the time they were read
+        bench.state().on_read = Some(Box::new(move |path| {
+            if path.ends_with("platform-profile-0/profile") && std::fs::rename(&file, &away).is_ok()
+            {
+                std::fs::create_dir(&file).unwrap();
+            }
+        }));
+        let bench = bench.started().await;
+        assert_eq!(bench.wrote(), [""; 0]);
+        bench.event("cpu_power_restore_failed");
+        bench.event("startup_cpu_unconfirmed");
+        bench.unload().await;
+    });
+}
+
+/// Where no limits were ever confirmed there are no settings to go back to but those of a fresh install.
+#[test]
+fn a_first_choice_the_hardware_refuses_leaves_the_settings_of_a_fresh_install() {
+    run(async {
+        let bench = Bench::new("83N0");
+        bench.state().refused = vec!["ppt", "boost"];
+        let bench = bench.started().await;
+        assert!(bench.file()["settings"].is_null());
+        let choice = scope(json!(false), "", false);
+        bench.refusal("set_cpu_boost", choice).await;
+        let saved = bench.file()["settings"].take();
+        let watts = ["spl", "sppt", "fppt"].map(|key| saved[key].as_i64());
+        assert_eq!(watts, [16_000, 25_000, 30_000].map(Some));
+        assert_eq!(saved["enabled"], true);
+        assert_eq!(saved["cpu_boost_enabled"], json!(null));
+        bench.unload().await;
+    });
+}
