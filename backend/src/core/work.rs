@@ -630,6 +630,7 @@ mod tests {
                 }
             });
             tokio::time::sleep(Duration::from_millis(2500)).await;
+            assert!(!monitor.ended());
             monitor.stop().await;
             tokio::time::sleep(Duration::from_secs(5)).await;
             assert_eq!(ticks.get(), 2);
@@ -637,7 +638,7 @@ mod tests {
             let stopped = op.monitor(|op| async move { op.sleep(Duration::from_secs(60)).await });
             stop.request();
             tokio::time::sleep(Duration::from_secs(1)).await;
-            assert!(failing.0.is_finished() && stopped.0.is_finished());
+            assert!(failing.ended() && stopped.ended());
             assert_eq!(env.diag.records().len(), 1);
             let failed = env.diag.find("monitor_failed").unwrap();
             assert_eq!(failed["error"]["type"], "ModeConflict");

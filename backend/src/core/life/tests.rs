@@ -213,7 +213,9 @@ mod startup {
                 fakes.did().join(" "),
                 "tdp.start fan.start display.start wifi.start battery.start"
             );
-            assert_eq!(fakes.status("rgb")["maintenance"], true);
+            let status = fakes.status("rgb");
+            assert_eq!(status["maintenance"], true);
+            assert!(status.get("starting").is_none(), "it waits: {status}");
             let paused = fakes.call("rgb_get_status", vec![]).await.unwrap_err();
             assert_eq!(paused, PAUSED_TEXT);
             std::fs::remove_dir_all(fakes.root.0.join("proc/77")).unwrap();

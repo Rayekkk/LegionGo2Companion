@@ -174,6 +174,24 @@ fn choices_a_pause_cut_short_come_back_after_it() {
 }
 
 #[test]
+fn a_module_turned_on_as_an_updater_begins_starts_after_it() {
+    run(async {
+        let fakes = rgb_off().await;
+        meets_an_updater(&fakes, Name::Rgb);
+        assert_eq!(fakes.switch("rgb", true).await.unwrap_err(), PAUSED_TEXT);
+        let status = fakes.status("rgb");
+        assert_eq!(
+            (&status["enabled"], &status["pending"]),
+            (&json!(true), &json!(false))
+        );
+        updater_ends(&fakes);
+        seconds(60).await;
+        assert_eq!(fakes.status("rgb")["ready"], true);
+        assert_eq!(fakes.saved("rgb"), json!({"enabled": true}));
+    });
+}
+
+#[test]
 fn a_module_that_did_not_come_back_on_says_why_until_the_user_turns_it_off() {
     run(async {
         let fakes = rgb_off().await;

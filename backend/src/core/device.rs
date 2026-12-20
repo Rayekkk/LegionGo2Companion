@@ -238,6 +238,14 @@ mod tests {
             json!({"console": "go2", "model": "83N0", "firmware": false, "power_led": false,
                 "controller_driver": false})
         );
+        for (family, power_led) in [("Legion Go 8AHP2", true), ("Legion Go 8ASP2", false)] {
+            let z2 = [
+                ("sys_vendor", "LENOVO"),
+                ("product_name", "83N1"),
+                ("product_family", family),
+            ];
+            assert_eq!(dmi(&root, &z2).power_led, power_led, "83N1 {family}");
+        }
         let device = dmi(&root, &[("sys_vendor", "LENOVO"), ("product_name", "83E1")]);
         assert!(device.power_led && !device.firmware);
         assert_eq!(dmi(&root, &[]).status()["model"], Value::Null);

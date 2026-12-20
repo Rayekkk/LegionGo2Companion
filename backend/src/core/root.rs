@@ -87,5 +87,7 @@ mod tests {
             let error = read(limit).unwrap_err();
             assert!(error.message().contains("oversized"), "{limit}: {error}");
         }
+        root.write("attribute", "83N0\u{e9}\n");
+        assert_eq!(read(512).unwrap_err().name(), "UnicodeDecodeError");
     }
 }
