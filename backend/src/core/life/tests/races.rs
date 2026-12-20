@@ -83,9 +83,15 @@ fn a_predecessor_installed_during_startup_stops_the_rest_of_it() {
     run(async {
         let fakes = Fakes::new();
         takes(&fakes, Name::Fan, "start", 12);
+        takes(&fakes, Name::Vibration, "unload", 20);
         tokio::join!(fakes.core.start(), async {
             seconds(1).await;
             install_predecessor(&fakes);
+            // the fan has started, and vibration still stops
+            seconds(13).await;
+            assert_eq!(fakes.core.status()["blocked"], true);
+            let vibration = fakes.status("vibration");
+            assert!(vibration.get("starting").is_none(), "{vibration}");
         });
         seconds(1).await;
         let did = fakes.did();
@@ -196,6 +202,32 @@ fn a_module_turned_off_while_it_waits_for_its_turn_does_not_start() {
             seconds(90).await;
             stayed_off(&fakes, Name::Rgb);
         }
+    });
+}
+
+/// The module after it waits for that start no longer than one start may hold back the next.
+#[test]
+fn a_pass_goes_past_a_module_that_a_switch_is_starting() {
+    run(async {
+        let fakes = Fakes::new();
+        for name in [Name::Rgb, Name::Battery] {
+            fakes.module(name).fails("start", "Busy.");
+        }
+        fakes.core.start().await;
+        takes(&fakes, Name::Rgb, "start", 40);
+        fakes.module(Name::Battery).works("start");
+        let began = Instant::now();
+        let (on, ()) = tokio::join!(fakes.switch("rgb", true), async {
+            seconds(1).await;
+            assert_eq!(fakes.status("rgb")["starting"], true);
+            let names = [Name::Rgb, Name::Battery];
+            fakes.core.start_modules(&names).await;
+        });
+        on.unwrap();
+        assert_eq!(fakes.status("battery")["ready"], true);
+        assert!(began.elapsed() < Duration::from_secs(16));
+        seconds(90).await;
+        assert_eq!(fakes.status("rgb")["ready"], true);
     });
 }
 

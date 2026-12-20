@@ -494,6 +494,24 @@ mod switching {
         });
     }
 
+    /// What the hardware says after the first try is not what the user had.
+    #[test]
+    fn a_second_try_to_turn_off_keeps_also_that_there_was_nothing_to_bring_back() {
+        run(async {
+            let fakes = started().await;
+            let battery = fakes.module(Name::Battery);
+            battery.fails("withdraw", "Still limited.");
+            fakes.switch("battery", false).await.unwrap();
+            assert_eq!(fakes.saved("battery")["pending"], true);
+            battery.on("resume", |_, _| async { Ok(json!({"managed": true})) });
+            battery.works("withdraw");
+            fakes.did();
+            fakes.switch("battery", false).await.unwrap();
+            assert_eq!(fakes.did(), ["battery.unload", "battery.withdraw"]);
+            assert_eq!(fakes.saved("battery"), json!({"enabled": false}));
+        });
+    }
+
     #[test]
     fn a_failed_start_no_longer_matters_once_the_module_is_off() {
         run(async {
@@ -1750,6 +1768,23 @@ mod answers {
             let error = call.await.unwrap_err();
             assert!(error.is_refusal() && error.message() == "No.");
             assert!(error.extra().is_empty(), "{:?}", error.extra());
+        });
+    }
+
+    #[test]
+    fn a_failure_is_not_passed_on_as_a_refusal() {
+        run(async {
+            let fakes = started().await;
+            fakes.module(Name::Rgb).on("rgb_set_effect", |_, _| async {
+                Err(Error::new("ModeConflict", "Two modes."))
+            });
+            let call = fakes.core.call(Source::Decky, "rgb_set_effect", vec![]);
+            let error = call.await.unwrap_err();
+            assert_eq!(
+                (error.name(), error.message()),
+                ("ModeConflict", "Two modes.")
+            );
+            assert!(!error.is_refusal());
         });
     }
 
