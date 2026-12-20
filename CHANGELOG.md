@@ -16,6 +16,7 @@ All notable changes to Legion Go 2 Companion, newest first.
 **Plugin**
 - It works again after Decky crashes or is killed, without restarting the console.
 - When its backend has stopped, the panel says at once to restart Decky instead of waiting 10 seconds.
+- Controllers that Steam stopped seeing after a wake because of a known InputPlumber bug come back by themselves.
 - A controller found while the installed plugins could not be checked no longer leaves its module shown as working
   without having started; it starts after the next successful check.
 - A damaged settings file or a full disk stops only the module it belongs to, and turning the plugin off no longer waits

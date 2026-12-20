@@ -2,10 +2,10 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 
 //! InputPlumber D-Bus access (`busctl`) shared by remap and controller, cheap process-exit hints,
-//! and lost-controller recovery (`watch`).
+//! and recovery of a lost or hidden controller (`watch`).
 
-use std::collections::HashMap;
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -24,10 +24,13 @@ pub const SERVICE: &str = "org.shadowblip.InputPlumber";
 pub const INTERFACE: &str = "org.shadowblip.Input.CompositeDevice";
 const BUSCTL: &str = "/usr/bin/busctl";
 const SYSTEMCTL: &str = "/usr/bin/systemctl";
+const UDEVADM: &str = "/usr/bin/udevadm";
 const UNIT: &str = "inputplumber.service";
 const FWUPD: &str = "org.freedesktop.fwupd";
 
 const SETTLE: Duration = Duration::from_secs(12);
+/// udev sets a new node's rights after the kernel's event.
+const PAD_SETTLE: Duration = Duration::from_secs(1);
 const CONFIRM: Duration = Duration::from_secs(5);
 const RESUME_POLL: Duration = Duration::from_secs(30);
 const RESTART_SPACING: Duration = Duration::from_secs(600);
@@ -38,6 +41,10 @@ const HELD_RETRIES: u32 = 30;
 const USER_OFF: [&str; 3] = ["disabled", "masked", "masked-runtime"];
 // FwupdStatus values that mean a device is being touched (2.0.x enum).
 const FWUPD_DEVICE_WORK: [&str; 8] = ["4", "5", "6", "9", "10", "11", "12", "14"];
+
+const UHID: &str = "/devices/virtual/misc/uhid/";
+/// A USB device of Valve, as InputPlumber makes it; a Bluetooth pad there has the bus 0005.
+const VIRTUAL_PAD: &str = "0003:28DE:";
 
 static RESTARTS_REQUESTED: AtomicUsize = AtomicUsize::new(0);
 
@@ -403,10 +410,87 @@ pub fn fwupd_busy() -> bool {
 // LostControllerRecovery
 // ---------------------------------------------------------------------------
 
+/// InputPlumber's virtual pad that Steam cannot open. InputPlumber before 0.84 hides a physical pad by its node's number
+/// and leaves the rules behind, so they hide the virtual pad that gets the number later (ShadowBlip/InputPlumber #732).
+#[derive(Debug, PartialEq, Eq)]
+struct HiddenPad {
+    /// `0003:28DE:12FB.001E`: the kernel gives each device a new one.
+    device: String,
+    /// `/dev/hidraw4`
+    node: String,
+    rules: Vec<PathBuf>,
+}
+
+fn hidden_pads(root: &Root) -> Vec<HiddenPad> {
+    let names = |folder: &str| -> Vec<String> {
+        let entries = std::fs::read_dir(root.path(folder)).into_iter().flatten();
+        entries
+            .flatten()
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .collect()
+    };
+    let mut found = Vec::new();
+    for device in names(&format!("sys{UHID}")) {
+        if !device.starts_with(VIRTUAL_PAD) {
+            continue;
+        }
+        for name in names(&format!("sys{UHID}{device}/hidraw")) {
+            let number = name.strip_prefix("hidraw").unwrap_or_default();
+            if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+                continue;
+            }
+            let node = format!("/dev/{name}");
+            let rules: Vec<PathBuf> = [("50", "early"), ("96", "late")]
+                .map(|(order, when)| {
+                    root.path(&format!(
+                        "run/udev/rules.d/{order}-inputplumber-hide-{name}-{when}.rules"
+                    ))
+                })
+                .into_iter()
+                .filter(|rule| rule.is_file())
+                .collect();
+            if !rules.is_empty() && node_mode(&root.path(&node)) == Some(0) {
+                found.push(HiddenPad {
+                    device: device.clone(),
+                    node,
+                    rules,
+                });
+            }
+        }
+    }
+    found
+}
+
+/// The rights of a device node.
+fn node_mode(path: &Path) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        Some(std::fs::metadata(path).ok()?.permissions().mode() & 0o777)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// Every step is tried: without the last one the pad would stay hidden. The first error is returned.
+fn show_pad(ops: &dyn RecoveryOps, pad: &HiddenPad) -> Result<(), Error> {
+    let mut removed = Ok(());
+    for rule in &pad.rules {
+        removed = removed.and(std::fs::remove_file(rule));
+    }
+    let reloaded = ops.udevadm(&["control", "--reload"]);
+    let added = ops.udevadm(&["trigger", "--settle", "--action=add", &pad.node]);
+    removed.map_err(Error::from).and(reloaded).and(added)
+}
+
 trait RecoveryOps: Send + Sync {
     fn lost_controller(&self, root: &Root) -> Option<Option<String>>;
     fn updating_or_fwupd_busy(&self, root: &Root) -> bool;
     fn restart_service(&self) -> Result<i32, Error>;
+    fn udevadm(&self, args: &[&str]) -> Result<(), Error>;
 }
 
 struct RealOps;
@@ -447,6 +531,13 @@ impl RecoveryOps for RealOps {
         )?
         .code)
     }
+
+    fn udevadm(&self, args: &[&str]) -> Result<(), Error> {
+        match run_cmd(UDEVADM, args, Duration::from_secs(5))?.code {
+            0 => Ok(()),
+            code => Err(ip_err(format!("udevadm failed with code {code}."))),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -461,6 +552,8 @@ struct Recovery {
     ops: Arc<dyn RecoveryOps>,
     restarts: Vec<Instant>,
     verify: bool,
+    /// The virtual pads a repair was tried for: it causes an `add` event itself.
+    shown: HashSet<String>,
 }
 
 impl Recovery {
@@ -469,6 +562,42 @@ impl Recovery {
             ops,
             restarts: Vec::new(),
             verify: false,
+            shown: HashSet::new(),
+        }
+    }
+
+    /// Gives Steam the virtual pads back that InputPlumber's old rules hide, each device once.
+    async fn show_hidden_pads(
+        &mut self,
+        root: &Root,
+        diag: &crate::diag::Diag,
+        blocked: &impl Fn() -> bool,
+    ) {
+        if blocked() {
+            return;
+        }
+        let r = root.clone();
+        let found = dk::blocking(move || Ok(hidden_pads(&r))).await;
+        for pad in found.unwrap_or_default() {
+            if blocked() || !self.shown.insert(pad.device.clone()) {
+                continue;
+            }
+            let ops = self.ops.clone();
+            let r = root.clone();
+            let done = dk::blocking(move || {
+                let done = show_pad(&*ops, &pad);
+                let visible = node_mode(&r.path(&pad.node)).is_some_and(|mode| mode != 0);
+                Ok((visible, done))
+            });
+            let (visible, done) = done.await.unwrap_or_else(|exc| (false, Err(exc)));
+            let mut ev = diag
+                .event("inputplumber", "hidden_virtual_pad_repair")
+                .warning()
+                .with(Key::Restored, visible);
+            if let Err(exc) = done {
+                ev = ev.error(&exc);
+            }
+            ev.log();
         }
     }
 
@@ -588,16 +717,17 @@ impl Recovery {
 }
 
 /// Runs from startup to the plugin's stop on a Legion Go: tells the core when a controller comes
-/// or goes (`Core::controller_event`) and repairs an InputPlumber that lost it.
+/// or goes (`Core::controller_event`) and repairs an InputPlumber that lost or hid it.
 pub async fn watch(core: Rc<Core>) {
     if core.env.root.path("") != Path::new("/") {
         // Test root: never open real kernel netlink or call host systemctl/busctl.
         return;
     }
     let wake = Arc::new(Notify::new());
+    let pads = Arc::new(Notify::new());
     #[cfg(target_os = "linux")]
-    tokio::task::spawn_local(listen(core.clone(), wake.clone()));
-    recover(&core, Arc::new(RealOps), &wake).await;
+    tokio::task::spawn_local(listen(core.clone(), wake.clone(), pads.clone()));
+    recover(&core, Arc::new(RealOps), &wake, &pads).await;
 }
 
 /// Whether an event says that a controller came or went, or may have said it.
@@ -608,9 +738,18 @@ fn is_controller_event(event: &Uevent) -> bool {
             && event.path.rsplit('/').next().is_some_and(is_controller_hid)
 }
 
+/// Whether InputPlumber's virtual pad got its node.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn is_virtual_pad_event(event: &Uevent) -> bool {
+    let device = event.path.strip_prefix(UHID);
+    event.action == "add"
+        && event.subsystem() == "hidraw"
+        && device.is_some_and(|device| device.starts_with(VIRTUAL_PAD))
+}
+
 /// Wakes [`recover`] on the kernel's events. Without them the start and every wake still trigger a check.
 #[cfg(target_os = "linux")]
-async fn listen(core: Rc<Core>, wake: Arc<Notify>) {
+async fn listen(core: Rc<Core>, wake: Arc<Notify>, pads: Arc<Notify>) {
     let failed = |exc: Error| {
         core.env
             .diag
@@ -631,6 +770,7 @@ async fn listen(core: Rc<Core>, wake: Arc<Notify>) {
         };
         match event {
             Ok(event) if is_controller_event(&event) => wake.notify_one(),
+            Ok(event) if is_virtual_pad_event(&event) => pads.notify_one(),
             Ok(_) => {}
             Err(exc) => {
                 wake.notify_one();
@@ -640,7 +780,7 @@ async fn listen(core: Rc<Core>, wake: Arc<Notify>) {
     }
 }
 
-async fn recover(core: &Rc<Core>, ops: Arc<dyn RecoveryOps>, wake: &Notify) {
+async fn recover(core: &Rc<Core>, ops: Arc<dyn RecoveryOps>, wake: &Notify, pads: &Notify) {
     let closing = core.closing();
     let blocked = || closing.requested() || core.shut() || core.controllers_open().is_err();
     let mut recovery = Recovery::new(ops);
@@ -648,9 +788,12 @@ async fn recover(core: &Rc<Core>, ops: Arc<dyn RecoveryOps>, wake: &Notify) {
     let mut trigger = "start";
     let mut due: Option<Instant> = Some(Instant::now() + SETTLE);
     let mut held: u32 = 0;
+    // when to look at a new virtual pad; apart from `due`, which is for the physical ones
+    let mut look: Option<Instant> = None;
 
     loop {
-        let wait = due.map_or(RESUME_POLL, |at| {
+        let next = due.into_iter().chain(look).min();
+        let wait = next.map_or(RESUME_POLL, |at| {
             at.saturating_duration_since(Instant::now())
                 .min(RESUME_POLL)
         });
@@ -658,6 +801,10 @@ async fn recover(core: &Rc<Core>, ops: Arc<dyn RecoveryOps>, wake: &Notify) {
             biased;
             _ = closing.wait() => return,
             _ = wake.notified() => true,
+            _ = pads.notified() => {
+                look = Some(Instant::now() + PAD_SETTLE);
+                false
+            }
             _ = tokio::time::sleep(wait) => false,
         };
         let woke = resume.resumed();
@@ -673,7 +820,20 @@ async fn recover(core: &Rc<Core>, ops: Arc<dyn RecoveryOps>, wake: &Notify) {
             held = 0;
             continue;
         }
-        if due.is_none_or(|at| Instant::now() < at) {
+        let now = Instant::now();
+        let settled = due.is_some_and(|at| at <= now);
+        let pad_settled = look.is_some_and(|at| at <= now);
+        if pad_settled {
+            look = None;
+        }
+        if settled || pad_settled {
+            tokio::select! {
+                biased;
+                _ = closing.wait() => return,
+                _ = recovery.show_hidden_pads(&core.env.root, &core.env.diag, &blocked) => {}
+            }
+        }
+        if !settled {
             continue;
         }
         due = None;
