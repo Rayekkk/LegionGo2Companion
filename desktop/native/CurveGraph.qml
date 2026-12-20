@@ -76,12 +76,12 @@ FocusScope {
         anchors.fill:parent
         preferredRendererType:Shape.CurveRenderer
         ShapePath {
-            strokeColor:"transparent"; fillColor:theme.tint(theme.accent,0.14)
+            strokeColor:"transparent"; fillColor:theme.tint(theme.brand,0.14)
             PathPolyline { path:graph.curve.length?[Qt.point(graph.pointX(graph.curve[0][0]),plot.y+plot.height)].concat(graph.curve.map(p=>Qt.point(graph.pointX(p[0]),graph.pointY(p[1]))),
                 Qt.point(graph.pointX(graph.curve[graph.curve.length-1][0]),plot.y+plot.height)):[] }
         }
         ShapePath {
-            strokeColor:theme.accentHover; strokeWidth:3; fillColor:"transparent"
+            strokeColor:theme.brand; strokeWidth:3; fillColor:"transparent"
             startX:graph.curve.length?graph.pointX(graph.curve[0][0]):plot.x
             startY:graph.curve.length?graph.pointY(graph.curve[0][1]):plot.y+plot.height
             PathPolyline { path:graph.curve.map(p=>Qt.point(graph.pointX(p[0]),graph.pointY(p[1]))) }

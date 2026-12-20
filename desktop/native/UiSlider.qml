@@ -66,12 +66,12 @@ Item {
                 onPaint: { const c=getContext("2d"),g=c.createLinearGradient(0,0,width,0);for(let i=0;i<=6;i++)g.addColorStop(i/6,Qt.hsva(i/6,1,1,1));c.fillStyle=g;c.beginPath();c.roundedRect(0,0,width,height,3,3);c.fill(); }
                 onWidthChanged:requestPaint()
             }
-            Rectangle { visible:!control.hue;width:slider.handle.x+slider.handle.width/2;height:parent.height;radius:3;color:theme.accent }
+            Rectangle { visible:!control.hue;width:slider.handle.x+slider.handle.width/2;height:parent.height;radius:3;color:theme.brand }
         }
         handle:Rectangle {
             x:slider.leftPadding+slider.visualPosition*(slider.availableWidth-width);y:(slider.height-height)/2
             width:26;height:26;radius:13;color:control.hue?Qt.hsva(slider.value/359,1,1,1):"#ffffff"
-            border.width:slider.activeFocus?4:3;border.color:slider.activeFocus?theme.accentText:control.hue?"#ffffff":theme.accent
+            border.width:slider.activeFocus?4:3;border.color:slider.activeFocus?theme.accentText:control.hue?"#ffffff":theme.brand
         }
     }
 }

@@ -68,8 +68,8 @@ ApplicationWindow {
             ColumnLayout {
                 anchors { fill:parent; leftMargin:18; rightMargin:18; topMargin:window.height<760?20:28; bottomMargin:22 } spacing:8
                 RowLayout { spacing:12; Layout.leftMargin:6; Layout.bottomMargin:20
-                    Rectangle { width:42; height:42; radius:12; color:theme.accent
-                        UiIcon { anchors.centerIn:parent; width:30; height:30; name:"handheld"; color:"#ffffff" }
+                    Rectangle { width:42; height:42; radius:12; color:theme.selected
+                        UiIcon { anchors.centerIn:parent; width:32; height:32; name:"handheld"; color:theme.brand }
                     }
                     ColumnLayout { spacing:0
                         Label { textFormat:Text.PlainText; text:"Legion Go"; font.weight:Font.DemiBold; font.pixelSize:17; color:theme.text }
@@ -106,7 +106,7 @@ ApplicationWindow {
                                     Label { textFormat:Text.PlainText; text:nav.modelData.label; color:nav.checked?theme.text:theme.muted; font.pixelSize:theme.font; font.weight:nav.checked?Font.DemiBold:Font.Normal; Layout.fillWidth:true }
                                 }
                                 background:Rectangle { radius:theme.radius; color:nav.checked?theme.selected:nav.hovered?theme.hover:"transparent"; border.color:nav.activeFocus?theme.accentText:"transparent"; border.width:nav.activeFocus?2:1
-                                    Rectangle { visible:nav.checked; width:3; height:20; radius:2; color:theme.accentHover; anchors { left:parent.left; leftMargin:4; verticalCenter:parent.verticalCenter } }
+                                    Rectangle { visible:nav.checked; width:3; height:20; radius:2; color:theme.brand; anchors { left:parent.left; leftMargin:4; verticalCenter:parent.verticalCenter } }
                                 }
                             }
                         }

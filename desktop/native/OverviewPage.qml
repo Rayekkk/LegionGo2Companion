@@ -72,7 +72,7 @@ ColumnLayout {
             Label { textFormat:Text.PlainText; objectName:"overviewBatteryValue"; text:overview.batteryFresh?overview.batteryPercent(overview.battery.capacity):"—"; color:theme.text; font.pixelSize:48; font.weight:Font.DemiBold }
             Rectangle {
                 Layout.fillWidth:true; implicitHeight:6; radius:3; color:theme.inputHover
-                Rectangle { width:parent.width*Math.max(0,Math.min(100,Number(overview.battery.capacity || 0)))/100; height:parent.height; radius:3; color:overview.battery.charging_status==="Charging"?theme.success:theme.accent; visible:overview.batteryFresh }
+                Rectangle { width:parent.width*Math.max(0,Math.min(100,Number(overview.battery.capacity || 0)))/100; height:parent.height; radius:3; color:overview.battery.charging_status==="Charging"?theme.success:theme.brand; visible:overview.batteryFresh }
             }
             UiReadout { visible:overview.shown("tdp"); Layout.fillWidth:true; label:"Power source"; value:fresh("get_power_source",12)?s("get_power_source").ac?"External power":"Battery":"—" }
             UiReadout { Layout.fillWidth:true; label:"Battery protection"; value:overview.batteryFresh && typeof overview.battery.enabled==="boolean"?overview.battery.enabled?"On":"Off":"—" }

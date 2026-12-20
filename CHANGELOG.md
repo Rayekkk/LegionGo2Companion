@@ -8,7 +8,7 @@ All notable changes to Legion Go 2 Companion, newest first.
 
 - **Plugin:** the license is GPL-3.0-or-later with additional terms instead of BSD 3-Clause; older versions keep theirs.
 - **Plugin:** the backend is a native program instead of Python. The functions, settings and the panel stay as they were.
-- **Desktop app:** a new look with the same functions: one layout for every setting, choices in a single bar, clearer
+- **Desktop app:** a new look and icon with the same functions: one layout for every setting, choices in one bar, clearer
   texts, and pages that stay tidy in a small window.
 
 ### 🐛 Fixed
