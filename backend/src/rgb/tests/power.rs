@@ -93,6 +93,18 @@ fn the_whole_table_is_read_and_one_over_the_limit_is_refused() {
     assert!(!power_led_layout_ok(&cut, POWER_LED_GO2));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_table_behind_a_link_is_not_read() {
+    let scratch = Scratch::go2();
+    scratch.write("DSDT", "DSDT");
+    let (table, link) = (scratch.0.join("DSDT"), scratch.0.join("link"));
+    std::os::unix::fs::symlink(&table, &link).unwrap();
+    assert_eq!(read_dsdt_path(&table, 100).unwrap(), b"DSDT");
+    let refused = read_dsdt_path(&link, 100).unwrap_err();
+    assert_eq!(refused.errno(), Some(nix::errno::Errno::ELOOP as i32));
+}
+
 #[test]
 fn an_unproven_light_is_neither_read_nor_written() {
     const OTHER: &str =

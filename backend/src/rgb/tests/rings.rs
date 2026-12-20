@@ -71,6 +71,10 @@ fn a_saved_original_takes_numbers_as_text_and_no_impossible_brightness() {
     assert!(with("brightness", json!(100)).is_some());
     assert_eq!(with("brightness", json!(-1)), None);
     assert_eq!(with("brightness", json!(101)), None);
+    assert_eq!(with("mode", json!("Custom")), read);
+    for key in ["mode", "effect"] {
+        assert_eq!(with(key, json!("disco")), None, "{key}");
+    }
 }
 
 #[test]
@@ -121,6 +125,12 @@ fn a_driver_that_errs_or_has_impossible_limits_is_not_controlled() {
             );
         }
         rig.set_attr("max_brightness", "100");
+        rig.set_attr("speed_range", "0-50");
+        assert_eq!(
+            reason(),
+            "The joystick-ring driver ABI is not a supported layout."
+        );
+        rig.set_attr("speed_range", "0-100");
         const UNREAD: &str = "The joystick-ring capability data could not be read.";
         for (limits, expected) in [
             ("0 255 255", UNREAD),
@@ -424,6 +434,41 @@ fn after_a_wake_the_controller_has_twelve_seconds_to_come_back() {
         assert!(done.unwrap());
         assert!(asleep.elapsed() < Duration::from_secs(4));
         assert_eq!(rig.written(), PROFILE_WRITES);
+    });
+}
+
+#[test]
+fn a_stop_during_a_wake_is_no_failure() {
+    run(async {
+        let rig = Rig::go2();
+        rig.call("rgb_set_control_enabled", vec![json!(true)]).await;
+        rig.hw.lock().unwrap().gone = true;
+        let sleeps = async {
+            seconds(1).await;
+            rig.env.clock.sleep_until(Some(Duration::from_secs(60)));
+        };
+        // stopped while the wake waits for the controller
+        tokio::join!(rig.drift_for(8), sleeps);
+        assert!(rig.env.diag.find("resume_reapply").is_none());
+    });
+}
+
+/// However long everything was right before.
+#[test]
+fn after_a_failed_check_the_next_one_comes_soon() {
+    run(async {
+        let rig = settled().await;
+        seconds(300).await;
+        rig.hw.lock().unwrap().gone = true;
+        rig.hw.lock().unwrap().looks = 0;
+        while rig.hw.lock().unwrap().looks == 0 {
+            seconds(1).await;
+        }
+        rig.hw.lock().unwrap().gone = false;
+        rig.set_attr("effect", "rainbow");
+        seconds(16).await;
+        assert_eq!(rig.attr("effect"), "monocolor");
+        rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
     });
 }
 

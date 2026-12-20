@@ -721,14 +721,21 @@ fn resume_and_restore_round_trip() {
         assert_eq!(saved.get("power_led_managed"), Some(&json!(true)));
         assert_eq!(saved.get("power_led_enabled"), Some(&json!(false)));
 
+        let light = async || {
+            let status = rig.call("rgb_get_status", vec![]).await;
+            status["power_led"]["current"].clone()
+        };
+        assert_eq!(light().await, false);
         rig.module.withdraw(rig.op(Kind::Cleanup).0).await.unwrap();
         assert_eq!(rig.attr("profile"), "1");
+        assert_eq!(light().await, true);
 
         rig.module
             .restore(rig.op(Kind::Work).0, saved)
             .await
             .unwrap();
         assert_eq!(rig.attr("profile"), "3");
+        assert_eq!(light().await, false);
     });
 }
 
