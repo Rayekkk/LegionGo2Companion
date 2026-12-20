@@ -1440,6 +1440,7 @@ fn the_report_is_the_users_file_in_the_folder_the_desktop_uses() {
         "\"$HOME\"",
         "\"$HOME/\"",
         "\"$HOME/a//b\"",
+        "\"$HOME/a\0b\"",
         "\"$HOME/`id`\"",
         "\"$HOME/$USER\"",
         "\"$HOME/a\\\\b\"",

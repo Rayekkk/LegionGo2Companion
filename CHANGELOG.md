@@ -72,6 +72,7 @@ All notable changes to Legion Go 2 Companion, newest first.
 
 **Device report**
 - It says when a module is off or the plugin's log could not be read.
+- It is saved to Desktop also when the system's record of that folder is damaged.
 
 **Desktop app**
 - An open window waits for the new version during an update instead of closing with unsaved changes.
