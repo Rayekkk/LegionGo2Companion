@@ -574,7 +574,6 @@ mod tests {
     /// for the thread that has one; no input device of this machine is ever opened.
     #[cfg(target_os = "linux")]
     mod evdev {
-        use super::*;
         use std::cell::RefCell;
 
         pub const HAS: u32 = 0x8020_4535;
