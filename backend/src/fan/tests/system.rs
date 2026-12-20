@@ -160,6 +160,24 @@ fn everyone_with_the_ports_open_is_found() {
     assert!(check_owners(&root).is_err());
 }
 
+/// Nobody is named after a look that took longer than half a second: a process held it up.
+#[test]
+fn a_look_that_takes_too_long_is_given_up() {
+    let bench = Bench::new();
+    bench.holder(301, "one", "");
+    let line = bench.path("proc/301/cmdline");
+    std::fs::remove_file(&line).unwrap();
+    nix::unistd::mkfifo(&line, nix::sys::stat::Mode::from_bits_truncate(0o600)).unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            // open once it is being read, which then waits for the end
+            let _held = std::fs::OpenOptions::new().write(true).open(&line).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(600));
+        });
+        assert_eq!(foreign_writers(&bench.root()), "");
+    });
+}
+
 /// Programs open and close files all the time: one that is gone when its turn comes stops no session.
 #[test]
 fn a_file_closed_while_they_are_looked_at_is_no_error() {

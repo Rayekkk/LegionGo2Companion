@@ -744,14 +744,18 @@ fn bad_temperatures_are_a_fault_with_their_readings() {
 
 #[test]
 fn an_old_command_ends_the_session() {
-    let bench = Bench::new();
-    let client = bench.running();
-    client.configure(false, &CURVE).unwrap();
-    let stale = json!({"op": "configure", "enabled": true, "curve": CURVE, "revision": 1});
-    client.channel().unwrap().send(&stale).unwrap();
-    let text = "Stale/invalid fan configuration.";
-    assert_eq!(ended(&client, 2.0), ("fault".into(), text.into()));
-    bench.released(1.0);
+    // an earlier one, and the last one once more
+    for revision in [1, 2] {
+        let bench = Bench::new();
+        let client = bench.running();
+        client.configure(false, &CURVE).unwrap();
+        let stale =
+            json!({"op": "configure", "enabled": true, "curve": CURVE, "revision": revision});
+        client.channel().unwrap().send(&stale).unwrap();
+        let text = "Stale/invalid fan configuration.";
+        assert_eq!(ended(&client, 2.0), ("fault".into(), text.into()));
+        bench.released(1.0);
+    }
 }
 
 #[test]
