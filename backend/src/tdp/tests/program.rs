@@ -29,6 +29,10 @@ fn ryzenadj_gets_its_arguments_and_its_answer_comes_back_whole() {
     scratch.write("tool", "exit 0");
     let ran = run_script(&scratch.0.join("tool"), &[], Duration::from_secs(20));
     assert_eq!((ran.code, ran.stdout, ran.stderr), Default::default());
+    // ended by a signal: no answer, and no verdict about the processor
+    scratch.write("tool", "kill -KILL $$");
+    let ran = run_script(&scratch.0.join("tool"), &[], Duration::from_secs(20));
+    assert_eq!((ran.code, ran.stderr.as_str()), (-1, ""));
     let missing = RealIo.ryzenadj(&scratch.0.join("none"), &[], Duration::from_secs(20));
     assert_eq!(missing.unwrap_err().name(), "FileNotFoundError");
 }

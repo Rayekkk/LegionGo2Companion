@@ -69,6 +69,7 @@ struct Behaviour {
     needs_profile_change: bool,
     fresh: bool,
     on_write: Option<Hook>,
+    on_read: Option<Hook>,
     online_reads: usize,
     /// What RyzenAdj set, and when.
     smu: Option<(Duration, [f64; 3])>,
@@ -76,6 +77,8 @@ struct Behaviour {
     /// How RyzenAdj ends a write, and what `--info` says instead of the truth; -1 is a timeout.
     smu_code: i32,
     info: Option<(i32, &'static str)>,
+    /// RyzenAdj cannot even be started.
+    unstartable: bool,
     infos: usize,
     archive: Archive,
     downloads: usize,
@@ -131,6 +134,9 @@ impl Io for Machine {
             return Err(io::Error::from_raw_os_error(*errno));
         }
         state.online_reads += usize::from(text.ends_with("online"));
+        if let Some(hook) = &mut state.on_read {
+            hook(&text);
+        }
         RealIo.read_text(path)
     }
 
@@ -207,6 +213,9 @@ impl Io for Machine {
                 stderr,
             })
         };
+        if self.state.lock().unwrap().unstartable {
+            return Err(io::Error::from(io::ErrorKind::PermissionDenied).into());
+        }
         if args == ["--info"] {
             let info = {
                 let mut state = self.state.lock().unwrap();
@@ -353,11 +362,13 @@ impl Bench {
                 needs_profile_change: false,
                 fresh: false,
                 on_write: None,
+                on_read: None,
                 online_reads: 0,
                 smu: None,
                 wmi_written: Duration::ZERO,
                 smu_code: 0,
                 info: None,
+                unstartable: false,
                 infos: 0,
                 archive: Archive::Offline,
                 downloads: 0,
@@ -628,6 +639,26 @@ fn limits_are_latched_by_a_change_of_mode_through_the_lowest_one() {
     });
 }
 
+/// Another driver may offer a platform profile too, one that cannot be tuned.
+#[test]
+fn only_the_platform_profile_that_offers_custom_is_written() {
+    run(async {
+        let bench = Bench::new("83N0");
+        let ours = PROFILE.replace("profile-0", "profile-1");
+        let folder = |path: &str| bench.root.0.join(path);
+        std::fs::rename(folder(PROFILE), folder(&ours)).unwrap();
+        bench.root.write(
+            &format!("{PROFILE}/choices"),
+            "low-power balanced performance",
+        );
+        bench.root.write(&format!("{PROFILE}/profile"), "balanced");
+        let bench = bench.started().await;
+        assert_eq!(bench.machine.get(&format!("{ours}/profile")), "custom");
+        assert_eq!(bench.mode(), "balanced");
+        assert_eq!(bench.firmware(), [16, 25, 30]);
+    });
+}
+
 #[test]
 fn a_refused_change_is_told_and_the_limits_before_come_back() {
     run(async {
@@ -827,6 +858,10 @@ fn set_advanced_tdp_control_off_immediately_syncs_custom_limits() {
         bench.wrote();
         bench.call("set_advanced_tdp_control", json!([false])).await;
         assert_eq!(bench.wrote(), [""; 0]);
+        // a slider alone keeps the preset's name, but its values are no preset's
+        bench.set("", [18; 3], "").await;
+        assert_eq!(bench.file()["settings"]["active_preset"], "balanced");
+        assert_eq!(bench.firmware(), [18, 28, 33]);
         // the dial: 10 and 15 W above it, inside the firmware's range
         for (dial, want) in [(5, [5, 15, 20]), (27, [27, 37, 42]), (35, [35, 37, 45])] {
             bench.set("", [dial; 3], "custom").await;
@@ -866,9 +901,9 @@ fn the_panel_shows_each_console_its_own_range() {
         assert_eq!(caps["helper_retry_available"], true);
         assert_eq!(caps["tdp_available"], true);
         // the firmware's own floor counts
-        bench.range([5, 12, 8], [35, 37, 45]);
+        bench.range([7, 12, 8], [35, 37, 45]);
         bench.set("", [5; 3], "custom").await;
-        assert_eq!(bench.firmware(), [5, 12, 12]);
+        assert_eq!(bench.firmware(), [7, 12, 12]);
         bench.range([5, 6, 20], [35, 37, 45]);
         bench.set("", [5; 3], "custom").await;
         assert_eq!(bench.firmware(), [5, 6, 20]);
@@ -995,7 +1030,7 @@ fn ryzenadjs_other_limits_are_not_taken_for_the_three() {
 }
 
 #[test]
-fn odd_saved_values_and_an_unknown_go_1_read_as_in_2_5_0() {
+fn odd_saved_values_and_an_unknown_machine_type_read_as_in_2_5_0() {
     let (yes, missing) = (json!(true), (16_000, 25_000, 30_000));
     let read = saved_triplet([Some(&yes), None, None], missing, (7_000, 8_000, 9_000));
     assert_eq!(read, (5_000, 25_000, 30_000), "a true counts as 1");
@@ -1004,6 +1039,8 @@ fn odd_saved_values_and_an_unknown_go_1_read_as_in_2_5_0() {
     }
     let table = presets_table(Some(Console::Go1), None, None, false);
     assert_eq!(table[1], ("balanced", (15_000, 25_000, 30_000)));
+    let table = presets_table(Some(Console::GoS), None, None, false);
+    assert_eq!(table[2], ("performance", (30_000, 35_000, 40_000)));
 }
 
 #[test]
@@ -1019,6 +1056,12 @@ fn stale_rapl_sample_is_dropped_after_long_gap() {
     let range = Some(530_000_000);
     assert_eq!(tracker.sample(10_000_000, range, at(706)), Some(10.0));
     assert_eq!(tracker.sample(5_000_000, None, at(708)), None);
+    // ten seconds are not too long yet
+    assert_eq!(tracker.sample(105_000_000, None, at(718)), Some(10.0));
+    // the console slept
+    tracker.reset();
+    assert_eq!(tracker.sample(125_000_000, None, at(720)), None);
+    assert_eq!(tracker.sample(145_000_000, None, at(722)), Some(10.0));
 }
 
 #[test]

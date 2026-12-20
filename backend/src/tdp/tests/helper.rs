@@ -293,6 +293,22 @@ fn a_processor_ryzenadj_does_not_know_hides_extras_but_a_timeout_does_not() {
         assert_eq!(bench.refusal("retry_extras", json!([])).await, text);
         bench.unload().await;
     });
+    // nor does it run where the firmware offers no way of its own
+    run(async {
+        let bench = Bench::new("83N0").with_helper();
+        for path in ["sys/class/firmware-attributes", PROFILE] {
+            std::fs::remove_dir_all(bench.root.0.join(path)).unwrap();
+        }
+        bench.state().info = Some((1, "unsupported family"));
+        let bench = bench.started().await;
+        let performance = limits("", [20, 32, 35], "performance");
+        let error = bench.refusal("apply_tdp", performance).await;
+        let unavailable = "verified ryzenadj is unavailable";
+        assert!(error.starts_with(unavailable), "{error}");
+        let error = bench.uninstall().await.unwrap_err();
+        assert_eq!(error.message(), format!("TDP: {unavailable}"));
+        assert_eq!(bench.wrote(), [""; 0]);
+    });
     for (code, info) in [
         (-1, ""),
         (1, "CPU Family: Strix\nUnable to read the power table"),

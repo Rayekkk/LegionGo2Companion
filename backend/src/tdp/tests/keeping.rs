@@ -115,6 +115,14 @@ fn settings_that_cannot_be_read_stop_the_start_and_damaged_values_do_not() {
         let rows = bench.call("list_game_profiles", json!([])).await;
         assert_eq!(rows["profiles"].as_array().unwrap().len(), 1);
     });
+    // a number saved as text counts, and a charger half without limits follows the battery one
+    run(async {
+        let game = json!({"spl": "20000", "sppt": 32_000, "fppt": 35_000, "ac_separate": true, "ac_spl": null});
+        let bench = Bench::new("83N0").saved_as(json!({"game_profiles": {"7": game}}));
+        bench.play("7");
+        let bench = bench.started().await;
+        assert_eq!(bench.firmware(), [20, 32, 35]);
+    });
 }
 
 // ---- the charger ----
@@ -243,10 +251,14 @@ fn a_stop_in_the_middle_of_a_round_is_no_failure() {
         let (op, stop) = op(&bench.env, Name::Tdp, Kind::Work);
         stop_at(&bench, &stop, "ppt_pl3_fppt");
         bench.wrote();
-        let rounds = after_charger(op, bench.tdp.passes.control.clone(), 0);
+        let rounds = after_charger(op.clone(), bench.tdp.passes.control.clone(), 0);
         assert_eq!(rounds.await.unwrap_err().name(), "StartStopped");
         assert_eq!(bench.wrote().last().unwrap(), "ppt_pl3_fppt=45");
         assert!(bench.env.diag.find("ac_settle_failed").is_none());
+        // nor is it one of a pass
+        bench.tdp.passes.run(&op).await;
+        let passes = bench.events("enforcement_loop");
+        assert!(passes.iter().all(|r| r["level"] == "info"), "{passes:?}");
         bench.unload().await;
     });
 }
@@ -317,6 +329,16 @@ fn battery_presets_run_the_firmwares_own_battery_values() {
                 (&json!(true), &json!(false))
             );
             assert_eq!(state["sppt"], json!(on[1] * 1000), "the choice stays");
+            // the same values picked as Custom are Custom
+            bench.set("", want, "custom").await;
+            assert_eq!(bench.firmware(), want);
+            let running = &bench.call("get_settings", json!([])).await["running"];
+            assert_eq!(
+                (&running["battery"], &running["preset"]),
+                (&json!(false), &json!("custom"))
+            );
+            bench.set("", on, "balanced").await;
+            assert_eq!(bench.firmware(), want);
             bench.charger(true);
             bench.pass_after(5).await;
             assert_eq!(bench.firmware(), on);
@@ -360,6 +382,21 @@ fn the_charger_is_read_once_while_its_events_are_watched() {
         bench.env.clock.sleep_until(Some(Duration::from_secs(5000)));
         bench.pass().await;
         assert_eq!(reads(), 1);
+        // an event during a read: what was read may be from before it, so it is not kept
+        control.inner().forget_ac();
+        let during = control.clone();
+        bench.state().on_read = Some(Box::new(move |path| {
+            if path.ends_with("online") {
+                during.inner().forget_ac();
+            }
+        }));
+        bench.pass_after(5).await;
+        bench.state().on_read = None;
+        bench.charger(false);
+        reads();
+        bench.pass_after(5).await;
+        assert_eq!(reads(), 1);
+        assert_eq!(bench.sent("power_source").len(), 3);
         bench.unload().await;
     });
 }
@@ -640,6 +677,11 @@ fn a_target_the_hardware_never_reaches_is_accepted_after_three_tries() {
         bench.pass_after(5).await;
         bench.state().ignored = vec!["ppt_pl2"];
         assert_eq!(tries("20", 8).await, 3);
+        // and so does another target, also where the hardware stops at the same limits
+        bench.state().ignored.clear();
+        bench.set("", [16, 27, 30], "custom").await;
+        bench.state().ignored = vec!["ppt_pl2"];
+        assert_eq!(tries("20", 8).await, 3);
         bench.unload().await;
     });
 }
@@ -669,6 +711,17 @@ fn limits_the_attributes_hide_are_tried_three_times_for_each_cause() {
         assert_eq!(tries(fast).await, 3);
         assert_eq!(tries(near).await, 0);
         assert_eq!(tries(fast).await, 3);
+        let low = "| STAPM LIMIT | 16 |\n| PPT LIMIT SLOW | 25 |\n| PPT LIMIT FAST | 20 |";
+        assert_eq!(tries(low).await, 3);
+        // each time they came back the next loss gets all its tries
+        for time in 0..5 {
+            for (info, lost) in [(fast, true), (near, false)] {
+                bench.state().info = Some((0, info));
+                bench.wrote();
+                bench.pass_after(31).await;
+                assert_eq!(!bench.wrote().is_empty(), lost, "{time} {info}");
+            }
+        }
         bench.unload().await;
     });
 }
@@ -846,6 +899,23 @@ fn the_panels_sample_is_fresh_or_missing() {
         bench.env.clock.advance(Duration::from_secs(7));
         let old = info().await;
         assert_eq!(old, json!({"values": {}, "sample_age_seconds": 7.0}));
+        bench.unload().await;
+    });
+}
+
+#[test]
+fn a_sample_that_fails_does_not_end_the_panels_values() {
+    run(async {
+        let bench = Bench::new("83N0").with_extras([35, 50, 50]).started().await;
+        bench.call("set_panel_active", json!([true])).await;
+        bench.state().unstartable = true;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert_eq!(bench.event("info_stream")["level"], "warning");
+        assert_eq!(bench.sent("tdp_info"), [json!(null); 0]);
+        bench.state().unstartable = false;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let sent = bench.sent("tdp_info");
+        assert_eq!(sent.last().unwrap()["values"]["sppt_limit"], 50.0);
         bench.unload().await;
     });
 }
@@ -1052,6 +1122,16 @@ fn the_plugins_own_mode_is_never_saved_as_the_systems() {
         bench.uninstall().await.unwrap();
         assert_eq!(bench.mode(), "balanced");
     });
+    // nor given back when a file has it, and neither is one this kernel does not offer
+    for saved in ["custom", "quiet"] {
+        run(async {
+            let baseline = json!({"platform_profile": saved});
+            let bench = Bench::new("83N0").saved_as(json!({"baseline": baseline}));
+            let bench = bench.started().await;
+            bench.uninstall().await.unwrap();
+            assert_eq!(bench.mode(), "balanced", "{saved}");
+        });
+    }
 }
 
 #[test]
