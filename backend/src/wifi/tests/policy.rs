@@ -370,9 +370,13 @@ fn a_band_value_that_could_not_be_put_back_is_never_replaced() {
 fn a_disabled_second_profile_of_the_network_does_not_stand_in_the_way() {
     let rig = Rig::iwd();
     let mut second = Profile::new(OTHER, "Home");
-    second.autoconnect = false;
     second.name = "unknown to iwd".into();
     rig.world().profiles.push(second);
+    // one that connects by itself does
+    let conflict = rig.net().iwd_profile_conflict(HOME, true);
+    assert!(conflict.starts_with("Multiple saved WiFi profiles"));
+    assert_eq!(rig.set(PREFER)["error"], "ambiguous_iwd_profiles");
+    rig.world().profiles[1].autoconnect = false;
     assert_eq!(rig.set(PREFER)["success"], true);
     // without an iwd restart the two stay mixed up in NetworkManager
     rig.world().connect(HOME, LOW);

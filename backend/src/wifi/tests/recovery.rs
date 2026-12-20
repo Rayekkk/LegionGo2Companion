@@ -3,7 +3,7 @@
 
 //! What happens when a change is cut off: by the next start of the plugin, or by the guard when there is none.
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use dk::{Value, json};
 
@@ -68,6 +68,17 @@ fn a_killed_change_is_undone_by_the_guard_and_the_network_is_back() {
         assert_eq!(rig.journal(), None);
         assert_eq!(rig.world().on().unwrap().0, HOME);
     }
+}
+
+/// The same time is in the names of the guard's units, which systemd takes only once.
+#[test]
+fn a_journal_says_when_its_change_began() {
+    let hour = Duration::from_secs(3600); // the clock may be set meanwhile
+    let earlier = (SystemTime::now() - hour).duration_since(UNIX_EPOCH);
+    let rig = Rig::iwd();
+    rig.killed_before("try-restart", choose(PREFER));
+    let journal = rig.journal().unwrap();
+    assert!(journal["created_at"].as_u64().unwrap() > earlier.unwrap().as_secs());
 }
 
 #[test]
