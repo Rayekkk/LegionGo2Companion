@@ -571,6 +571,10 @@ fn the_bus_is_asked_through_busctl() {
     let version = RealHw.busctl_text(&["--version"], long);
     let wanted = crate::inputplumber::run_busctl(&["--version"], long);
     assert_eq!(text(version), text(wanted));
+    // no D-Bus answer is an error, never an empty value
+    let wanted = crate::inputplumber::json_value(&["--version"]).unwrap_err();
+    let answer = RealHw.busctl_json(&["--version"]).unwrap_err();
+    assert_eq!(answer.message(), wanted.message());
 }
 
 #[test]
@@ -645,9 +649,12 @@ fn the_watch_repairs_fast_after_an_event_and_slowly_otherwise() {
         rig.start().await;
         rig.enable(true).await;
         rig.set("page", "f12").await;
-        rig.seconds(40).await;
         let lose = || rig.state().profile = BASELINE_YAML.to_owned();
         let ours = || profile_name(&rig.profile()) == PROFILE_NAME;
+        lose();
+        rig.seconds(6).await;
+        assert!(ours(), "just started");
+        rig.seconds(40).await;
         lose();
         rig.seconds(10).await;
         assert!(!ours());
@@ -737,6 +744,26 @@ fn the_buttons_come_back_after_controller_maintenance() {
         assert!(rig.env.diag.find("monitor_failed").is_none());
         core.unload().await;
         assert_eq!(rig.profile(), BASELINE_YAML);
+    });
+}
+
+/// The watch is woken while it may write nothing; what woke it still counts afterwards.
+#[test]
+fn a_pad_that_came_back_during_maintenance_gets_its_buttons_after_it() {
+    run(async {
+        let rig = Rig::new();
+        rig.start().await;
+        rig.enable(true).await;
+        rig.seconds(40).await;
+        assert!(rig.env.shared.pause());
+        rig.module.controller_event();
+        rig.state().profile = BASELINE_YAML.to_owned();
+        rig.seconds(6).await;
+        assert_eq!(rig.profile(), BASELINE_YAML);
+        rig.env.shared.resume();
+        rig.seconds(6).await;
+        assert_eq!(profile_name(&rig.profile()), PROFILE_NAME);
+        rig.unload().await;
     });
 }
 
