@@ -39,6 +39,19 @@ fn a_colour_taken_over_from_the_rings_comes_back_the_same() {
 }
 
 #[test]
+fn only_a_whole_number_is_read() {
+    for (text, number) in [
+        ("1_2", Some(12)),
+        ("-5", Some(-5)),
+        ("1__2", None),
+        ("--5", None),
+        ("+-5", None),
+    ] {
+        assert_eq!(parse_py_int(text), number, "{text}");
+    }
+}
+
+#[test]
 fn a_saved_original_takes_numbers_as_text_and_no_impossible_brightness() {
     let with = |key: &str, value: Value| {
         let mut raw = original();
@@ -49,6 +62,11 @@ fn a_saved_original_takes_numbers_as_text_and_no_impossible_brightness() {
     assert!(read.is_some());
     assert_eq!(with("brightness", json!("80")), read);
     assert_eq!(with("rgb", json!(["128", 64, " 32 "])), read);
+    assert_eq!(
+        with("brightness", json!(true)),
+        with("brightness", json!(1))
+    );
+    assert!(with("brightness", json!(true)).is_some());
     assert!(with("brightness", json!(0)).is_some());
     assert!(with("brightness", json!(100)).is_some());
     assert_eq!(with("brightness", json!(-1)), None);
@@ -103,6 +121,20 @@ fn a_driver_that_errs_or_has_impossible_limits_is_not_controlled() {
             );
         }
         rig.set_attr("max_brightness", "100");
+        const UNREAD: &str = "The joystick-ring capability data could not be read.";
+        for (limits, expected) in [
+            ("0 255 255", UNREAD),
+            ("255 256 255", UNREAD),
+            ("100 1 255", ""),
+        ] {
+            rig.set_attr("multi_max_intensity", limits);
+            assert_eq!(reason(), expected, "{limits}");
+        }
+        std::fs::remove_file(rig.led_real.join("speed")).unwrap();
+        std::fs::create_dir(rig.led_real.join("speed")).unwrap();
+        assert_eq!(reason(), "Unexpected joystick-ring attribute type: speed.");
+        std::fs::remove_dir(rig.led_real.join("speed")).unwrap();
+        rig.set_attr("speed", "40");
         // Only a missing file means the older interface, whose channels go to 255.
         let fail = |error: Option<i32>| {
             let mut hw = rig.hw.lock().unwrap();
@@ -112,10 +144,7 @@ fn a_driver_that_errs_or_has_impossible_limits_is_not_controlled() {
                 .collect();
         };
         fail(Some(EIO));
-        assert_eq!(
-            reason(),
-            "The joystick-ring capability data could not be read."
-        );
+        assert_eq!(reason(), UNREAD);
         fail(Some(ENOENT));
         assert_eq!(reason(), "");
     });
@@ -174,6 +203,24 @@ fn a_write_is_confirmed_by_a_whole_write_and_a_readback_within_a_quarter_second(
     hw.read_errors.insert("speed".into(), EINVAL);
     drop(hw);
     assert_eq!(write("60"), (false, Duration::ZERO));
+}
+
+/// hid-lenovo-go refuses to show a profile out of range, which the one before the write may still be.
+#[test]
+fn a_profile_is_waited_for_while_the_driver_refuses_to_show_it() {
+    for (errno, waits) in [(EINVAL, true), (EIO, false)] {
+        let rig = Rig::go2();
+        let mut hw = rig.hw.lock().unwrap();
+        hw.read_errors.insert("profile".into(), errno);
+        drop(hw);
+        let op = rig.op(Kind::Work).0;
+        let before = rig.env.clock.now();
+        let worker = rig.module.worker();
+        assert!(!worker.write_attr(&op, &rig.led_real, "profile", "3", true));
+        let waited = rig.env.clock.now() - before;
+        assert_eq!(waited >= Duration::from_millis(250), waits, "{waited:?}");
+        assert_eq!(rig.written(), ["profile"]);
+    }
 }
 
 #[test]

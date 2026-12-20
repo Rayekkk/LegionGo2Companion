@@ -227,3 +227,71 @@ fn a_light_change_nobody_confirmed_is_owed_until_it_is_undone() {
         assert_eq!(status["recovery_required"], false);
     });
 }
+
+#[test]
+fn the_light_is_written_only_when_it_is_wrong_or_after_a_wake() {
+    run(async {
+        let rig = Rig::go2();
+        rig.call("rgb_set_power_led", vec![json!(false)]).await;
+        let worker = rig.module.worker();
+        let op = rig.op(Kind::Work).0;
+        let writes = |force| {
+            rig.hw.lock().unwrap().power_write_calls = 0;
+            assert!(worker.reconcile(&op, force, false).unwrap());
+            rig.hw.lock().unwrap().power_write_calls
+        };
+        assert_eq!((writes(false), writes(true)), (0, 1));
+        let lit = 0xA5 & !POWER_LED_GO2.mask();
+        let mut hw = rig.hw.lock().unwrap();
+        hw.mmio_bytes.insert(POWER_LED_GO2.address(), lit);
+        drop(hw);
+        assert_eq!(writes(false), 1);
+    });
+}
+
+#[test]
+fn the_error_of_the_light_goes_once_it_is_right() {
+    run(async {
+        let rig = Rig::go2();
+        rig.call("rgb_set_power_led", vec![json!(false)]).await;
+        let byte = || rig.hw.lock().unwrap().mmio_bytes[&POWER_LED_GO2.address()];
+        let set = |byte| {
+            let mut hw = rig.hw.lock().unwrap();
+            hw.mmio_bytes.insert(POWER_LED_GO2.address(), byte);
+        };
+        let dark = byte();
+        set(dark & !POWER_LED_GO2.mask());
+        rig.hw.lock().unwrap().fail_power_write = true;
+        let op = rig.op(Kind::Work).0;
+        assert!(!rig.module.worker().reconcile(&op, false, false).unwrap());
+        let error = async || rig.call("rgb_get_status", vec![]).await["error"].take();
+        assert_eq!(
+            error().await,
+            "The power-button light could not be updated."
+        );
+        set(dark);
+        assert_eq!(error().await, "");
+    });
+}
+
+#[test]
+fn an_uninstall_gives_both_back_or_says_it_did_not() {
+    run(async {
+        let rig = Rig::go2();
+        let byte = || rig.hw.lock().unwrap().mmio_bytes[&POWER_LED_GO2.address()];
+        let before = byte();
+        rig.call("rgb_set_control_enabled", vec![json!(true)]).await;
+        rig.call("rgb_set_power_led", vec![json!(false)]).await;
+        let worker = rig.module.worker();
+        let op = rig.op(Kind::Cleanup).0;
+        for (rings_gone, light_fails) in [(false, true), (true, false), (false, false)] {
+            {
+                let mut hw = rig.hw.lock().unwrap();
+                (hw.gone, hw.fail_power_write) = (rings_gone, light_fails);
+            }
+            let restored = worker.uninstall_restore(&op).unwrap();
+            assert_eq!(restored, !rings_gone && !light_fails);
+        }
+        assert_eq!((rig.attr("profile"), byte()), ("1".into(), before));
+    });
+}

@@ -883,6 +883,8 @@ fn the_older_led_interface_works_and_an_unknown_one_is_refused() {
             ("max_brightness", "255", "100"),
             ("multi_index", "blue green red", "red green blue"),
             ("profile_range", "1-4", "1-3"),
+            ("enabled_index", "true", "true false"),
+            ("enabled_index", "false", "true false"),
             (
                 "effect_index",
                 "monocolor breathe",
@@ -1005,6 +1007,9 @@ fn lost_settings_stop_the_start_and_touch_nothing() {
         assert!(rig.module.start(rig.op(Kind::Start).0).await.is_err());
         // Whether there is something to put back is not known: that is not "restored".
         assert!(rig.module.withdraw(rig.op(Kind::Cleanup).0).await.is_err());
+        // No pause of the controllers, which would pass by itself.
+        rig.drift_for(120).await;
+        assert!(rig.env.diag.find("drift_verification_failed").is_some());
         assert!(rig.written().is_empty());
         assert_eq!(rig.hw.lock().unwrap().power_write_calls, 0);
         for file in &files {
@@ -1023,7 +1028,9 @@ mod real_files {
         for layout in [POWER_LED_GO2, POWER_LED_GOS, POWER_LED_GO1] {
             let scratch = Scratch::go2();
             let root = scratch.root();
+            assert!(!RealHw.dev_mem_ready(&root));
             scratch.write(DEV_MEM_REL, "");
+            assert!(RealHw.dev_mem_ready(&root));
             let memory = std::fs::OpenOptions::new()
                 .write(true)
                 .read(true)
