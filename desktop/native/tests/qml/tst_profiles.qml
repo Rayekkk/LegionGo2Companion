@@ -20,6 +20,8 @@ TestCase {
         property bool cpuAc:false
         property string gameProfileApp:"42"
         property var readErrors:({})
+        property var moduleErrors:({})
+        function moduleError(name) { return moduleErrors[name] || ""; }
         property real firmwareAge:0
         signal changed(string method)
         signal mutationDone(string method,var result,bool success)
@@ -32,7 +34,7 @@ TestCase {
     Component { id:factory; ModulePage { width:950;backend:fake;page:"tdp" } }
     property var panel
     function init() {
-        fake.calls=[];fake.reads=[];fake.error="";fake.connected=true;fake.gameProfileApp="42";fake.busy=false;fake.readErrors={};fake.firmwareAge=0;
+        fake.calls=[];fake.reads=[];fake.error="";fake.connected=true;fake.gameProfileApp="42";fake.busy=false;fake.readErrors={};fake.moduleErrors={};fake.firmwareAge=0;
         fake.data={get_version:{blocked:false,modules:{}},desktop_context:{app_id:"42"},get_settings:{spl:15000,sppt:20000,fppt:25000,enabled:true},
             get_caps:{min:5,std:{spl:30,sppt:35,fppt:40},tdp_available:true,presets:{}},get_game_profile:{exists:false}};
         panel=createTemporaryObject(factory,this);verify(panel!==null);
@@ -60,6 +62,22 @@ TestCase {
         verify(!at(row("options"),row("range",{join:true})));verify(!at(row("paragraph"),row("toggle")));
         verify(!at(row("toggle",{visible:()=>false}),row("toggle")),"a hidden row above does not count");
         panel.page="tdp";compare(panel.cards.map(card=>card.first).join(),"true,false,false,false");
+    }
+    function test_aFailedReadIsSaidOncePerModule() {
+        function shown(item,text) { return (item.visible && item.text===text?1:0)+Array.from(item.children || []).reduce((sum,child)=>sum+shown(child,text),0); }
+        const on={ready:true},owners=["tdp","vibration","remap","controller","rgb","battery","display","wifi"];
+        const each=value=>owners.reduce((all,name)=>Object.assign(all,{[name]:value(name)}),{});
+        fake.moduleErrors=each(name=>"No answer from "+name);
+        const gate={get_version:{blocked:false,modules:each(()=>on)}};
+        // Nothing read yet, then every card of the module on the page.
+        for(const data of [gate,Object.assign({},gate,{wifi_get_status:{live:{wifi_backend:"iwd"}},controller_get_status:{available:true,sleep:{available:true}}})]) {
+            fake.data=data;
+            for(const page of ["tdp","controller","rgb","battery","display","wifi"]) {
+                panel.page=page;
+                for(const owner of page==="controller"?["vibration","remap","controller"]:[page])
+                    tryVerify(()=>shown(panel,"No answer from "+owner)===1,1000,owner);
+            }
+        }
     }
     // As in Decky: placeholders never show as limits, About names the check result, and a missing driver is said.
     function test_panelRulesSharedWithDecky() {

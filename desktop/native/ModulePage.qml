@@ -609,7 +609,7 @@ RowLayout {
             }
             Label { textFormat:Text.PlainText; text:modelData.note || ""; visible:text.length>0 && section.open; wrapMode:Text.WordWrap; color:theme.muted; font.pixelSize:theme.fontSmall; Layout.fillWidth:true }
             UiModuleNotice { Layout.fillWidth:true;visible:section.gated && !moduleStatus.ready;status:moduleStatus;onManageRequested:panel.navigate("modules") }
-            Label { textFormat:Text.PlainText; text:moduleStatus.ready && typeof panel.backend.moduleError==="function"?panel.backend.moduleError(section.modelData.owner):"";visible:text.length>0;color:theme.warning;font.pixelSize:theme.fontSmall;wrapMode:Text.WordWrap;Layout.fillWidth:true }
+            Label { textFormat:Text.PlainText; text:section.modelData.first && moduleStatus.ready && typeof panel.backend.moduleError==="function"?panel.backend.moduleError(section.modelData.owner):"";visible:text.length>0;color:theme.warning;font.pixelSize:theme.fontSmall;wrapMode:Text.WordWrap;Layout.fillWidth:true }
             Repeater {
                 id:fields
                 model:section.modelData.fields.filter(f=>!panel.inBar(section.modelData,f))
