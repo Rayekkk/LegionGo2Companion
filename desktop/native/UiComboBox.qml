@@ -6,12 +6,12 @@ ComboBox {
     id:control
     UiTheme { id:theme }
     implicitHeight:theme.target; implicitWidth:220
-    leftPadding:13; rightPadding:32; hoverEnabled:true
+    leftPadding:13; rightPadding:40; hoverEnabled:true
     opacity:enabled?1:0.42
     font.pixelSize:15
     contentItem:Text { textFormat:Text.PlainText; text:control.displayText; font:control.font; color:theme.text; verticalAlignment:Text.AlignVCenter; elide:Text.ElideRight }
-    indicator:Text { textFormat:Text.PlainText; x:control.width-width-13; y:(control.height-height)/2; text:"⌄"; color:theme.muted; font.pixelSize:18 }
-    background:Rectangle { radius:8; color:control.hovered?theme.inputHover:theme.input; border.color:control.activeFocus?theme.accentText:theme.border; border.width:control.activeFocus?2:1 }
+    indicator:UiIcon { x:control.width-width-12; y:(control.height-height)/2; width:20; height:20; name:"chevron"; color:theme.muted }
+    background:Rectangle { radius:theme.radius; color:control.hovered?theme.inputHover:theme.input; border.color:control.activeFocus?theme.accentText:theme.border; border.width:control.activeFocus?2:1 }
     delegate:ItemDelegate {
         id:option
         required property int index

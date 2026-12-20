@@ -74,12 +74,12 @@ ColumnLayout {
     onViewerChanged:clearSelection()
     Connections { target:panel.viewer;function onFiltersChanged(){panel.clearSelection();} }
     UiCard {
-        Layout.fillWidth:true; padding:18; spacing:12
+        Layout.fillWidth:true; spacing:14
         GridLayout {
             Layout.fillWidth:true; columns:panel.compact?1:2;columnSpacing:18;rowSpacing:12
             ColumnLayout {
                 Layout.fillWidth:true;Layout.minimumWidth:0;spacing:4
-                Label { text:"Diagnostic events";color:theme.text;font.pixelSize:17;font.weight:Font.DemiBold }
+                Label { text:"Diagnostic events";color:theme.text;font.pixelSize:18;font.weight:Font.DemiBold }
                 Label { text:"Recent events from Companion and its background workers. Times are in your local time.";color:theme.muted;font.pixelSize:theme.fontSmall;wrapMode:Text.WordWrap;Layout.fillWidth:true }
             }
             RowLayout {
@@ -88,12 +88,8 @@ ColumnLayout {
                 UiButton { objectName:"logsRefresh";text:"Refresh logs";enabled:!!panel.viewer && !panel.viewer.loading;onClicked:{panel.clearSelection();panel.viewer.refresh();} }
                 UiButton { objectName:"logsCopy";text:"Copy to clipboard";enabled:!!panel.viewer && panel.viewer.exportable && !panel.viewer.loading;onClicked:{searchDelay.stop();panel.viewer.search=search.text;panel.viewer.copyToClipboard();} }
                 UiButton { objectName:"logsExport";text:panel.viewer && panel.viewer.exporting?"Exporting…":"Export to Desktop";tone:"primary";enabled:!!panel.viewer && panel.viewer.exportable && !panel.viewer.loading && !panel.viewer.exporting;onClicked:{searchDelay.stop();panel.viewer.search=search.text;panel.viewer.exportFiltered();} }
-                UiButton { objectName:"logsDeviceReport";text:panel.backend && panel.backend.reportSaving?"Saving report…":Updates.DEVICE_REPORT_TITLE;enabled:!!panel.backend && panel.backend.connected && !panel.backend.reportSaving;onClicked:panel.backend.saveDeviceReport() }
             }
         }
-        Label { objectName:"logsDeviceReportInfo";Layout.fillWidth:true;wrapMode:Text.WordWrap;textFormat:Text.PlainText;color:theme.muted;font.pixelSize:theme.fontSmall;text:Updates.DEVICE_REPORT_DESCRIPTION }
-        Label { objectName:"logsDeviceReportResult";Layout.fillWidth:true;wrapMode:Text.WrapAnywhere;textFormat:Text.PlainText;font.pixelSize:theme.fontSmall
-            visible:text.length>0;text:panel.backend?panel.backend.reportText:"";color:text.startsWith("Saved to ")?theme.success:theme.warning }
         Label {
             objectName:"logsExportedPath";Layout.fillWidth:true;wrapMode:Text.WrapAnywhere;textFormat:Text.PlainText;color:theme.success;font.pixelSize:theme.fontSmall
             visible:!!panel.viewer && (panel.viewer.exportedPath.length>0 || panel.viewer.copied)
@@ -150,10 +146,10 @@ ColumnLayout {
                 Label { text:"Search";color:theme.muted;font.pixelSize:theme.fontTiny }
                 TextField {
                     id:search;objectName:"logsSearch";Layout.fillWidth:true;implicitHeight:theme.target
-                    placeholderText:"Event, operation ID or error code";selectByMouse:true;color:theme.text;font.pixelSize:15
+                    placeholderText:"Event, operation ID or error code";leftPadding:13;selectByMouse:true;color:theme.text;font.pixelSize:15
                     text:panel.viewer?panel.viewer.search:""
                     Accessible.name:"Search logs";onTextEdited:searchDelay.restart()
-                    background:Rectangle { radius:8;color:theme.input;border.color:search.activeFocus?theme.accentText:theme.border }
+                    background:Rectangle { radius:theme.radius;color:theme.input;border.color:search.activeFocus?theme.accentText:theme.border }
                     Timer { id:searchDelay;interval:180;onTriggered:if(panel.viewer)panel.viewer.search=search.text }
                 }
             }
@@ -185,7 +181,7 @@ ColumnLayout {
         text:panel.viewer?panel.viewer.warnings.map(code=>panel.warningText(code)).join(" "):""
     }
     Rectangle {
-        Layout.fillWidth:true;Layout.preferredHeight:340;color:theme.card;radius:12;border.color:theme.border;clip:true
+        Layout.fillWidth:true;Layout.preferredHeight:340;color:theme.card;radius:theme.cardRadius;border.color:theme.divider;clip:true
         ListView {
             id:events;objectName:"logsList";anchors.fill:parent;anchors.margins:8;clip:true;spacing:4
             model:panel.viewer?panel.viewer.records:[]
@@ -218,7 +214,7 @@ ColumnLayout {
         }
     }
     UiCard {
-        Layout.fillWidth:true;padding:16;spacing:8
+        Layout.fillWidth:true;spacing:8
         Label { text:"Event details";color:theme.text;font.pixelSize:theme.fontSmall;font.weight:Font.DemiBold }
         ScrollView {
             Layout.fillWidth:true;Layout.preferredHeight:140;clip:true
@@ -229,5 +225,15 @@ ColumnLayout {
                 background:Rectangle { color:"transparent" }
             }
         }
+    }
+    UiCard {
+        Layout.fillWidth:true; title:"Device report"; icon:"about"
+        RowLayout {
+            Layout.fillWidth:true; spacing:16
+            Label { objectName:"logsDeviceReportInfo";Layout.fillWidth:true;wrapMode:Text.WordWrap;textFormat:Text.PlainText;color:theme.muted;font.pixelSize:theme.fontSmall;text:Updates.DEVICE_REPORT_DESCRIPTION }
+            UiButton { objectName:"logsDeviceReport";text:panel.backend && panel.backend.reportSaving?"Saving report…":Updates.DEVICE_REPORT_TITLE;enabled:!!panel.backend && panel.backend.connected && !panel.backend.reportSaving;onClicked:panel.backend.saveDeviceReport() }
+        }
+        Label { objectName:"logsDeviceReportResult";Layout.fillWidth:true;wrapMode:Text.WrapAnywhere;textFormat:Text.PlainText;font.pixelSize:theme.fontSmall
+            visible:text.length>0;text:panel.backend?panel.backend.reportText:"";color:text.startsWith("Saved to ")?theme.success:theme.warning }
     }
 }

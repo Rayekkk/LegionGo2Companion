@@ -37,7 +37,7 @@ Item {
         id:slider;objectName:"nativeSlider"
         anchors.fill:parent;from:control.from;to:control.to;stepSize:control.stepSize
         value:Math.max(control.from,Math.min(control.to,control.draft));live:true;snapMode:Slider.SnapAlways
-        leftPadding:9;rightPadding:9;hoverEnabled:true
+        padding:0;hoverEnabled:true
         Accessible.name:control.accessibleName
         Keys.onPressed:function(event) {
             let next=control.pending?control.draft:control.value;
@@ -60,18 +60,18 @@ Item {
             if(!pressed)settle.restart();
         }
         background:Rectangle {
-            x:slider.leftPadding;y:(slider.height-height)/2;width:slider.availableWidth;height:6;radius:3;color:theme.border
+            x:slider.leftPadding;y:(slider.height-height)/2;width:slider.availableWidth;height:6;radius:3;color:theme.inputHover
             Canvas {
                 anchors.fill:parent;visible:control.hue
-                onPaint: { const c=getContext("2d"),g=c.createLinearGradient(0,0,width,0);for(let i=0;i<=6;i++)g.addColorStop(i/6,Qt.hsva(i/6,1,1,1));c.fillStyle=g;c.fillRect(0,0,width,height); }
+                onPaint: { const c=getContext("2d"),g=c.createLinearGradient(0,0,width,0);for(let i=0;i<=6;i++)g.addColorStop(i/6,Qt.hsva(i/6,1,1,1));c.fillStyle=g;c.beginPath();c.roundedRect(0,0,width,height,3,3);c.fill(); }
                 onWidthChanged:requestPaint()
             }
-            Rectangle { visible:!control.hue;width:slider.visualPosition*parent.width;height:parent.height;radius:3;color:theme.accentText }
+            Rectangle { visible:!control.hue;width:slider.handle.x+slider.handle.width/2;height:parent.height;radius:3;color:theme.accent }
         }
         handle:Rectangle {
             x:slider.leftPadding+slider.visualPosition*(slider.availableWidth-width);y:(slider.height-height)/2
-            width:28;height:28;radius:14;color:control.hue?Qt.hsva(slider.value/359,1,1,1):theme.accentText
-            border.width:slider.activeFocus?3:2;border.color:slider.activeFocus?theme.text:theme.card
+            width:26;height:26;radius:13;color:control.hue?Qt.hsva(slider.value/359,1,1,1):"#ffffff"
+            border.width:slider.activeFocus?4:3;border.color:slider.activeFocus?theme.accentText:control.hue?"#ffffff":theme.accent
         }
     }
 }

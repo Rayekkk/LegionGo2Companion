@@ -10,13 +10,13 @@ Switch {
     opacity:enabled?1:0.4
     indicator:Rectangle {
         implicitWidth:52; implicitHeight:30; x:control.width-width; y:(control.height-height)/2
-        radius:15; color:control.checked?theme.accent:"#3a4655"
+        radius:15; color:control.checked?theme.accent:theme.border
         border.color:control.activeFocus?theme.accentText:control.hovered?theme.muted:"transparent"
         border.width:control.activeFocus?2:1
         Rectangle {
             width:24; height:24; radius:12; y:3
             x:control.checked?parent.width-width-3:3
-            color:control.checked?"#ffffff":"#c2cdd8"
+            color:control.checked?"#ffffff":theme.muted
             Behavior on x { NumberAnimation { duration:110 } }
         }
     }

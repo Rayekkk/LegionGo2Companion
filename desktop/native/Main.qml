@@ -49,7 +49,7 @@ ApplicationWindow {
     property alias backendProblem:bridgeModel.error
     palette { window:theme.background; windowText:theme.text; base:theme.input; text:theme.text;
         button:theme.input; buttonText:theme.text; highlight:theme.accent; highlightedText:"#ffffff";
-        light:theme.border; mid:theme.border; dark:theme.card; placeholderText:theme.muted }
+        light:theme.border; mid:theme.border; dark:theme.accentText; placeholderText:theme.muted }
     font.pixelSize:theme.font
     Backend { id:bridgeModel; transport:rpc;host:appHost; page:window.page; windowActive:window.visible && window.visibility!==Window.Minimized && !window.closing }
     onClosing:function(event) {
@@ -67,13 +67,13 @@ ApplicationWindow {
             Rectangle { anchors.right:parent.right; width:1; height:parent.height; color:theme.divider }
             ColumnLayout {
                 anchors { fill:parent; leftMargin:18; rightMargin:18; topMargin:window.height<760?20:28; bottomMargin:22 } spacing:8
-                RowLayout { spacing:12; Layout.leftMargin:9; Layout.bottomMargin:24
-                    Rectangle { width:38; height:38; radius:12; color:"#24344d"; border.color:"#354f7b"
-                        Label { textFormat:Text.PlainText; anchors.centerIn:parent; text:"L2"; color:theme.accentText; font.pixelSize:16; font.weight:Font.DemiBold }
+                RowLayout { spacing:12; Layout.leftMargin:6; Layout.bottomMargin:20
+                    Rectangle { width:42; height:42; radius:12; color:theme.accent
+                        UiIcon { anchors.centerIn:parent; width:30; height:30; name:"handheld"; color:"#ffffff" }
                     }
-                    ColumnLayout { spacing:2
-                        Label { textFormat:Text.PlainText; text:"LEGION GO"; font.weight:Font.DemiBold; font.pixelSize:15; font.letterSpacing:0.6; color:theme.text }
-                        Label { textFormat:Text.PlainText; text:"Companion"; color:theme.muted; font.pixelSize:12 }
+                    ColumnLayout { spacing:0
+                        Label { textFormat:Text.PlainText; text:"Legion Go"; font.weight:Font.DemiBold; font.pixelSize:17; color:theme.text }
+                        Label { textFormat:Text.PlainText; text:"Companion"; color:theme.muted; font.pixelSize:theme.fontTiny }
                     }
                 }
                 ScrollView {
@@ -88,7 +88,7 @@ ApplicationWindow {
                             delegate:UiButton {
                                 id:nav; objectName:"nav_"+modelData.id
                                 required property var modelData
-                                Layout.fillWidth:true; Layout.preferredHeight:52
+                                Layout.fillWidth:true; Layout.preferredHeight:theme.target
                                 Layout.topMargin:modelData.id==="modules"?(window.height<760?12:20):0
                                 visible:window.pageShown(modelData.id)
                                 checked:window.page===modelData.id; checkable:true
@@ -102,17 +102,19 @@ ApplicationWindow {
                                     else if(y+height>viewport.contentY+viewport.height)viewport.contentY=y+height-viewport.height;
                                 }
                                 contentItem:RowLayout { spacing:12
-                                    UiIcon { name:nav.modelData.id; color:nav.checked?theme.accentText:theme.muted; Layout.preferredWidth:19; Layout.preferredHeight:19 }
+                                    UiIcon { name:nav.modelData.id; color:nav.checked?theme.accentText:theme.muted; Layout.preferredWidth:20; Layout.preferredHeight:20 }
                                     Label { textFormat:Text.PlainText; text:nav.modelData.label; color:nav.checked?theme.text:theme.muted; font.pixelSize:theme.font; font.weight:nav.checked?Font.DemiBold:Font.Normal; Layout.fillWidth:true }
                                 }
-                                background:Rectangle { radius:9; color:nav.checked?theme.selected:nav.hovered?theme.hover:"transparent"; border.color:nav.activeFocus?theme.accentText:"transparent"; border.width:nav.activeFocus?2:1 }
+                                background:Rectangle { radius:theme.radius; color:nav.checked?theme.selected:nav.hovered?theme.hover:"transparent"; border.color:nav.activeFocus?theme.accentText:"transparent"; border.width:nav.activeFocus?2:1
+                                    Rectangle { visible:nav.checked; width:3; height:20; radius:2; color:theme.accentHover; anchors { left:parent.left; leftMargin:4; verticalCenter:parent.verticalCenter } }
+                                }
                             }
                         }
                     }
                 }
                 Rectangle { Layout.fillWidth:true; implicitHeight:1; color:theme.divider; Layout.bottomMargin:10 }
-                RowLayout { Layout.leftMargin:9; spacing:8
-                    Rectangle { width:6; height:6; radius:3; color:bridgeModel.connected?theme.success:theme.warning }
+                RowLayout { Layout.leftMargin:9; spacing:10
+                    Rectangle { width:8; height:8; radius:4; color:bridgeModel.connected?theme.success:theme.warning }
                     Label { textFormat:Text.PlainText; text:!appHost.installed?"Plugin removed":bridgeModel.connected?"Connected to Decky":"Decky unavailable"; color:theme.muted; font.pixelSize:theme.fontTiny }
                 }
             }
@@ -126,10 +128,10 @@ ApplicationWindow {
                 BusyIndicator { running:bridgeModel.busy; visible:running; Layout.preferredWidth:26; Layout.preferredHeight:26 }
             }
             UiCard {
-                visible:!bridgeModel.connected || !appHost.installed;Layout.fillWidth:true;Layout.maximumWidth:theme.contentWidth;padding:18;spacing:10
-                Label { textFormat:Text.PlainText; text:!appHost.installed?"Companion has been uninstalled":"Companion is disconnected";color:theme.text;font.pixelSize:17;font.bold:true }
+                visible:!bridgeModel.connected || !appHost.installed;Layout.fillWidth:true;Layout.maximumWidth:theme.contentWidth;spacing:10
+                Label { textFormat:Text.PlainText; text:!appHost.installed?"Companion has been uninstalled":"Companion is disconnected";color:theme.text;font.pixelSize:18;font.weight:Font.DemiBold }
                 Label { textFormat:Text.PlainText; Layout.fillWidth:true;wrapMode:Text.WordWrap;color:theme.muted;text:!appHost.installed?"The desktop app can no longer control the device. Reinstall Companion in Decky to use it again.":appHost.serviceState==="active"?"Decky is running, but Companion is not responding. Check whether the plugin is enabled. Saved drafts remain in this window.":"Controls are paused. Reconnect when Decky and Companion are running. Saved drafts remain in this window." }
-                RowLayout {
+                RowLayout { Layout.topMargin:4; spacing:10
                     UiButton { text:"Reconnect";visible:appHost.installed;enabled:!bridgeModel.busy;onClicked:{bridgeModel.refreshNow();appHost.inspectService();} }
                     UiButton { text:"Check Decky";visible:appHost.installed;enabled:!appHost.serviceBusy;onClicked:appHost.inspectService() }
                     UiButton { text:"Start Decky";visible:appHost.canStartService;onClicked:startDecky.open() }
@@ -139,18 +141,18 @@ ApplicationWindow {
             }
             Rectangle {
                 visible:bridgeModel.error.length>0 || !!bridgeModel.state("get_version").blocked
-                Layout.fillWidth:true; Layout.maximumWidth:theme.contentWidth; implicitHeight:Math.max(message.implicitHeight,retry.implicitHeight)+28; color:"#253c2d20"; border.color:"#55e6ba6b"; radius:12
+                Layout.fillWidth:true; Layout.maximumWidth:theme.contentWidth; implicitHeight:Math.max(message.implicitHeight,retry.implicitHeight)+28; color:theme.tint(theme.warning,0.10); border.color:theme.tint(theme.warning,0.35); radius:theme.cardRadius
                 RowLayout {
-                    anchors { fill:parent; margins:14 } spacing:14
+                    anchors { fill:parent; margins:14; leftMargin:20 } spacing:14
                     Label { textFormat:Text.PlainText; id:message; Layout.fillWidth:true; wrapMode:Text.WordWrap; color:theme.warning; text:bridgeModel.error || bridgeModel.state("get_version").message || "Controls are unavailable. Check the enabled modules and conflicting plugins." }
                     UiButton { id:retry; objectName:"bannerRetry"; text:"Try again"; enabled:!bridgeModel.busy; onClicked:bridgeModel.refreshNow() }
                 }
             }
             Rectangle {
                 objectName:"updateBanner"; visible:appHost.updateWaiting
-                Layout.fillWidth:true; Layout.maximumWidth:theme.contentWidth; implicitHeight:Math.max(updateMessage.implicitHeight,restart.implicitHeight)+28; color:"#202865ff"; border.color:"#552865ff"; radius:12
+                Layout.fillWidth:true; Layout.maximumWidth:theme.contentWidth; implicitHeight:Math.max(updateMessage.implicitHeight,restart.implicitHeight)+28; color:theme.tint(theme.accent,0.16); border.color:theme.tint(theme.accent,0.5); radius:theme.cardRadius
                 RowLayout {
-                    anchors { fill:parent; margins:14 } spacing:14
+                    anchors { fill:parent; margins:14; leftMargin:20 } spacing:14
                     Label { textFormat:Text.PlainText; id:updateMessage; Layout.fillWidth:true; wrapMode:Text.WordWrap; color:theme.text
                         text:"Companion was updated. This app restarts with the new version when you save or discard your changes." }
                     UiButton { id:restart; text:"Restart now"; onClicked:appHost.restartNow() }

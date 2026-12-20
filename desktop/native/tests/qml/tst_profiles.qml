@@ -53,6 +53,14 @@ TestCase {
         compare(fake.calls[0].method,"apply_tdp");compare(fake.calls[0].args[0],18000);
         compare(fake.calls[0].args[3],"");compare(fake.calls[0].args[5],"42");
     }
+    function test_rowsArePartedByAHairlineAndAnOffModuleKeepsOneCard() {
+        const row=(kind,extra)=>Object.assign({kind:kind},extra || {}),at=(...rows)=>panel.dividedAt(rows,rows.length-1);
+        verify(!at(row("toggle")),"the first row");verify(at(row("toggle"),row("toggle")));
+        verify(!at(row("text"),row("text")));verify(at(row("toggle"),row("text")));
+        verify(!at(row("options"),row("range",{join:true})));verify(!at(row("paragraph"),row("toggle")));
+        verify(!at(row("toggle",{visible:()=>false}),row("toggle")),"a hidden row above does not count");
+        panel.page="tdp";compare(panel.cards.map(card=>card.first).join(),"true,false,false,false");
+    }
     // As in Decky: placeholders never show as limits, About names the check result, and a missing driver is said.
     function test_panelRulesSharedWithDecky() {
         fake.data=Object.assign({},fake.data,{get_settings:{enabled:true}});
@@ -65,9 +73,9 @@ TestCase {
         compare(field("tdp","Preset").visible(),true);
         verify(!allFields("tdp").some(item=>item.kind==="paragraph" && item.get()==="Loading power limits…"));
         fake.data=Object.assign({},fake.data,{get_version:{version:"2.2.1",modules:{}},updates_check:{current_version:"2.2.1",no_release:true,update_available:false,download_available:false}});
-        compare(field("about","Updates").get(),"No public release yet");
+        verify(field("about","Updates").note().startsWith("No public release yet. "));
         fake.data=Object.assign({},fake.data,{updates_check:{}});
-        compare(field("about","Updates").get(),"GitHub releases");
+        compare(field("about","Updates").note(),"Not checked yet.");
         fake.data=Object.assign({},fake.data,{vibe_get_driver_status:{found:false}});
         verify(allFields("vibration").some(item=>item.get()==="Controller driver not found. Needs SteamOS 3.8 or newer."));
         fake.data=Object.assign({},fake.data,{vibe_get_driver_status:{found:true}});
@@ -461,7 +469,7 @@ TestCase {
         compare(panel.cards.map(card=>card.owner).join(","),"vibration,remap,controller,controller,firmware","Firmware stays last");
         const firmware=panel.cards.find(c=>c.owner==="firmware");
         verify(firmware!==undefined);
-        panel.page="rgb";compare(panel.cards.map(card=>card.owner).join(","),"rgb");panel.page="controller";
+        panel.page="rgb";compare(panel.cards.map(card=>card.owner).join(","),"rgb,rgb");panel.page="controller";
         verify(panel.fieldEnabled("firmware",firmware.fields.find(f=>f.kind==="button")));
         const vibration=field("vibration","Vibration strength");
         const lighting=field("rgb","Enable lighting control");
@@ -568,7 +576,7 @@ TestCase {
         fake.data=Object.assign({},fake.data,{get_version:{blocked:false,modules:{display:{ready:true}}},
             display_get_state:{steamos_update_needed:true,edid_fix:true,edid_patched:true,edid_game_nits:1107.4,edid_reason:"applied"}});
         panel.page="display";
-        const display=card("Display"),edid=field("display","Fix HDR brightness in games");
+        const display=card("HDR"),edid=field("display","Fix HDR brightness in games");
         compare(display.fields[1].get(),"Update SteamOS to 3.9 or newer, which supports this screen natively. The HDR brightness fix below still works.");
         compare(field("display","Status").get(),"On · games see 1107 nits");
         verify(panel.fieldEnabled("display",edid));
