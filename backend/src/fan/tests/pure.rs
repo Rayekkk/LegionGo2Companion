@@ -84,6 +84,15 @@ fn a_hundred_degrees_is_full_speed_at_once() {
     assert!(validate_curve(&json!(curve)).is_err());
 }
 
+/// From one look to the next it rises by 2000 RPM at most.
+#[test]
+fn a_sudden_heat_speeds_the_fan_up_in_steps() {
+    let curve = BALANCED.map(|[t, _]| [t, if t < 80 { 1500 } else { 4800 }]);
+    let mut control = CurveControl::new(0.0, 45.0, &curve);
+    let speeds = [0.25, 0.5].map(|now| control.step(&curve, 90.0, now));
+    assert_eq!(speeds, [3500, 4800]);
+}
+
 /// Long random days: every command and every verdict about a stalled fan.
 #[test]
 fn the_speed_follows_the_temperature_as_before() {

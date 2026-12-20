@@ -10,6 +10,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::process::Command;
 use std::sync::{Barrier, mpsc};
+use std::time::{Duration, Instant};
 
 use dk::{Error, Map, Value, json};
 use nix::sys::socket::{ControlMessage, MsgFlags, sendmsg};
@@ -833,7 +834,12 @@ fn the_inhibitor_is_held_as_long_as_the_session() {
         text(&mut arguments, argument);
     }
     assert!(asked[4].1.ends_with(&arguments));
-    login.check().unwrap();
+    // the guardian looks in every round: a quiet bus is not waited for
+    let began = Instant::now();
+    for _ in 0..20 {
+        login.check().unwrap();
+    }
+    assert!(began.elapsed() < Duration::from_secs(10));
     assert!(held(&bus.inhibitor));
     drop(login);
     assert!(!held(&bus.inhibitor));

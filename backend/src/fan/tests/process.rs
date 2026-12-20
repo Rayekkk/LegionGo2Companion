@@ -470,12 +470,24 @@ fn full_speed_set_by_the_backup_is_taken_over() {
     let bench = Bench::new();
     let client = bench.running();
     let session = client.snapshot()["session"].as_str().unwrap().to_owned();
-    bench.full_speed(&session);
+    bench.full_speed(&session, 4800);
     reports(&client, 4.0, |state| state["target"] == 4800);
     assert!(!bench.run(&session).join("hard-max").exists());
     assert_eq!(client.snapshot()["active"], true);
     client.close().unwrap();
     bench.no_fault();
+}
+
+/// Full speed in the EC alone does not prove that the backup set it.
+#[test]
+fn full_speed_the_backup_did_not_write_down_is_a_fault() {
+    let bench = Bench::new();
+    let client = bench.running();
+    let session = client.snapshot()["session"].as_str().unwrap().to_owned();
+    bench.full_speed(&session, 1800);
+    let text = "Independent hard maximum readback changed.";
+    assert_eq!(ended(&client, 4.0), ("fault".into(), text.into()));
+    bench.released(1.0);
 }
 
 #[test]

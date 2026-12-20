@@ -475,14 +475,15 @@ impl Bench {
         self.poke(0xC6C8, &rpm.to_le_bytes());
     }
 
-    /// What the backup does at 100 °C, whatever the temperature is.
-    pub fn full_speed(&self, session: &str) {
+    /// What the backup does at 100 °C, whatever the temperature is; `owned`: the target it writes down.
+    pub fn full_speed(&self, session: &str, owned: i64) {
         let file = OpenOptions::new().write(true).open(self.path("ec"));
         let file = file.unwrap();
         file.lock().unwrap();
         file.write_all_at(&4800u16.to_le_bytes(), 0xC6C8).unwrap();
         let session = self.run(session);
-        std::fs::write(session.join("owned-target.json"), r#"{"rpm": 4800}"#).unwrap();
+        let owned = format!(r#"{{"rpm": {owned}}}"#);
+        std::fs::write(session.join("owned-target.json"), owned).unwrap();
         std::fs::write(session.join("hard-max"), "").unwrap();
     }
 
