@@ -141,6 +141,7 @@ fn boost_targets(root: &Root, io: &dyn Io, supported_model: bool) -> (Vec<PathBu
     policy_files(root, io, "boost", "CPU Boost")
 }
 
+// deliberate: no random test of its own, `capture_cpu_boost` reads it from files with random text
 fn parse_boost_token(value: &str) -> Option<bool> {
     match value {
         "1" | "enabled" => Some(true),

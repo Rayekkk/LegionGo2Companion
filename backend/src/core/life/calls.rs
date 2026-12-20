@@ -169,7 +169,8 @@ impl Core {
             && !slot.choice().resume.is_empty()
         {
             // the user's new choice replaces the one that still waits to be brought back
-            self.choose(Name::Wifi, Choice::on()).await?;
+            self.choose(Name::Wifi, |now| now.wanted().then(Choice::on))
+                .await?;
         }
         Ok(answer)
     }
@@ -199,7 +200,7 @@ impl Core {
         }
     }
 
-    fn admit(&self, rpc: &str, args: &[Value]) -> Result<(), Error> {
+    pub(super) fn admit(&self, rpc: &str, args: &[Value]) -> Result<(), Error> {
         self.admit_open()?;
         let module = owner(rpc);
         if self.env.shared.paused() {
@@ -225,9 +226,9 @@ impl Core {
             "This module does not apply to this console."
         } else if !slot.enabled() {
             "This module is disabled. Enable it in Manage modules."
-        } else if slot.starting.get() {
+        } else if self.starting(slot) {
             "This module is still starting. Try again in a moment."
-        } else if !slot.ready() {
+        } else if !slot.running.get() {
             "This module could not start. Retry it in Manage modules."
         } else {
             return Ok(());

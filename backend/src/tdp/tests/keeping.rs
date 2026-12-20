@@ -3,6 +3,7 @@
 
 //! The life of the module: start, the passes, the rounds after a charger change, stop and giving back.
 
+use super::super::after_charger;
 use super::*;
 
 /// Give the stop when this write comes.
@@ -113,6 +114,14 @@ fn settings_that_cannot_be_read_stop_the_start_and_damaged_values_do_not() {
         );
         let rows = bench.call("list_game_profiles", json!([])).await;
         assert_eq!(rows["profiles"].as_array().unwrap().len(), 1);
+    });
+    // a number saved as text counts, and a charger half without limits follows the battery one
+    run(async {
+        let game = json!({"spl": "20000", "sppt": 32_000, "fppt": 35_000, "ac_separate": true, "ac_spl": null});
+        let bench = Bench::new("83N0").saved_as(json!({"game_profiles": {"7": game}}));
+        bench.play("7");
+        let bench = bench.started().await;
+        assert_eq!(bench.firmware(), [20, 32, 35]);
     });
 }
 
@@ -231,6 +240,30 @@ fn rounds_after_a_charger_change_put_the_target_back_until_it_holds() {
 }
 
 #[test]
+fn a_stop_in_the_middle_of_a_round_is_no_failure() {
+    run(async {
+        let bench = Bench::new("83N0").with_extras([35, 50, 50]).started().await;
+        // the charger brought the firmware's own mode and limits
+        bench.env.clock.advance(Duration::from_secs(20));
+        bench.machine.put(&format!("{PROFILE}/profile"), "balanced");
+        let now = bench.env.clock.now();
+        bench.state().smu = Some((now, [16.0, 25.0, 30.0]));
+        let (op, stop) = op(&bench.env, Name::Tdp, Kind::Work);
+        stop_at(&bench, &stop, "ppt_pl3_fppt");
+        bench.wrote();
+        let rounds = after_charger(op.clone(), bench.tdp.passes.control.clone(), 0);
+        assert_eq!(rounds.await.unwrap_err().name(), "StartStopped");
+        assert_eq!(bench.wrote().last().unwrap(), "ppt_pl3_fppt=45");
+        assert!(bench.env.diag.find("ac_settle_failed").is_none());
+        // nor is it one of a pass
+        bench.tdp.passes.run(&op).await;
+        let passes = bench.events("enforcement_loop");
+        assert!(passes.iter().all(|r| r["level"] == "info"), "{passes:?}");
+        bench.unload().await;
+    });
+}
+
+#[test]
 fn newer_choices_end_the_rounds_before_them() {
     run(async {
         let silent = values([8, 15, 20], "silent");
@@ -296,6 +329,16 @@ fn battery_presets_run_the_firmwares_own_battery_values() {
                 (&json!(true), &json!(false))
             );
             assert_eq!(state["sppt"], json!(on[1] * 1000), "the choice stays");
+            // the same values picked as Custom are Custom
+            bench.set("", want, "custom").await;
+            assert_eq!(bench.firmware(), want);
+            let running = &bench.call("get_settings", json!([])).await["running"];
+            assert_eq!(
+                (&running["battery"], &running["preset"]),
+                (&json!(false), &json!("custom"))
+            );
+            bench.set("", on, "balanced").await;
+            assert_eq!(bench.firmware(), want);
             bench.charger(true);
             bench.pass_after(5).await;
             assert_eq!(bench.firmware(), on);
@@ -339,6 +382,21 @@ fn the_charger_is_read_once_while_its_events_are_watched() {
         bench.env.clock.sleep_until(Some(Duration::from_secs(5000)));
         bench.pass().await;
         assert_eq!(reads(), 1);
+        // an event during a read: what was read may be from before it, so it is not kept
+        control.inner().forget_ac();
+        let during = control.clone();
+        bench.state().on_read = Some(Box::new(move |path| {
+            if path.ends_with("online") {
+                during.inner().forget_ac();
+            }
+        }));
+        bench.pass_after(5).await;
+        bench.state().on_read = None;
+        bench.charger(false);
+        reads();
+        bench.pass_after(5).await;
+        assert_eq!(reads(), 1);
+        assert_eq!(bench.sent("power_source").len(), 3);
         bench.unload().await;
     });
 }
@@ -493,6 +551,77 @@ fn ryzenadj_drift_detects_reverted_sppt_within_6w_band() {
     });
 }
 
+/// Each question starts a program.
+#[test]
+fn ryzenadj_is_asked_for_the_limits_at_most_every_15_s() {
+    run(async {
+        let bench = Bench::new("83N0").with_extras([35, 50, 50]).started().await;
+        let asked = || std::mem::take(&mut bench.state().infos);
+        asked();
+        for _ in 0..3 {
+            bench.pass_after(4).await;
+        }
+        assert_eq!(asked(), 1);
+        bench.pass_after(15).await;
+        assert_eq!(asked(), 1);
+        // no answer is not kept
+        bench.state().info = Some(UNREADABLE);
+        bench.pass_after(15).await;
+        bench.pass_after(4).await;
+        assert_eq!(asked(), 2);
+        bench.unload().await;
+    });
+}
+
+/// An older one shows the limits before the change: taken for a drift, they would be written again.
+#[test]
+fn the_panels_sample_counts_only_when_it_is_younger_than_the_limits() {
+    run(async {
+        let bench = Bench::new("83N0").started().await;
+        bench.call("set_panel_active", json!([true])).await;
+        let control = &bench.tdp.passes.control;
+        control.refresh_info(&bench.op).unwrap();
+        for (seconds, watts, preset) in
+            [(0, [20, 32, 35], "performance"), (1, [8, 15, 20], "silent")]
+        {
+            bench.env.clock.advance(Duration::from_secs(seconds));
+            bench.set("", watts, preset).await;
+            bench.wrote();
+            bench.pass().await;
+            assert_eq!(bench.wrote(), [""; 0], "{preset}");
+        }
+        bench.unload().await;
+    });
+}
+
+#[test]
+fn limits_that_were_put_back_get_all_their_tries_the_next_time() {
+    run(async {
+        let bench = Bench::new("83N0").started().await;
+        let sppt = format!("{WMI}/{}/current_value", PPT[1]);
+        for time in 0..5 {
+            bench.machine.put(&sppt, "15");
+            bench.pass_after(5).await;
+            assert_eq!(bench.firmware(), [16, 25, 30], "{time}");
+            bench.pass_after(5).await;
+        }
+        bench.unload().await;
+    });
+}
+
+#[test]
+fn a_mode_that_is_no_longer_offered_is_not_one_someone_took() {
+    run(async {
+        let bench = Bench::new("83N0").started().await;
+        bench.wrote();
+        std::fs::remove_dir_all(bench.root.0.join(PROFILE)).unwrap();
+        bench.pass_after(5).await;
+        assert_eq!(bench.wrote(), [""; 0]);
+        assert!(bench.env.diag.find("drift_apply_failed").is_none());
+        bench.unload().await;
+    });
+}
+
 #[test]
 fn a_mode_someone_else_took_is_taken_back() {
     run(async {
@@ -548,6 +677,11 @@ fn a_target_the_hardware_never_reaches_is_accepted_after_three_tries() {
         bench.pass_after(5).await;
         bench.state().ignored = vec!["ppt_pl2"];
         assert_eq!(tries("20", 8).await, 3);
+        // and so does another target, also where the hardware stops at the same limits
+        bench.state().ignored.clear();
+        bench.set("", [16, 27, 30], "custom").await;
+        bench.state().ignored = vec!["ppt_pl2"];
+        assert_eq!(tries("20", 8).await, 3);
         bench.unload().await;
     });
 }
@@ -577,6 +711,122 @@ fn limits_the_attributes_hide_are_tried_three_times_for_each_cause() {
         assert_eq!(tries(fast).await, 3);
         assert_eq!(tries(near).await, 0);
         assert_eq!(tries(fast).await, 3);
+        let low = "| STAPM LIMIT | 16 |\n| PPT LIMIT SLOW | 25 |\n| PPT LIMIT FAST | 20 |";
+        assert_eq!(tries(low).await, 3);
+        // each time they came back the next loss gets all its tries
+        for time in 0..5 {
+            for (info, lost) in [(fast, true), (near, false)] {
+                bench.state().info = Some((0, info));
+                bench.wrote();
+                bench.pass_after(31).await;
+                assert_eq!(!bench.wrote().is_empty(), lost, "{time} {info}");
+            }
+        }
+        bench.unload().await;
+    });
+}
+
+/// RyzenAdj's table cannot be read on some processors: then only the mode tells that the limits are gone.
+const UNREADABLE: (i32, &str) = (1, "CPU Family: Strix\nUnable to read the power table");
+
+#[test]
+fn extras_lost_with_the_mode_come_back_also_without_a_readable_table() {
+    for info in [Some(UNREADABLE), None] {
+        run(async {
+            let bench = Bench::new("83N0").with_extras([35, 50, 50]);
+            bench.state().info = info;
+            let bench = bench.started().await;
+            bench.pass_after(20).await;
+            bench.wrote();
+            for _ in 0..3 {
+                bench.pass_after(20).await;
+            }
+            assert_eq!(bench.wrote(), [""; 0], "still in custom: {info:?}");
+            bench
+                .machine
+                .put(&format!("{PROFILE}/profile"), "performance");
+            let now = bench.env.clock.now();
+            bench.state().wmi_written = now; // a new mode brings the firmware's own limits
+            bench.pass_after(20).await;
+            assert_eq!(bench.mode(), "custom", "{info:?}");
+            assert_eq!(bench.machine.smu(), [35.0, 50.0, 50.0], "{info:?}");
+            bench.wrote();
+            bench.pass_after(20).await;
+            assert_eq!(bench.wrote(), [""; 0], "{info:?}");
+            bench.unload().await;
+        });
+    }
+}
+
+#[test]
+fn a_mode_someone_keeps_taking_is_taken_back_three_times() {
+    run(async {
+        let bench = Bench::new("83N0").with_extras([35, 50, 50]);
+        bench.state().info = Some(UNREADABLE);
+        let bench = bench.started().await;
+        bench.pass_after(5).await;
+        // `every`: after how many passes the other program takes the mode again
+        let tries = async |every: usize| {
+            let mut tries = 0;
+            for pass in 0..12 {
+                if pass % every == 0 {
+                    bench
+                        .machine
+                        .put(&format!("{PROFILE}/profile"), "performance");
+                }
+                bench.wrote();
+                bench.pass_after(5).await;
+                tries += usize::from(!bench.wrote().is_empty());
+            }
+            tries
+        };
+        assert_eq!(tries(1).await, 3);
+        // "custom" for over a minute: the next loss gets all three, also when some passes see "custom" in between
+        bench.machine.put(&format!("{PROFILE}/profile"), "custom");
+        bench.pass_after(61).await;
+        assert_eq!(tries(2).await, 3);
+        bench.unload().await;
+    });
+}
+
+#[test]
+fn extras_ryzenadj_could_not_bring_back_are_tried_three_times() {
+    run(async {
+        let bench = Bench::new("83N0").with_extras([35, 50, 50]);
+        bench.state().info = Some(UNREADABLE);
+        let bench = bench.started().await;
+        bench.pass_after(5).await;
+        bench.state().smu_code = 1;
+        bench
+            .machine
+            .put(&format!("{PROFILE}/profile"), "performance");
+        bench.wrote();
+        for _ in 0..30 {
+            bench.pass_after(5).await;
+        }
+        let wrote = bench.wrote();
+        let runs = wrote.iter().filter(|write| write.starts_with("ryzenadj"));
+        assert_eq!(runs.count(), 3, "{wrote:?}");
+        let event = bench.event("drift_apply_failed");
+        assert_eq!(event["context"]["returncode"], 1, "{event}");
+        bench.unload().await;
+    });
+}
+
+#[test]
+fn a_mode_the_plugin_never_took_is_not_lost() {
+    run(async {
+        let bench = Bench::new("83N0").with_extras([35, 50, 50]);
+        std::fs::remove_dir_all(bench.root.0.join(WMI)).unwrap();
+        bench.state().info = Some(UNREADABLE);
+        let bench = bench.started().await;
+        bench.pass_after(5).await;
+        assert!(bench.wrote().iter().any(|w| w.starts_with("ryzenadj")));
+        assert_eq!(bench.mode(), "balanced");
+        for _ in 0..3 {
+            bench.pass_after(20).await;
+        }
+        assert_eq!(bench.wrote(), [""; 0]);
         bench.unload().await;
     });
 }
@@ -649,6 +899,23 @@ fn the_panels_sample_is_fresh_or_missing() {
         bench.env.clock.advance(Duration::from_secs(7));
         let old = info().await;
         assert_eq!(old, json!({"values": {}, "sample_age_seconds": 7.0}));
+        bench.unload().await;
+    });
+}
+
+#[test]
+fn a_sample_that_fails_does_not_end_the_panels_values() {
+    run(async {
+        let bench = Bench::new("83N0").with_extras([35, 50, 50]).started().await;
+        bench.call("set_panel_active", json!([true])).await;
+        bench.state().unstartable = true;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert_eq!(bench.event("info_stream")["level"], "warning");
+        assert_eq!(bench.sent("tdp_info"), [json!(null); 0]);
+        bench.state().unstartable = false;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let sent = bench.sent("tdp_info");
+        assert_eq!(sent.last().unwrap()["values"]["sppt_limit"], 50.0);
         bench.unload().await;
     });
 }
@@ -759,6 +1026,15 @@ fn every_part_is_given_back_even_when_one_fails() {
             assert_eq!(bench.wrote(), wrote);
         });
     }
+    // RyzenAdj may fail without a word
+    run(async {
+        let bench = Bench::new("83N0").with_helper();
+        std::fs::remove_dir_all(bench.root.0.join(PROFILE)).unwrap();
+        let bench = bench.started().await;
+        bench.state().smu_code = 1;
+        let error = bench.uninstall().await.unwrap_err();
+        assert_eq!(error.message(), "TDP: restoration was not confirmed");
+    });
 }
 
 #[test]
@@ -811,6 +1087,67 @@ fn the_systems_own_values_are_saved_once_before_the_first_write() {
         assert_eq!(bench.file()["baseline"]["platform_profile"], "low-power");
         bench.uninstall().await.unwrap();
         assert_eq!(bench.mode(), "low-power");
+    });
+}
+
+/// Without a boot id nobody knows whether the hardware still holds our own values.
+#[test]
+fn without_a_boot_id_the_hardwares_values_are_not_taken_for_the_systems() {
+    for (saved, now) in [("boot-1", ""), ("", "boot-1")] {
+        run(async {
+            let pending = json!({"pending": true, "after_boot": saved});
+            let bench = Bench::new("83N0").saved_as(json!({"baseline": pending}));
+            bench.root.write("proc/sys/kernel/random/boot_id", now);
+            bench
+                .machine
+                .put(&format!("{PROFILE}/profile"), "performance");
+            let bench = bench.started().await;
+            assert_eq!(bench.firmware(), [16, 25, 30]);
+            assert_eq!(bench.file()["baseline"], pending);
+            bench.uninstall().await.unwrap();
+            assert_eq!(bench.mode(), "balanced");
+        });
+    }
+}
+
+#[test]
+fn the_plugins_own_mode_is_never_saved_as_the_systems() {
+    run(async {
+        let bench = Bench::new("83N0");
+        bench.machine.put(&format!("{PROFILE}/profile"), "custom");
+        let bench = bench.started().await;
+        let baseline = &bench.file()["baseline"];
+        assert_eq!(baseline["epp"], "balance_performance");
+        assert!(baseline["platform_profile"].is_null(), "{baseline}");
+        bench.uninstall().await.unwrap();
+        assert_eq!(bench.mode(), "balanced");
+    });
+    // nor given back when a file has it, and neither is one this kernel does not offer
+    for saved in ["custom", "quiet"] {
+        run(async {
+            let baseline = json!({"platform_profile": saved});
+            let bench = Bench::new("83N0").saved_as(json!({"baseline": baseline}));
+            let bench = bench.started().await;
+            bench.uninstall().await.unwrap();
+            assert_eq!(bench.mode(), "balanced", "{saved}");
+        });
+    }
+}
+
+#[test]
+fn turning_tdp_on_tells_when_the_limits_could_not_be_given_back() {
+    run(async {
+        let mut saved = values([16, 25, 30], "balanced");
+        saved["enabled"] = json!(false);
+        let bench = Bench::new("83N0").saved_as(json!({"settings": saved}));
+        let bench = bench.started().await;
+        bench.state().refused = vec!["profile=custom", "profile=balanced"];
+        assert_eq!(
+            bench.refusal("set_plugin_enabled", json!([true])).await,
+            "cannot select custom profile; hardware rollback failed; check limits"
+        );
+        assert_eq!(bench.file()["settings"]["enabled"], false);
+        bench.unload().await;
     });
 }
 

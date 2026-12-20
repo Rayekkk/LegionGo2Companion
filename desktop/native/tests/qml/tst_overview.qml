@@ -42,6 +42,19 @@ TestCase {
         fake.data=Object.assign({},fake.data,{fan_get_state:Object.assign({},fake.data.fan_get_state,{settings:{display_unit:"percent"}})});
         compare(findChild(view,"overviewFan").value,"50.0%");
     }
+    function test_twoColumnsWaitUntilTheFanSpeedFits() {
+        fake.data=Object.assign({},fake.data,{get_version:{blocked:false,modules:{fan:{ready:true},tdp:{ready:true},battery:{ready:true}}},
+            fan_get_state:Object.assign({},fake.data.fan_get_state,{readings:{valid:true,rpm:4800,apu_temperature:100,age_seconds:0}})});
+        const fan=findChild(view,"overviewFan"),performance=findChild(view,"overviewPerformance");
+        const speed=Array.from(fan.children).find(item=>item.text==="4800 RPM");verify(speed!==undefined);
+        for(const width of [860,900,940]) {
+            view.width=width;
+            tryVerify(()=>performance.x===0 && performance.width===width,1000,"one column at "+width);
+            verify(!speed.truncated,"fan speed at "+width);
+        }
+        // The page in a 1280 px and in the default 1340 px window.
+        for(const width of [984,1044]) { view.width=width;tryVerify(()=>performance.x>width/2,1000,"two columns at "+width); }
+    }
     function test_staleAndDisconnectedValuesAreNotShownAsLive() {
         fake.clock=14;view.tick=fake.clock;
         compare(findChild(view,"overviewFan").value,"—");

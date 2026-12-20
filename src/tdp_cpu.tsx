@@ -16,9 +16,9 @@ import { getCpuPowerControls, notify, notifyFailure, setCpuBoost, setEpp, type C
 
 // ── CPU power controls ────────────────────────────────────────────────────────
 
-export const EPP_DEBOUNCE_MS = 350;
+const EPP_DEBOUNCE_MS = 350;
 
-export const unavailableCpuPowerControls = (error = ""): CpuAnswer => ({
+const unavailableCpuPowerControls = (error = ""): CpuAnswer => ({
   ok: false,
   available: false,
   cpu_boost: { available: false, enabled: null, error: "" },
@@ -40,7 +40,7 @@ export const unavailableCpuPowerControls = (error = ""): CpuAnswer => ({
  * closed only on a reply without the structure the editor reads, or one for a
  * different profile than the editor asked for.
  */
-export function checkedCpuPowerControls(value: unknown, appId: string, acProfile: boolean): CpuAnswer {
+function checkedCpuPowerControls(value: unknown, appId: string, acProfile: boolean): CpuAnswer {
   const raw = value as CpuAnswer | null;
   if (!raw || typeof raw !== "object" || typeof raw.ok !== "boolean" || typeof raw.available !== "boolean" ||
       !raw.cpu_boost || typeof raw.cpu_boost !== "object" || !raw.epp || typeof raw.epp !== "object" ||
@@ -53,7 +53,7 @@ export function checkedCpuPowerControls(value: unknown, appId: string, acProfile
   return raw;
 }
 
-export type CpuPowerAction = "boost" | "epp";
+type CpuPowerAction = "boost" | "epp";
 
 export interface CpuPowerControlsSectionProps {
   appId?: string;

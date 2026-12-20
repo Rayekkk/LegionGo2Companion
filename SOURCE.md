@@ -115,8 +115,10 @@ ownership metadata and a marker adopted by the worker. At 85°C no software
 handover occurs. High-temperature behavior is tested with injected/model samples;
 the physical console is not heated to 100°C. Fault, disable, unload and suspend
 still restore firmware automatic; native thermal/emergency protections remain.
-Custom control does not automatically re-enable after a sensor, watchdog, thermal
-or suspend fault. It requires explicit user activation after the fault clears.
+After suspend or a plugin restart the curve starts again by itself. A transient error,
+such as a slow sensor read, starts a new session at most three times in ten minutes.
+After a fault (a stalled fan, a foreign override, a failed readback) or more transient
+errors than that, custom control stays off until the user turns it on.
 
 Rise is up to 2000 RPM per 250ms sample; descent requires a 2°C temperature fall
 and five seconds of dwell, then steps down by 300 RPM at most once per two
@@ -127,7 +129,7 @@ not user tuning knobs. A rolling twelve-second target history permits physical
 ramp time after a higher target while still detecting a stopped running fan.
 Eight curve points occupy distinct 1°C coordinates. The first seven can move,
 RPM is nondecreasing between points, and point eight stays at 100°C with a speed
-of at least 1500 RPM; at 100°C and above the controller runs at full speed
+of at least 2000 RPM; at 100°C and above the controller runs at full speed
 whatever the curve says. Both metadata and curves use the same revision check.
 Validation also rejects decreasing RPM at the RPC and controller boundary. New
 defaults begin at 0°C.
@@ -179,14 +181,13 @@ descriptors, a three-second monotonic progress/heartbeat lease, pidfd identity,
 exclusive instance ownership, bounded transport locks, and a terminal stop marker
 committed under the same lock as writes. Recovery never restores a prior fixed
 target. No watchdog loop depends on React, Decky RPC, CDP, network, or subprocess
-calls. Sleep preparation uses the system's external libsystemd through its
-documented sd-bus ABI: [login1 delay inhibitors](https://github.com/systemd/systemd/blob/main/docs/INHIBITOR_LOCKS.md),
-[message processing](https://github.com/systemd/systemd/blob/main/man/sd_bus_process.xml)
-and [descriptor ownership](https://github.com/systemd/systemd/blob/main/man/sd_bus_message_read.xml).
-Each process obtains a separate bus connection and delay FD after fork; both
+calls. Sleep preparation uses
+[login1 delay inhibitors](https://github.com/systemd/systemd/blob/main/docs/INHIBITOR_LOCKS.md)
+over D-Bus messages the program writes itself (`backend/src/fan/sleep.rs`).
+Each process obtains a separate bus connection and delay FD; both
 retain their inhibitor until automatic readback. Preparing sleep, login1 owner
 changes, bus failure and queue overflow cause terminal recovery. No systemd
-implementation or binary is bundled, and no new pip dependency is introduced.
+implementation or binary is bundled.
 When custom control is off there are no fan workers, inhibitors or background EC polling.
 Visible QAM requests a bounded passive tachometer/sensor read. The observer holds
 the same ownership lock as the detached controller, restores EC selectors and
@@ -204,8 +205,7 @@ cannot exclude firmware/SMM or every non-cooperating port writer.
 Four cold trials on the validated Legion firmware confirmed real stop
 (override 256, effective/tach zero for two seconds) followed by direct 1500 RPM,
 without the former 4000 RPM/three-second impulse. The impulse was our software
-policy, not a proven EC requirement. Raw timing and tach traces are retained in
-the private startup-validation evidence. These trials support this device and
+policy, not a proven EC requirement. These trials support this device and
 firmware, not a guarantee for every rotor, temperature or firmware revision.
 The twelve-second startup/underperformance bound, lease, independent backup,
 100°C maximum and automatic release remain in place; absent or insufficient
@@ -228,15 +228,14 @@ CMake/Ninja and any Qt 6.9+ SDK; see `scripts/build-native.py` and
 
 The backend's Desktop connection calls the same guarded RPCs; it and
 `desktop/launch.py` register and execute the native UI as the desktop user. They introduce no second
-hardware controller or settings store. The design follows the Desktop analysis
-recorded in the Automat (2) chat. Implementation and local/SteamOS validation
+hardware controller or settings store. Implementation and local/SteamOS validation
 boundaries are documented in [docs/DESKTOP_UI.md](docs/DESKTOP_UI.md).
 
 ## Controller firmware updater
 
 Both UI panels use `firmware_check`, `firmware_download`, `firmware_install`
 and shared `firmware_get_status`. The backend queries the
-official Lenovo 8ASP2 model/component feed, reads the
+official Lenovo 8ASP2 or 8AHP2 model/component feed, reads the
 installed versions from the in-tree `hid-lenovo-go` sysfs attributes and
 authenticates original signed bytes with an independently pinned RSA-3072/PSS
 key, signed component footer and JLFS CRC checks. Future release versions and

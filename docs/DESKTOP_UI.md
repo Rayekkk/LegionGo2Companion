@@ -35,7 +35,11 @@ mapping, gyro/touchpad and controller firmware in independently gated sections.
 Wide windows use two columns; narrower windows stack the sections. Diagnostic
 details are collapsed initially. The app renders native Qt controls and a Qt
 Quick Shapes fan plot; there is no browser, WebEngine, Electron or Python GUI
-dependency. The application uses a shared flat dark palette.
+dependency. Colors, sizes and radii come from `UiTheme.qml`: near-black surfaces with the violet
+of the plugin logo. A setting is a row with its name and note on the left and the
+control on the right, with a thin line between rows (`ModulePage.dividedAt`). Choices
+share one bar (`UiOptions`) that wraps into even rows. A module turned off in Modules
+shows a single card with **Open Modules**; an unsaved fan curve stays on screen.
 TDP limits and RGB parameters use sliders. TDP presets, EPP profiles and lighting
 effects are directly visible choices. Numeric EPP uses a 0–100% preference slider
 when supported by the driver; its value is converted to the backend's 0–255 range.

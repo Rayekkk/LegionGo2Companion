@@ -96,7 +96,8 @@ RowLayout {
     function field(label,kind,get,set,extra) { return Object.assign({label:label,kind:kind,get:get,set:set,available:()=>true},extra || {}); }
     function text(label,get,extra) { return field(label,"text",get,()=>{},extra); }
     function notice(label,get) { return field(label,label?"text":"paragraph",get,()=>{},{visible:()=>String(get() || "").length>0}); }
-    function action(label,method,args,extra) { return field(label,"button",()=>label,()=>change(method,args?args():[]),extra); }
+    // `button` is the short text of an action whose label and note stand at the left; without it the label is the button.
+    function action(label,method,args,extra) { return field(label,"button",()=>extra?.button || label,()=>change(method,args?args():[]),extra); }
     function switcher(label,get,method,args,extra) { return field(label,"toggle",get,v=>change(method,args?args(v):[v]),extra); }
     function choices(label,get,set,values,extra) { return field(label,"choice",get,set,Object.assign({choices:values},extra || {})); }
     function number(label,get,set,min,max,extra) { return field(label,"range",get,set,Object.assign({minimum:min,maximum:max},extra || {})); }
@@ -177,6 +178,13 @@ RowLayout {
             if(app()===game && (!game || gameProfileFresh()))action();
             else backend.error="The running game changed. Choose again for this game.";
         });
+    }
+    // Leaving the page with a draft, with the texts of the Decky panel. False while another question is open.
+    function confirmLeave(action) {
+        if(dialog.visible)return false;
+        confirm("",[],"Your Custom limit changes haven't been applied and are lost. The applied limits stay.","Discard changes?","Discard",true);
+        pendingAction=()=>{ powerDirty=false; action(); };
+        return true;
     }
     function acArgs(separate) {
         const profile=gameProfile(),ac=profile.ac_profile || {},base=profile.profile || {};
@@ -352,14 +360,14 @@ RowLayout {
                 notice("",()=>powerLoaded?"":"Loading power limits…"),
                 choices("Preset",()=>powerPreset,choosePreset,powerOptions,{kind:"options",visible:()=>powerLoaded,available:()=>!!s("get_caps").tdp_available && !!s("get_settings").enabled,
                     note:()=>Tdp.presetNote(powerPreset,notePresets())}),
-                number("Sustained power",()=>powerDraft.spl,v=>editPower("spl",v),tdpMin,()=>tdpCaps().spl,{kind:"range",suffix:" W",visible:()=>powerLoaded && powerPreset==="custom",
+                number("Sustained power",()=>powerDraft.spl,v=>editPower("spl",v),tdpMin,()=>tdpCaps().spl,{kind:"range",join:true,suffix:" W",visible:()=>powerLoaded && powerPreset==="custom",
                     note:()=>tdpAdvanced()?"":"Boost follows automatically."}),
-                number("Slow boost",()=>powerDraft.spptOff,v=>editPower("sppt",v),0,()=>boostRoom().sppt || 1,{kind:"range",prefix:"+",suffix:" W",visible:()=>powerLoaded && powerPreset==="custom" && tdpAdvanced(),
+                number("Slow boost",()=>powerDraft.spptOff,v=>editPower("sppt",v),0,()=>boostRoom().sppt || 1,{kind:"range",join:true,prefix:"+",suffix:" W",visible:()=>powerLoaded && powerPreset==="custom" && tdpAdvanced(),
                     available:()=>boostRoom().sppt>0,note:()=>boostNote(powerDraft.spptOff,boostRoom().sppt)}),
-                number("Fast boost",()=>powerDraft.fpptOff,v=>editPower("fppt",v),0,()=>boostRoom().fppt || 1,{kind:"range",prefix:"+",suffix:" W",visible:()=>powerLoaded && powerPreset==="custom" && tdpAdvanced(),
+                number("Fast boost",()=>powerDraft.fpptOff,v=>editPower("fppt",v),0,()=>boostRoom().fppt || 1,{kind:"range",join:true,prefix:"+",suffix:" W",visible:()=>powerLoaded && powerPreset==="custom" && tdpAdvanced(),
                     available:()=>boostRoom().fppt>0,note:()=>boostNote(powerDraft.fpptOff,boostRoom().fppt)}),
                 field("","buttons",()=>powerDirty?"Unsaved changes":"",id=>{ if(id==="apply")applyPower(); else { powerDirty=false; customPicked=powerPreset==="custom"; loadPower(); } },
-                    {name:"Custom limits",visible:()=>powerLoaded && powerPreset==="custom",available:()=>profileReady() && !!s("get_caps").tdp_available && !!s("get_settings").enabled,
+                    {name:"Custom limits",join:true,visible:()=>powerLoaded && powerPreset==="custom",available:()=>profileReady() && !!s("get_caps").tdp_available && !!s("get_settings").enabled,
                      choices:()=>[{id:"apply",label:applyLabel(),tone:"primary",enabled:powerDirty},{id:"discard",label:"Discard",enabled:powerDirty}]}),
                 text("Limits now",()=>Tdp.limitsText(s("get_tdp_info"))),
                 text("Set by",()=>Tdp.sourceText(s("get_tdp_info"))),
@@ -368,7 +376,7 @@ RowLayout {
                     return value===undefined || value===null?"—":Number(value).toFixed(1)+" W";
                 }),
                 notice("Power profile",()=>powerNotice)
-            ]},{title:"CPU",column:1,fields:[
+            ]},{title:"CPU",icon:"firmware",column:1,fields:[
                 // Each UI keeps its control style (Decky: a 10% slider, or a slider over the named profiles plus "Use …" buttons).
                 switcher("CPU Boost",()=>cpuShown().cpu_boost?.enabled,"set_cpu_boost",v=>[v,powerTarget(),tdpScope==="ac",expectedGame(),storedEdit()],{available:()=>cpuScopeReady() && Tdp.boostUsable(cpuShown().cpu_boost),
                     note:()=>Tdp.boostNote(cpuShown().cpu_boost)}),
@@ -376,9 +384,9 @@ RowLayout {
                 choices("CPU energy preference",()=>cpuShown().epp?.value,v=>change("set_epp",[v,powerTarget(),tdpScope==="ac",expectedGame(),storedEdit()]),()=>items(cpu().epp?.profiles).map(p=>({id:p,label:Tdp.eppLabel(p)})),{name:"CPU energy profile",kind:"options",visible:()=>!cpu().epp?.numeric_supported,available:()=>cpuScopeReady() && !!cpu().epp?.available,
                     note:()=>cpu().epp?.available?"":Tdp.eppUnavailable(cpu().epp)}),
                 notice("",()=>cpu().error || cpu().epp?.compatibility_note || "")
-            ]},{title:"Game profiles",column:1,note:"Games with their own settings. Edit opens a game's settings above, also when it isn't running.",fields:[
+            ]},{title:"Game profiles",icon:"controller",column:1,note:"Games with their own settings. Edit opens a game's settings on this page, even when the game isn't running.",fields:[
                 field("","list",profileRows,profileAction,{name:"Game profiles"})
-            ]},{title:"More",column:1,barTitle:"Troubleshooting",fields:[
+            ]},{title:"More",icon:"settings",column:1,barTitle:"Troubleshooting",fields:[
                 switcher("Separate boost limits",()=>s("get_settings").advanced_tdp_control,"set_advanced_tdp_control",null,{note:"Set slow and fast boost yourself in Custom."}),
                 field("Allow up to 50 W","toggle",unlocked,setExtras,{note:()=>Tdp.extrasNote(unlocked(),capsNow(),stdCaps()),visible:()=>Tdp.extrasShown(capsNow())}),
                 switcher(Tdp.BATTERY_PRESETS_LABEL,()=>s("get_settings").separate_battery_presets,"set_separate_battery_presets",null,{note:Tdp.BATTERY_PRESETS_NOTE,visible:()=>!!s("get_caps").tdp_available}),
@@ -399,25 +407,26 @@ RowLayout {
                 switcher("Touchpad vibration",()=>s("vibe_get_settings").settings?.touchpadEnabled,"vibe_set_touchpad_enabled",vibeArgs,{available:vibeReady}),
                 choices("Touchpad strength",()=>s("vibe_get_settings").settings?.touchpadIntensity,v=>change("vibe_set_touchpad_intensity",vibeArgs(v)),vibeLevels,
                     {kind:"options",available:()=>vibeReady() && Vibe.touchpadStrengthEditable(s("vibe_get_settings").settings),visible:vibeFull}),
-                action("Test vibration","vibe_test_vibration",()=>[500],{note:"A short buzz with the current settings.",available:vibeReady,visible:vibeFull}),
-                action("Reset to defaults","vibe_reset_to_default",()=>[s("vibe_get_settings").app_id,s("vibe_get_settings").profile_id],{available:vibeReady}),
+                action("Test vibration","vibe_test_vibration",()=>[500],{button:"Test",note:"A short buzz with the current settings.",available:vibeReady,visible:vibeFull}),
+                action("Reset to defaults","vibe_reset_to_default",()=>[s("vibe_get_settings").app_id,s("vibe_get_settings").profile_id],{button:"Reset",available:vibeReady}),
                 action("Reapply settings","vibe_reapply",null,{bar:true,available:vibeReady})
             ]}],
-            rgb:[{title:"Lighting",fields:[
+            rgb:[{title:"Color & effect",fields:[
                 notice("",()=>s("rgb_get_status").recovery_required?"Lighting is restoring its last state. Controls unlock when it finishes.":""),
                 switcher("Enable lighting control",()=>rgbSettings().control_enabled,"rgb_set_control_enabled",null,{available:()=>!!s("rgb_get_status").rgb?.supported,note:()=>Rgb.controlNote(s("rgb_get_status"))}),
                 switcher("Stick lights",()=>rgbSettings().rings_enabled,"rgb_set_rings_enabled",null,{available:()=>!!rgbSettings().control_enabled,note:()=>Rgb.ringsNote(s("rgb_get_status"))}),
                 choices("Effect",()=>rgbSettings().effect,v=>change("rgb_set_effect",[v]),()=>s("rgb_get_status").rgb?.effects || [],{kind:"options",available:rgbEditable}),
-                number("Hue",()=>rgbSettings().hue,v=>change("rgb_set_color",[v,Number(rgbSettings().saturation || 0)]),0,359,{kind:"range",hue:true,suffix:"°",visible:rgbUsesColor,available:rgbEditable}),
-                number("Saturation",()=>rgbSettings().saturation,v=>change("rgb_set_color",[Number(rgbSettings().hue || 0),v]),0,100,{kind:"range",suffix:"%",visible:rgbUsesColor,available:rgbEditable}),
-                number("Brightness",()=>rgbSettings().brightness,v=>change("rgb_set_brightness",[v]),0,100,{kind:"range",suffix:"%",available:rgbEditable}),
-                choices("Speed",rgbSpeed,v=>change("rgb_set_speed",[v]),()=>Rgb.SPEEDS,{kind:"options",visible:()=>Rgb.usesSpeed(rgbSettings()),available:rgbEditable}),
+                number("Hue",()=>rgbSettings().hue,v=>change("rgb_set_color",[v,Number(rgbSettings().saturation || 0)]),0,359,{kind:"range",join:true,hue:true,suffix:"°",visible:rgbUsesColor,available:rgbEditable}),
+                number("Saturation",()=>rgbSettings().saturation,v=>change("rgb_set_color",[Number(rgbSettings().hue || 0),v]),0,100,{kind:"range",join:true,suffix:"%",visible:rgbUsesColor,available:rgbEditable}),
+                number("Brightness",()=>rgbSettings().brightness,v=>change("rgb_set_brightness",[v]),0,100,{kind:"range",join:true,suffix:"%",available:rgbEditable}),
+                choices("Speed",rgbSpeed,v=>change("rgb_set_speed",[v]),()=>Rgb.SPEEDS,{kind:"options",join:true,visible:()=>Rgb.usesSpeed(rgbSettings()),available:rgbEditable}),
+                notice("",()=>s("rgb_get_status").error || "")
+            ]},{title:"More",icon:"settings",fields:[
                 switcher("Power button light",()=>Rgb.powerChecked(s("rgb_get_status")),"rgb_set_power_led",null,{available:()=>!!s("rgb_get_status").power_led?.supported,visible:()=>s("get_version")?.device?.power_led!==false,
                     note:()=>Rgb.powerNote(s("rgb_get_status"))}),
                 field("","paragraph",()=>Rgb.POWER_LED_BETA_TEXT,()=>{},{name:"Power button light beta",badge:"Beta",
                     visible:()=>s("get_version")?.device?.power_led!==false && !!s("rgb_get_status").power_led?.beta}),
-                action("Restore original lighting","rgb_restore_original",null,{note:Rgb.RESTORE_NOTE,restore:true}),
-                notice("",()=>s("rgb_get_status").error || "")
+                action("Restore original lighting","rgb_restore_original",null,{button:"Restore",note:Rgb.RESTORE_NOTE,restore:true})
             ]}],
             remap:[{title:"Button mapping",fields:[
                 notice("",()=>s("remap_get_status").supported===false?"Button mapping unavailable. "+(s("remap_get_status").reason || ""):s("remap_get_status").error || ""),
@@ -426,7 +435,7 @@ RowLayout {
                 // As in Decky: the choices wait for mapping to be on, and an unsupported controller shows none of them.
                 ...Remap.BUTTONS.map(b=>choices(b.label,()=>s("remap_get_status")[b.id+"_action"],v=>change("remap_set_action",[b.id,v]),()=>s("remap_get_status").actions || [],
                     {note:b.note,visible:()=>s("remap_get_status").supported===true,available:()=>Remap.mappingEditable(s("remap_get_status"))})),
-                action("Restore defaults","remap_restore_defaults",null,{visible:()=>s("remap_get_status").supported===true})
+                action("Restore defaults","remap_restore_defaults",null,{button:"Restore",visible:()=>s("remap_get_status").supported===true})
             ]}],
             controller:[{title:"Gyro & touchpad",column:1,barTitle:"Troubleshooting",fields:[
                 notice("",()=>gyro().recovery_pending?"A controller change didn't finish. Restore the previous settings first.":gyro().error || (gyro().available===false || gyro().conflict?gyro().reason || "":"")),
@@ -440,12 +449,12 @@ RowLayout {
                 text("Right gyro",()=>Gyro.vectorText(testSample("physical").gyro_right),{visible:testRunning}),
                 text("Steam gyro",()=>Gyro.vectorText(testSample("virtual").gyro),{visible:testRunning,note:()=>streamText("virtual")}),
                 text("Touchpad",()=>"Physical: "+Gyro.touchText(testSample("physical").touchpad)+" · Steam: "+Gyro.touchText(testSample("virtual").touchpad),{visible:testRunning}),
-                field("","button",()=>controllerDetails?"Hide details":"Show details",()=>{ controllerDetails=!controllerDetails; },{name:"Details"}),
+                field("Controller details","button",()=>controllerDetails?"Hide":"Show",()=>{ controllerDetails=!controllerDetails; },{name:"Details"}),
                 text("Physical controller",()=>gyro().physical?.path || "—",{visible:()=>controllerDetails}),
                 text("Steam controller",()=>gyro().virtual?.path || "—",{visible:()=>controllerDetails}),
                 text("Gyro reporting",()=>Gyro.reportingText(gyro()),{visible:()=>controllerDetails}),
                 action("Restore previous controller settings","controller_release_control",null,{bar:true,visible:()=>!!gyro().recovery_pending || !!gyro().conflict})
-            ]},{title:Gyro.SLEEP_TITLE,column:0,visible:()=>Gyro.sleepShown(gyro()),fields:[
+            ]},{title:Gyro.SLEEP_TITLE,column:1,visible:()=>Gyro.sleepShown(gyro()),fields:[
                 choices(Gyro.SLEEP_LABEL,()=>Gyro.sleepValue(gyro()),v=>{ if(Gyro.sleepChange(gyro(),v))change("controller_set_sleep_time",[v]); },()=>Gyro.sleepOptions(gyro()),
                     {note:()=>Gyro.sleepNote(gyro())})
             ]},{title:"Controller firmware",owner:"firmware",column:0,fields:[
@@ -457,42 +466,43 @@ RowLayout {
                 notice("Install unavailable",firmwareInstallReason),
                 field("Firmware update","button",firmwareActionLabel,firmwareAct,{available:firmwareActionAvailable})
             ]}],
-            battery:[{title:"Battery",barTitle:"Troubleshooting",fields:[
-                notice("",()=>battery().recovery_pending?"A charging change didn't finish. Restore the previous charging mode before changing it again.":battery().error || (battery().supported===false?battery().reason || "":"")),
+            battery:[{title:"Charge level",fields:[
                 text("Battery",()=>Battery.levelText(battery().capacity)+(battery().charging_status?" · "+battery().charging_status:"")),
-                text("Controllers",()=>Battery.controllersText(s("battery_get_controller_levels")),{visible:()=>shown("controller")}),
+                text("Controllers",()=>Battery.controllersText(s("battery_get_controller_levels")),{visible:()=>shown("controller")})
+            ]},{title:"Charging",icon:"tdp",barTitle:"Troubleshooting",fields:[
+                notice("",()=>battery().recovery_pending?"A charging change didn't finish. Restore the previous charging mode before changing it again.":battery().error || (battery().supported===false?battery().reason || "":"")),
                 switcher("Battery protection",()=>Battery.protectionChecked(battery()),"battery_set_enabled",null,{available:()=>!Battery.protectionLocked(battery()),
                     note:()=>Battery.protectionNote(battery())}),
-                notice("",()=>battery().current_mode?"Charging mode reported: "+battery().current_mode:""),
-                action(Battery.RESET_LABEL,"battery_reset_charging_mode",null,{note:Battery.RESET_NOTE,visible:()=>Battery.resetShown(battery())}),
+                text("Reported charging mode",()=>battery().current_mode,{visible:()=>!!battery().current_mode}),
+                action(Battery.RESET_LABEL,"battery_reset_charging_mode",null,{button:"Reset",note:Battery.RESET_NOTE,visible:()=>Battery.resetShown(battery())}),
                 action("Restore previous charging mode","battery_release_control",null,{bar:true,visible:()=>!!battery().managed || !!battery().recovery_pending})
             ]}],
-            display:[{title:"Display",fields:[
+            display:[{title:"HDR",fields:[
                 notice("",()=>display().settings_error || ""),
                 notice("",()=>Display.steamosNotice(display())),
                 switcher(Display.EDID_FIX_LABEL,()=>display().edid_fix,"display_set_edid_fix",null,{note:Display.EDID_FIX_NOTE}),
                 text("Status",()=>Display.edidStatus(display())),
-                notice("",()=>display().edid_reason || "")
+                notice("",()=>{ const reason=display().edid_reason || "";return reason.charAt(0).toUpperCase()+reason.slice(1); })
             ]}],
-            wifi:[{title:"Wi-Fi",fields:[
+            wifi:[{title:"Connection",fields:[
                 notice("",()=>{const notice=Wifi.wifiNotice(wifi());return notice?notice[0]+". "+notice[1]:"";}),
                 text("Network",()=>Wifi.networkName(wifi()),{note:()=>Wifi.linkText(wifi())}),
+                text("Frequency",()=>Wifi.frequencyText(wifi()).replace(/\.0 /," ")),
+                text("Driver",()=>Wifi.driverText(wifi())),
+                text("Backend",()=>Wifi.backendName(wifi()))
+            ]},{title:"Wi-Fi band",icon:"settings",visible:()=>["band","high","six"].some(id=>Wifi.actionShown(wifi(),id)),fields:[
                 choices("Band",()=>Wifi.savedPolicy(wifi()),setWifiPolicy,()=>Wifi.bandOptions(wifi()),
                     {kind:"options",note:()=>Wifi.bandNote(wifi()),visible:()=>Wifi.actionShown(wifi(),"band"),available:()=>Wifi.bandOptions(wifi()).length>1}),
                 field("Reconnect to 5/6 GHz","button",()=>"Reconnect",()=>wifiRun("high","wifi_rescan_and_reconnect",["high"]),
                     {visible:()=>Wifi.actionShown(wifi(),"high"),available:()=>Wifi.canRun(wifi(),"high")}),
                 field("Connect to 6 GHz once","button",()=>"Connect",()=>wifiRun("six","wifi_rescan_and_reconnect",["six"]),
-                    {note:"Then roams normally again.",visible:()=>Wifi.actionShown(wifi(),"six"),available:()=>Wifi.canRun(wifi(),"six")}),
-                text("Backend",()=>Wifi.backendName(wifi())),
-                text("Driver",()=>Wifi.driverText(wifi())),
-                text("Frequency",()=>Wifi.frequencyText(wifi()))
+                    {note:"Then roams normally again.",visible:()=>Wifi.actionShown(wifi(),"six"),available:()=>Wifi.canRun(wifi(),"six")})
             ]}],
             modules:[{title:"Choose your modules",note:"Turning a module off stops it. Its settings are kept.",fields:Object.keys(Modules.MODULE_LABELS).reduce((fields,name)=>fields.concat(moduleFields(name)),[]).concat([
                 notice("",()=>shown("display") && s("get_version").modules?.display?.note?"Takes effect when you return to Gaming Mode.":"")])}],
             about:[{title:"Companion",fields:[
                 text("Version",()=>s("get_version").version || "—"),
-                text("Updates",()=>updateStatus()[0],{note:()=>updateStatus()[1]}),
-                action("Check for updates","updates_check"),
+                field("Updates","button",()=>"Check for updates",()=>change("updates_check"),{note:()=>typeof s("updates_check").update_available==="boolean"?updateStatus().join(". "):"Not checked yet."}),
                 field("Download update","button",()=>"Download "+(s("updates_check").latest_version || ""),()=>change("updates_download",[s("updates_check").latest_version]),{visible:()=>!!s("updates_check").update_available && !!s("updates_check").download_available && !!s("updates_check").latest_version}),
                 text("Downloaded to",()=>s("updates_download").path || "—",{visible:()=>!!s("updates_download").path}),
                 notice("",()=>s("updates_download").path?(s("updates_download").version || "Update")+" downloaded. Install it from Decky settings → Developer → Install plugin from ZIP.":"")
@@ -504,12 +514,18 @@ RowLayout {
     function display() { return s("display_get_state"); }
     // Firmware keeps its single action button in a row below its readouts.
     function inBar(card,entry) { return entry.kind==="button" && (!!entry.bar || card.owner==="firmware"); }
+    // A hairline parts two settings; readouts, messages and the rows of one editor (`join`) stay together.
+    function dividedAt(fields,index) {
+        const entry=fields[index],above=fields.slice(0,index).filter(f=>!f.visible || f.visible()).pop();
+        return !!above && !entry.join && entry.kind!=="paragraph" && above.kind!=="paragraph" && !(entry.kind==="text" && above.kind==="text");
+    }
     function rebuild() {
         const sections=forms();
         const owners=page==="controller"?["vibration","remap","controller"]:[page];
         let merged=[];
         for(const owner of owners) merged=merged.concat((sections[owner] || []).map(card=>Object.assign({owner:owner},card)));
-        cards=merged.filter(card=>cardShown(card.owner)).map((card,index)=>Object.assign({column:index%2},card));
+        // A module that is off says so once: only its first card stays (`first`).
+        cards=merged.filter(card=>cardShown(card.owner)).map((card,index,all)=>Object.assign({column:index%2,first:all.findIndex(other=>other.owner===card.owner)===index},card));
     }
     onPageChanged: { if(editGame) { editGame=""; backend.editApp=""; } tdpScope="global"; powerDirty=false; customPicked=false; controllerDetails=false; wifiCheck=null; loadPower(); rebuild(); }
     Component.onCompleted: { loadPower(); rebuild(); }
@@ -557,8 +573,8 @@ RowLayout {
             id:section
             required property var modelData
             objectName:"moduleSection_"+modelData.owner
-            visible:!modelData.visible || modelData.visible()
-            title:modelData.title; icon:modelData.owner
+            visible:(open || modelData.first) && (!modelData.visible || modelData.visible())
+            title:modelData.title; icon:modelData.icon || modelData.owner
             readonly property bool gated:["about","modules","firmware"].indexOf(modelData.owner)<0
             readonly property bool open:!section.gated || moduleStatus.ready
             readonly property var barFields:section.modelData.fields.filter(f=>panel.inBar(section.modelData,f))
@@ -568,7 +584,7 @@ RowLayout {
             function preview(label,fallback) { for(let i=0;i<fields.count;i++){const item=fields.itemAt(i);if(item && item.label===label)return item.liveValue;}return fallback; }
             trailing: [
                 Row {
-                    spacing:6; visible:moduleStatus.ready && section.modelData.owner==="rgb" && panel.rgbUsesColor()
+                    spacing:6; visible:moduleStatus.ready && section.modelData.owner==="rgb" && section.modelData.first && panel.rgbUsesColor()
                     Accessible.name:"Color preview"
                     Repeater { model:2;Rectangle { width:26;height:26;radius:13;color:"transparent";border.width:4;border.color:panel.rgbUsesColor()?Qt.hsva(section.preview("Hue",0)/360,section.preview("Saturation",100)/100,section.preview("Brightness",100)/100,1):theme.accentText } }
                 },
@@ -577,7 +593,7 @@ RowLayout {
             Rectangle {
                 visible:section.modelData.owner==="firmware"; Layout.fillWidth:true
                 objectName:"firmwareRiskNotice"
-                implicitHeight:firmwareWarning.implicitHeight+24; radius:8
+                implicitHeight:firmwareWarning.implicitHeight+24; radius:theme.radius
                 color:Qt.rgba(theme.danger.r,theme.danger.g,theme.danger.b,0.10)
                 border.color:Qt.rgba(theme.danger.r,theme.danger.g,theme.danger.b,0.45)
                 RowLayout {
@@ -593,12 +609,14 @@ RowLayout {
             }
             Label { textFormat:Text.PlainText; text:modelData.note || ""; visible:text.length>0 && section.open; wrapMode:Text.WordWrap; color:theme.muted; font.pixelSize:theme.fontSmall; Layout.fillWidth:true }
             UiModuleNotice { Layout.fillWidth:true;visible:section.gated && !moduleStatus.ready;status:moduleStatus;onManageRequested:panel.navigate("modules") }
-            Label { textFormat:Text.PlainText; text:moduleStatus.ready && typeof panel.backend.moduleError==="function"?panel.backend.moduleError(section.modelData.owner):"";visible:text.length>0;color:theme.warning;font.pixelSize:theme.fontSmall;wrapMode:Text.WordWrap;Layout.fillWidth:true }
+            Label { textFormat:Text.PlainText; text:section.modelData.first && moduleStatus.ready && typeof panel.backend.moduleError==="function"?panel.backend.moduleError(section.modelData.owner):"";visible:text.length>0;color:theme.warning;font.pixelSize:theme.fontSmall;wrapMode:Text.WordWrap;Layout.fillWidth:true }
             Repeater {
                 id:fields
                 model:section.modelData.fields.filter(f=>!panel.inBar(section.modelData,f))
                 delegate:UiField {
                     required property var modelData
+                    required property int index
+                    divided:visible && panel.dividedAt(fields.model,index)
                     objectName:"field_"+section.modelData.owner+"_"+(modelData.name || modelData.label)
                     Layout.fillWidth:true
                     prefix:modelData.prefix || "";suffix:modelData.suffix || "";hue:!!modelData.hue

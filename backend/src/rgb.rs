@@ -233,13 +233,14 @@ impl RgbSnapshot {
         let Value::Bool(enabled) = obj.get("enabled")? else {
             return None;
         };
+        // No accepted driver has a maximum above 255 (`rgb_capability`).
         if !matches!(mode.as_str(), "dynamic" | "custom")
             || !RGB_EFFECTS.contains(&effect.as_str())
             || rgb
                 .iter()
                 .zip(rgb_max.iter())
-                .any(|(&v, &m)| m <= 0 || v < 0 || v > m)
-            || brightness_max <= 0
+                .any(|(&v, &m)| !(1..=255).contains(&m) || v < 0 || v > m)
+            || !(1..=255).contains(&brightness_max)
             || brightness < 0
             || brightness > brightness_max
             || !(0..=100).contains(&speed)
@@ -2023,6 +2024,12 @@ async fn drift_loop(op: Op, worker: Worker) -> Result<(), Error> {
             {
                 Ok(c) => c,
                 Err(exc) if exc.name() == crate::core::work::STOPPED => return Err(exc),
+                Err(exc) if exc.name() == PAUSED => {
+                    // Refused before anything was written: made up for at the first check after the pause.
+                    retry_pending = true;
+                    worker.lock().settle_force |= wake_end;
+                    continue;
+                }
                 Err(exc) => {
                     op.event("drift_verification_failed")
                         .warning()

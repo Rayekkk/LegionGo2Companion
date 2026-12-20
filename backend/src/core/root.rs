@@ -70,3 +70,24 @@ pub fn read_text(path: &Path, limit: u64) -> Result<String, Error> {
         )),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::testing::Scratch;
+
+    #[test]
+    fn an_attribute_is_read_up_to_its_limit_and_never_cut() {
+        let root = Scratch::new();
+        root.write("attribute", "abc\n");
+        let read = |limit| read_text(&root.0.join("attribute"), limit);
+        assert_eq!(read(5).unwrap(), "abc");
+        assert_eq!(read(4).unwrap(), "abc");
+        for limit in [3, 1] {
+            let error = read(limit).unwrap_err();
+            assert!(error.message().contains("oversized"), "{limit}: {error}");
+        }
+        root.write("attribute", "83N0\u{e9}\n");
+        assert_eq!(read(512).unwrap_err().name(), "UnicodeDecodeError");
+    }
+}

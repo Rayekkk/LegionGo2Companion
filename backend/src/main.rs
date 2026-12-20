@@ -120,3 +120,88 @@ fn account() -> Option<Account> {
 fn account() -> Option<Account> {
     None
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use crate::core::testing::{Scratch, alone};
+
+    #[test]
+    fn the_backend_serves_decky_only_with_its_folders() {
+        let start = |folders: Option<&Scratch>| {
+            let mut test = alone("tests::the_backend_alone");
+            test.env_remove("DECKY_PLUGIN_DIR")
+                .env_remove("DECKY_PLUGIN_SETTINGS_DIR");
+            if let Some(folders) = folders {
+                test.env("DECKY_PLUGIN_DIR", &folders.0)
+                    .env("DECKY_PLUGIN_SETTINGS_DIR", &folders.0)
+                    // it ends here, before the first step of a start
+                    .env("DRL_PLUGIN_SOCKET", folders.0.join("none/socket"));
+            }
+            let done = test.output().unwrap();
+            let text = [done.stdout, done.stderr].concat();
+            String::from_utf8_lossy(&text).into_owned()
+        };
+        let text = start(None);
+        assert!(text.contains("the backend returned 1"), "{text}");
+        assert!(text.contains("Decky did not say where"), "{text}");
+        let text = start(Some(&Scratch::new()));
+        assert!(text.contains("cannot serve"), "{text}");
+        assert!(!text.contains("the backend returned"), "{text}");
+    }
+
+    #[test]
+    fn an_unknown_argument_starts_nothing() {
+        let done = alone("tests::the_program_alone").output().unwrap();
+        let text = String::from_utf8_lossy(&done.stderr);
+        assert_eq!(done.status.code(), Some(2), "{text}");
+        assert!(text.contains("unknown argument"), "{text}");
+    }
+
+    #[test]
+    #[ignore = "started by the test above"]
+    fn the_program_alone() {
+        // the first argument is one of the test's
+        assert!(std::env::args().nth(1).is_some());
+        super::main();
+    }
+
+    #[test]
+    fn files_are_for_deckys_user_and_never_for_root() {
+        for (user, known) in [
+            (Some("nobody"), true),
+            (Some("root"), false),
+            (Some("no such user"), false),
+            (None, false),
+        ] {
+            let mut test = alone("tests::the_account_alone");
+            match user {
+                Some(user) => test.env("DECKY_USER", user),
+                None => test.env_remove("DECKY_USER"),
+            };
+            let done = test.output().unwrap();
+            let text = String::from_utf8_lossy(&done.stdout);
+            let expected = format!("account: {:?}", user.filter(|_| known));
+            assert!(text.contains(&expected), "{expected}: {text}");
+        }
+    }
+
+    #[test]
+    #[ignore = "started by the test above"]
+    fn the_account_alone() {
+        let account = super::account();
+        assert!(account.as_ref().is_none_or(|account| account.uid > 0));
+        println!("account: {:?}", account.map(|account| account.name));
+    }
+
+    #[test]
+    #[ignore = "started by the test above"]
+    fn the_backend_alone() {
+        // never with a socket it could serve: it would start on this machine
+        if let Some(socket) = std::env::var_os("DRL_PLUGIN_SOCKET") {
+            assert!(!std::path::Path::new(&socket).parent().unwrap().exists());
+        } else {
+            assert!(std::env::var_os("DECKY_PLUGIN_DIR").is_none());
+        }
+        println!("the backend returned {}", super::backend());
+    }
+}

@@ -2,10 +2,17 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 
 mod fake;
+mod hw;
+mod link;
 mod monitor;
 mod policy;
+#[cfg(target_os = "linux")]
+mod program;
 mod pure;
+mod random;
 mod recovery;
+mod scan;
+mod status;
 
 use std::time::Duration;
 
@@ -13,7 +20,7 @@ use dk::{Map, Value, json};
 
 use super::Wifi;
 use crate::core::testing::{op, run};
-use crate::core::work::{Kind, Op};
+use crate::core::work::{Kind, Op, STOPPED};
 use crate::core::{Module, Name, refusal_code};
 use fake::{HOME, Rig, Seen};
 
@@ -48,6 +55,8 @@ fn the_module_starts_changes_the_policy_and_ends_with_the_systems_settings() {
         assert_eq!(kept, saved(PREFER));
         module.unload(rig.op.clone()).await.unwrap();
         assert!(module.monitor.borrow().is_none());
+        // as the core does: the monitor's thread may still hold the lock
+        rig.env.shared.drain(Name::Wifi).await;
         let (cleanup, _) = op(&rig.env, Name::Wifi, Kind::Cleanup);
         module.uninstall(cleanup).await.unwrap();
         assert!(module.monitor.borrow().is_none(), "unloaded");
@@ -189,4 +198,83 @@ fn a_wait_for_the_network_ends_with_the_stop() {
     assert!(net.wait(Duration::from_secs(60)).is_err());
     assert!(net.changing().wait(Duration::from_secs(60)).is_err());
     assert!(net.finishing().wait(Duration::from_secs(60)).is_ok());
+}
+
+#[test]
+fn the_panels_calls_reach_the_module() {
+    run(async {
+        let rig = Rig::wpa();
+        let module = rig.module();
+        let status = module.call(rig.op.clone(), "wifi_get_status", vec![]);
+        let status = status.await.unwrap();
+        assert_eq!(status["ok"], true, "{status}");
+        assert_eq!(status["state"]["connected"], true);
+        let up = module.call(rig.op.clone(), "wifi_rescan_and_reconnect", vec![]);
+        let up = up.await.unwrap();
+        assert_eq!(up["ok"], true, "{up}");
+        assert_eq!(rig.world().on(), Some((HOME, 5180)));
+        let unknown = module.call(rig.op.clone(), "wifi_dream", vec![]);
+        assert!(unknown.await.is_err());
+    });
+}
+
+#[test]
+fn a_console_nobody_knows_gets_no_band_policy() {
+    let rig = Rig::iwd();
+    rig.memory.lock().unwrap().console = None;
+    assert_eq!(rig.set(PREFER)["error"], "unsupported_device");
+    assert_eq!(rig.ran("systemd-run"), 0);
+}
+
+/// The panel gets a reason and the state; a stop is no failure and is not logged as one.
+#[test]
+fn an_unexpected_failure_is_answered_and_a_stop_is_passed_on() {
+    run(async {
+        let rig = Rig::iwd();
+        for name in ["wifi_settings.json", "wifi_settings.json.last-good"] {
+            rig.scratch.write(&format!("settings/{name}"), "{broken");
+        }
+        let answer = choose(&rig.module(), &rig.op, PREFER).await;
+        assert_eq!(answer["ok"], false);
+        assert_eq!(answer["state"]["error"], "unexpected");
+        assert!(rig.env.diag.find("wifi_change_failed").is_some());
+
+        let rig = Rig::iwd();
+        let stop = rig.stop.clone();
+        let stops = Box::new(move |_: &mut fake::World| stop.request());
+        rig.world().before.push((" scan ", stops));
+        let module = rig.module();
+        let args = vec![json!("five_six_only"), json!(false)];
+        let stopped = module.call(rig.op.clone(), "wifi_set_band_policy", args);
+        assert_eq!(stopped.await.unwrap_err().name(), STOPPED);
+        assert!(rig.env.diag.find("wifi_change_failed").is_none());
+    });
+}
+
+#[test]
+fn a_lock_that_cannot_be_made_is_answered_with_its_reason() {
+    run(async {
+        let rig = Rig::iwd();
+        rig.scratch.write("run/wifi-optimizer-go2", "a file");
+        let answer = choose(&rig.module(), &rig.op, PREFER).await;
+        assert_eq!(answer["ok"], false);
+        assert_eq!(answer["state"]["error"], "band_policy_lock_failed");
+        assert_ne!(answer["state"]["detail"], "");
+        assert_eq!(rig.ran("try-restart"), 0);
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn a_stop_ends_the_wait_for_the_lock() {
+    run(async {
+        let rig = Rig::iwd();
+        let held = rig.net().lock(Duration::ZERO).unwrap();
+        rig.stop.request();
+        let module = rig.module();
+        let args = vec![json!(PREFER), json!(false)];
+        let stopped = module.call(rig.op.clone(), "wifi_set_band_policy", args);
+        assert_eq!(stopped.await.unwrap_err().name(), STOPPED);
+        drop(held);
+    });
 }

@@ -8,14 +8,21 @@ All notable changes to Legion Go 2 Companion, newest first.
 
 - **Plugin:** the license is GPL-3.0-or-later with additional terms instead of BSD 3-Clause; older versions keep theirs.
 - **Plugin:** the backend is a native program instead of Python. The functions, settings and the panel stay as they were.
+- **Desktop app:** a new look and icon with the same functions: one layout for every setting, choices in one bar, clearer
+  texts, and pages that stay tidy in a small window.
 
 ### 🐛 Fixed
 
 **Plugin**
 - It works again after Decky crashes or is killed, without restarting the console.
 - When its backend has stopped, the panel says at once to restart Decky instead of waiting 10 seconds.
+- Controllers that Steam stopped seeing after a wake because of a known InputPlumber bug come back by themselves.
+- A controller found while the installed plugins could not be checked no longer leaves its module shown as working
+  without having started; it starts after the next successful check.
 - A damaged settings file or a full disk stops only the module it belongs to, and turning the plugin off no longer waits
   for a running Wi-Fi change before the fan and the other modules are given back.
+- A module turned off while it starts stays off, and of several quick switches the last one counts.
+- Controller modules that a firmware update held up start after it instead of only looking turned on.
 
 **Fan Control**
 - If the full-screen curve editor cannot be shown, only its window closes; Steam stays on screen.
@@ -25,15 +32,19 @@ All notable changes to Legion Go 2 Companion, newest first.
 **TDP**
 - One CPU core that is off no longer disables CPU Boost and EPP, and Extras notices when the firmware lowers the boost
   limits.
+- Extras limits come back after Steam or another program changes the power mode, also when RyzenAdj cannot read them.
 - On the Go S saved limits are no longer lowered when the firmware allows less for a while.
 
 **WiFi**
 - Band settings work with network names that are not ASCII and with more than 32 saved networks, and undoing a change
   never drops a network that works.
+- When a network does not come back after a change was undone, the plugin tries again instead of calling it done, and
+  the Wi-Fi settings unlock by themselves once a network works.
 - The module turns on again also when the saved band policy does not apply any more.
 
 **Gyro**
 - It returns at once after a controller is detached and attached, and **System default** works without one.
+- It returns after the console was off, instead of reporting that the motion controls were changed outside Companion.
 
 **Button mapping**
 - It returns within seconds after a controller is attached again.
@@ -51,13 +62,22 @@ All notable changes to Legion Go 2 Companion, newest first.
 **Display**
 - Changing to another screen no longer shows the HDR fix and brightness of the one before.
 - When the HDR fix cannot be switched, the page says why.
+- Turning the module off after the plugin restarted in Desktop Mode asks you to finish in Gaming Mode when the HDR fix
+  could not be undone, instead of saying it was.
 
 **Controller firmware**
 - RGB, vibration, button mapping and gyro now also wait for a firmware update that Steam or Discover starts while the
   plugin runs, and a failed check or download says what went wrong.
+- Before the first check the status says **Not checked yet** instead of repeating the title, and its card in the desktop
+  app has its own icon instead of the one of Overview.
+
+**Device report**
+- It says when a module is off or the plugin's log could not be read.
+- It is saved to Desktop also when the system's record of that folder is damaged.
 
 **Desktop app**
 - An open window waits for the new version during an update instead of closing with unsaved changes.
+- Opening another page with an unsaved fan curve or Custom limits not applied first asks **Discard changes?**.
 - The full-screen fan curve editor asks about unsaved changes in its own window and says why a curve was not saved.
 - An error message goes away with **Try again** or on another page.
 - Overview no longer shows battery protection as off when its state is not known.

@@ -66,6 +66,19 @@ TestCase {
         const slider=findChild(range,"nativeSlider");compare(slider.value,5);
         range.to=30;tryCompare(slider,"value",15);
     }
+    function test_optionsFillTheBarInEvenRows() {
+        const names=["Silent","Balanced","Performance","Maximum","Custom"];
+        const bar=createTemporaryObject(bars,this,{choices:names.map(label=>({id:label,label:label}))});verify(bar!==null);
+        const rows=()=>{
+            const all=names.map(name=>findChild(bar,"option_"+name)),found={};
+            for(const item of all)found[item.y]=(found[item.y] || []).concat([item]);
+            for(const y in found)fuzzyCompare(found[y].reduce((sum,item)=>sum+item.width,0),bar.width,0.5);
+            return Object.values(found).map(row=>row.length).join();
+        };
+        bar.width=600;compare(rows(),"5");compare(bar.implicitHeight,48);
+        bar.width=340;compare(rows(),"3,2");compare(bar.implicitHeight,96);
+    }
+    Component { id:bars; UiOptions {} }
     function test_visibleOptionsPreserveIdsAndRespectDisabledState() {
         segments.commits=[];segments.enabled=true;
         const second=findChild(segments,"option_b");verify(second!==null);

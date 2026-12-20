@@ -8,20 +8,23 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
-use std::sync::mpsc;
+use std::process::Command;
+use std::sync::{Barrier, mpsc};
+use std::time::{Duration, Instant};
 
 use dk::{Error, Map, Value, json};
 use nix::sys::socket::{ControlMessage, MsgFlags, sendmsg};
 
 use super::bench::{Bench, until};
-use super::pure::{cases, same};
+use super::pure::{ModelPorts, cases, model, same};
 use crate::core::testing::env;
+use crate::fan::backup::independent_hard_max;
 use crate::fan::client::{accepted, recovered};
-use crate::fan::ec::{Ports, outcome_of};
-use crate::fan::guardian::check_awake;
+use crate::fan::ec::{Ec, Ports, outcome_of};
+use crate::fan::guardian::{check_awake, confirm_change, stop_release};
 use crate::fan::hw::{
-    Channel, Console, DevPort, Files, Host, Sensors, ec_port_claims, last_session, own_fan,
-    remember_firmware, validated_firmware,
+    Channel, Console, DevPort, Files, Host, Sensors, check_owners, ec_port_claims, fan_unowned,
+    foreign_writers, last_session, own_fan, remember_firmware, validated_firmware,
 };
 use crate::fan::sleep::{Login, SleepGuard};
 
@@ -123,12 +126,96 @@ fn the_processes_run_this_very_program() {
     assert!(command.get_args().eq(["fan-backup", "3"]));
 }
 
+/// Nothing is opened before that.
+#[test]
+fn the_processes_need_what_only_the_plugin_passes_on() {
+    for args in [vec![], vec!["x".to_owned()]] {
+        assert_eq!(crate::fan::guardian(&args), 2);
+        assert_eq!(crate::fan::backup(&args), 2);
+    }
+}
+
+#[test]
+fn everyone_with_the_ports_open_is_found() {
+    let bench = Bench::new();
+    let root = bench.root();
+    std::fs::create_dir(bench.path("proc/300")).unwrap(); // ended while it was looked at
+    check_owners(&root).unwrap();
+    assert_eq!(foreign_writers(&root), ""); // nobody to name
+    bench.holder(301, "one", "");
+    bench.holder(302, "two", "");
+    let text = foreign_writers(&root);
+    let (one, two) = ("one (pid 301)", "two (pid 302)");
+    let either = [(one, two), (two, one)];
+    let either = either.map(|(a, b)| format!(" {a}, {b} have the fan controller open."));
+    assert!(either.contains(&text), "{text}");
+    // what cannot be read may be the one that has them
+    for pid in [301, 302] {
+        std::fs::remove_dir_all(bench.path(&format!("proc/{pid}/fd"))).unwrap();
+    }
+    check_owners(&root).unwrap();
+    bench.scratch.write("proc/301/fd/7", "no link");
+    assert!(check_owners(&root).is_err());
+    std::fs::remove_dir_all(bench.path("proc/301/fd")).unwrap();
+    bench.scratch.write("proc/301/fd", "no folder");
+    assert!(check_owners(&root).is_err());
+}
+
+/// Nobody is named after a look that took longer than half a second: a process held it up.
+#[test]
+fn a_look_that_takes_too_long_is_given_up() {
+    let bench = Bench::new();
+    bench.holder(301, "one", "");
+    let line = bench.path("proc/301/cmdline");
+    std::fs::remove_file(&line).unwrap();
+    nix::unistd::mkfifo(&line, nix::sys::stat::Mode::from_bits_truncate(0o600)).unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            // open once it is being read, which then waits for the end
+            let _held = std::fs::OpenOptions::new().write(true).open(&line).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(600));
+        });
+        assert_eq!(foreign_writers(&bench.root()), "");
+    });
+}
+
+/// Programs open and close files all the time: one that is gone when its turn comes stops no session.
+#[test]
+fn a_file_closed_while_they_are_looked_at_is_no_error() {
+    let bench = Bench::new();
+    let root = bench.root();
+    let folder = bench.path("proc/300/fd");
+    std::fs::create_dir_all(&folder).unwrap();
+    let all: Vec<_> = (0..300).map(|n| folder.join(n.to_string())).collect();
+    for _ in 0..20 {
+        for file in &all {
+            symlink("socket:[1]", file).unwrap();
+        }
+        let together = Barrier::new(2);
+        let looked = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                together.wait();
+                for file in all.iter().rev() {
+                    std::fs::remove_file(file).unwrap();
+                }
+            });
+            together.wait();
+            check_owners(&root)
+        });
+        if let Err(error) = looked {
+            assert_eq!(error.name(), "Retry", "{error}"); // too slow a machine
+        }
+    }
+}
+
 #[test]
 fn the_owners_lock_is_ours_alone() {
     let bench = Bench::new();
     let root = bench.root();
     let folder = bench.run("");
+    assert!(fan_unowned(&root)); // there is no lock yet
     let held = own_fan(&root).unwrap();
+    assert!(!fan_unowned(&root));
     let busy = "Another Fan Control instance still owns EC recovery.";
     fails(own_fan(&root), "Retry", busy);
     drop(held);
@@ -145,6 +232,11 @@ fn the_owners_lock_is_ours_alone() {
     std::fs::remove_file(bench.run("owner.lock")).unwrap();
     symlink(bench.path("other"), bench.run("owner.lock")).unwrap();
     assert!(own_fan(&root).is_err());
+    assert!(!fan_unowned(&root)); // not surely
+    std::fs::remove_file(bench.run("owner.lock")).unwrap();
+    let private = nix::sys::stat::Mode::S_IRWXU;
+    nix::unistd::mkfifo(&bench.run("owner.lock"), private).unwrap();
+    fails(own_fan(&root), "RuntimeError", "Unsafe fan ownership file.");
     std::fs::remove_dir_all(&folder).unwrap();
     std::fs::create_dir(bench.path("elsewhere")).unwrap();
     symlink(
@@ -157,6 +249,135 @@ fn the_owners_lock_is_ours_alone() {
         "RuntimeError",
         "Unsafe fan runtime directory.",
     );
+}
+
+#[test]
+fn something_else_in_the_place_of_the_runtime_folder_is_refused() {
+    let bench = Bench::new();
+    let (root, run) = (bench.root(), bench.path("run"));
+    let folder = run.join("legiongo2companion-fan");
+    let mode = |path: &Path, mode| {
+        std::fs::set_permissions(path, PermissionsExt::from_mode(mode)).unwrap();
+    };
+    std::fs::write(&folder, "").unwrap();
+    mode(&folder, 0o700);
+    let text = "Unsafe fan runtime directory.";
+    fails(own_fan(&root), "RuntimeError", text);
+    std::fs::remove_file(&folder).unwrap();
+    if !nix::unistd::geteuid().is_root() {
+        mode(&run, 0o500);
+        let error = own_fan(&root).unwrap_err();
+        mode(&run, 0o700);
+        assert_eq!(error.name(), "PermissionError"); // why there is none, not that there is none
+    }
+}
+
+#[test]
+#[ignore = "needs root, to give files away"]
+fn owners_files_of_someone_else_are_not_trusted() {
+    let bench = Bench::new();
+    let (root, diag) = (bench.root(), env(&bench.scratch).diag);
+    let give = |path: &Path, uid| std::os::unix::fs::chown(path, Some(uid), None).unwrap();
+    // a forged record would skip the self-test
+    remember_firmware(&root, &diag, &("RRCN17WW".into(), "1.17".into()));
+    let file = bench.path(FIRMWARE);
+    for path in [&*file, file.parent().unwrap()] {
+        assert_eq!(validated_firmware(&root).len(), 2);
+        give(path, 1000);
+        assert_eq!(validated_firmware(&root).len(), 1);
+        give(path, 0);
+    }
+    drop(own_fan(&root).unwrap());
+    for name in ["owner.lock", ""] {
+        give(&bench.run(name), 1000);
+        assert_eq!(own_fan(&root).unwrap_err().name(), "RuntimeError");
+        give(&bench.run(name), 0);
+    }
+    own_fan(&root).unwrap();
+}
+
+#[test]
+fn the_backup_sets_full_speed_only_over_the_speed_of_a_running_session() {
+    let bench = Bench::new();
+    let diag = env(&bench.scratch).diag;
+    let _held = own_fan(&bench.root()).unwrap();
+    let files = Files::create(&bench.root()).unwrap();
+    let model = model(1800);
+    let mut ec = Ec::new(Box::new(ModelPorts(model.clone())), &diag, None);
+    let mut hard_max = |temperature| independent_hard_max(&mut ec, &files, temperature);
+    let speed = || {
+        let memory = &model.lock().unwrap().memory;
+        u16::from_le_bytes([memory[&0xC6C8], memory[&0xC6C9]])
+    };
+    files
+        .write("owned-target.json", json!({"rpm": 1800}))
+        .unwrap();
+    hard_max(100.0).unwrap(); // the fan is with the firmware
+    files.mark("armed").unwrap();
+    hard_max(99.9).unwrap();
+    files.mark("stop").unwrap();
+    hard_max(100.0).unwrap(); // the release has begun: no target any more, and no fault
+    assert_eq!((speed(), files.has("hard-max")), (1800, false));
+    files.unmark("stop").unwrap();
+    hard_max(100.0).unwrap();
+    assert_eq!((speed(), files.has("hard-max")), (4800, true));
+    assert_eq!(files.owned_target(), Ok(4800));
+    model.lock().unwrap().memory.insert(0xC6C9, 0x09);
+    let text = "Fan ownership changed before independent hard maximum.";
+    fails(hard_max(100.0), "RuntimeError", text);
+    assert_eq!(speed(), 0x09C0);
+}
+
+/// What was read first, what is read now, and how it counts when 1800 is expected.
+#[test]
+fn only_two_zeros_mean_that_the_firmware_took_the_fan_back() {
+    let bench = Bench::new();
+    let (root, diag) = (bench.root(), env(&bench.scratch).diag);
+    for (first, now, name) in [
+        (0, 1800, None),
+        (2400, 1800, None),
+        (0, 0, Some("Retry")),
+        (2400, 0, Some("RuntimeError")),
+        (0, 2400, Some("RuntimeError")),
+    ] {
+        let mut ec = Ec::new(Box::new(ModelPorts(model(now))), &diag, None);
+        let seen = ec.transaction(|ec| confirm_change(ec, &mut None, first, 1800, &root, &diag));
+        match name {
+            None => assert_eq!(seen.unwrap().override_, 1800),
+            Some(name) => assert_eq!(seen.unwrap_err().name(), name, "{first} {now}"),
+        }
+    }
+    assert!(diag.find("override_misread").is_some());
+}
+
+#[test]
+fn a_release_that_never_works_says_why_once() {
+    let bench = Bench::new();
+    let diag = env(&bench.scratch).diag;
+    let _held = own_fan(&bench.root()).unwrap();
+    let files = Files::create(&bench.root()).unwrap();
+    files.mark("armed").unwrap();
+    bench.poke_override(1800);
+    bench.mark("release-fails", "1000");
+    let mut ec = Ec::new(bench.host().ports().unwrap(), &diag, None);
+    let released = stop_release(&mut ec, &files, "why", "pause", true);
+    let text = "EC recovery is pending: Transient EC error";
+    fails(released, "RuntimeError", text);
+    assert!(files.has("stop"));
+}
+
+#[test]
+fn a_marker_is_there_until_it_is_taken_away() {
+    let bench = Bench::new();
+    let _held = own_fan(&bench.root()).unwrap();
+    let files = Files::create(&bench.root()).unwrap();
+    files.unmark("armed").unwrap(); // none is fine
+    files.mark("armed").unwrap();
+    assert!(files.has("armed"));
+    files.unmark("armed").unwrap();
+    assert!(!files.has("armed"));
+    std::fs::create_dir(bench.run(&files.session).join("armed")).unwrap();
+    assert!(files.unmark("armed").is_err());
 }
 
 #[test]
@@ -179,6 +400,13 @@ fn the_first_cause_of_a_fault_stays() {
     next.record_fault("another session", "tach", "fault", Map::new());
     let record = bench.json("last-fault.json");
     assert_eq!(record["reason"], "another session");
+    // a file of 8 KiB is none of ours
+    for (size, reason) in [(8191, "another session"), (8192, "new")] {
+        let text = std::fs::read_to_string(bench.run("last-fault.json")).unwrap();
+        std::fs::write(bench.run("last-fault.json"), format!("{text:size$}")).unwrap();
+        next.record_fault("new", "tach", "fault", Map::new());
+        assert_eq!(bench.json("last-fault.json")["reason"], reason);
+    }
     assert!(last_session(&bench.root()).is_empty());
     std::fs::write(bench.run("last.json"), "[]").unwrap();
     assert!(last_session(&bench.root()).is_empty());
@@ -207,6 +435,12 @@ fn only_our_own_file_skips_the_self_test() {
         std::fs::write(&file, bad).unwrap();
         assert_eq!(known(), std::slice::from_ref(&shipped));
     }
+    // valid, but with more behind it than a file of ours can have
+    let text = String::from_utf8(good.clone()).unwrap();
+    for (size, pairs) in [(8192, 2), (8193, 1)] {
+        std::fs::write(&file, format!("{text:size$}")).unwrap();
+        assert_eq!(known().len(), pairs);
+    }
     let folder = file.parent().unwrap();
     let mode = |mode| std::fs::set_permissions(folder, PermissionsExt::from_mode(mode)).unwrap();
     std::fs::write(&file, &good).unwrap();
@@ -230,6 +464,45 @@ fn a_sleep_shows_as_a_gap_between_two_clocks() {
     *before.as_mut().unwrap() -= 1.0;
     let text = "Suspend/resume detected; firmware automatic restored.";
     fails(check_awake(&mut before), "Pause", text);
+    // it is the difference between them, 0 on a console that has never slept
+    let clock = |id| std::time::Duration::from(nix::time::clock_gettime(id).unwrap());
+    let boot = clock(nix::time::ClockId::CLOCK_BOOTTIME);
+    let apart = (boot - clock(nix::time::ClockId::CLOCK_MONOTONIC).min(boot)).as_secs_f64();
+    let seen = (0..20).any(|_| {
+        let mut gap = None;
+        check_awake(&mut gap).unwrap();
+        (gap.unwrap() - apart).abs() < 0.25 // unless this program had to wait between the two
+    });
+    assert!(seen);
+}
+
+/// Only a sleep during the session counts.
+#[test]
+fn a_console_that_slept_before_is_awake() {
+    // a time namespace whose clocks are as far apart as after a sleep
+    let slept = |program: &Path, args: &[&str]| {
+        let mut command = Command::new("unshare");
+        command.args(["--user", "--map-root-user", "--time", "--boottime", "1000"]);
+        command.arg(program).args(args).output()
+    };
+    if !slept(Path::new("true"), &[]).is_ok_and(|done| done.status.success()) {
+        eprintln!("skipped: no time namespaces here");
+        return;
+    }
+    let test = "fan::tests::system::awake_after_a_sleep";
+    let program = std::env::current_exe().unwrap();
+    let done = slept(&program, &["--exact", test, "--ignored"]).unwrap();
+    let text = String::from_utf8_lossy(&done.stdout);
+    assert!(done.status.success() && text.contains("1 passed"), "{text}");
+}
+
+#[test]
+#[ignore = "started by the test above"]
+fn awake_after_a_sleep() {
+    let mut before = None;
+    check_awake(&mut before).unwrap();
+    assert!(before > Some(900.0), "{before:?}");
+    check_awake(&mut before).unwrap();
 }
 
 // ---- the sensors
@@ -498,6 +771,12 @@ fn serve(
                 bus.write_all(&owner_changed(":1.99"))?; // a signal for someone else
             }
             "GetNameOwner" => {
+                let mut late = vec![];
+                text(&mut late, ":1.6");
+                let fields = [(7, ":1.6"), (8, "s")];
+                bus.write_all(&message(2, &fields, serial + 100, 0, &late))?; // answers another call
+                let error = [(4, "org.example.Error"), (7, ":1.5"), (8, "s")];
+                bus.write_all(&message(3, &error, serial + 100, 0, &late))?; // and so does this
                 text(&mut words, if odd == Odd::NoOwner { "" } else { ":1.5" });
                 bus.write_all(&reply("s", &words))?;
             }
@@ -546,13 +825,21 @@ fn the_inhibitor_is_held_as_long_as_the_session() {
         "Get",
     ];
     assert_eq!(members, order);
+    // each call has a number of its own, never 0
+    let serials = asked.iter().map(|(_, data)| data[8..12].to_vec());
+    assert!(serials.eq((1..=6u32).map(|n| n.to_le_bytes().to_vec())));
     let mut arguments = vec![];
     let why = "Release custom fan override before sleep";
     for argument in ["sleep", "LegionGo2Companion", why, "delay"] {
         text(&mut arguments, argument);
     }
     assert!(asked[4].1.ends_with(&arguments));
-    login.check().unwrap();
+    // the guardian looks in every round: a quiet bus is not waited for
+    let began = Instant::now();
+    for _ in 0..20 {
+        login.check().unwrap();
+    }
+    assert!(began.elapsed() < Duration::from_secs(10));
     assert!(held(&bus.inhibitor));
     drop(login);
     assert!(!held(&bus.inhibitor));
@@ -588,6 +875,22 @@ fn no_protection_no_fan() {
         assert_eq!(error.name(), "PermissionError", "{error}");
     }
     assert!(Login::open(Path::new("/nowhere/bus")).is_err());
+}
+
+#[test]
+fn a_refusal_of_the_bus_keeps_its_cause() {
+    for (name, errno, outcome) in [
+        ("org.freedesktop.DBus.Error.ServiceUnknown", 113, "fault"),
+        ("org.freedesktop.DBus.Error.NameHasNoOwner", 6, "fault"),
+        ("org.freedesktop.DBus.Error.NoReply", 110, "retry"),
+        ("org.freedesktop.DBus.Error.Timeout", 110, "retry"),
+        ("org.freedesktop.DBus.Error.Failed", 5, "fault"),
+    ] {
+        let bus = FakeBus::new(Odd::Refuses("Inhibit", name));
+        let error = bus.open().err().unwrap();
+        let text = format!("[Errno {errno}] Fan suspend protection is unavailable.");
+        assert_eq!((error.message(), outcome_of(&error)), (&*text, outcome));
+    }
 }
 
 #[test]

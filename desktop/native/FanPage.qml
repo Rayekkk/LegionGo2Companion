@@ -41,7 +41,7 @@ ColumnLayout {
         if(settings.assign_tdp_presets) for(const name of fanState.presets || []) values.push({id:name,label:Fan.curveName(name)+" TDP"});
         return values;
     }
-    spacing:16
+    spacing:theme.gap
     function clone(points) { return (points || []).map(p=>[p[0],p[1]]); }
     function availableScope() { return scope==="global" || !!settings.assign_tdp_presets && (fanState.presets || []).includes(scope); }
     function load() {
@@ -51,9 +51,19 @@ ColumnLayout {
         revision=Number(settings.revision ?? -1);
     }
     function switchScope(value) {
-        if(dirty) { pendingScope=value; discardDialog.open(); } else { scope=value; load(); }
+        const go=()=>{ scope=value; load(); };
+        if(dirty)askDiscard("Discard unsaved changes?","Your changes to this curve haven't been applied.",false,go); else go();
     }
-    property string pendingScope:"global"
+    property var pendingAction:null
+    function askDiscard(title,text,danger,action) {
+        pendingAction=action; discardDialog.title=title; discardDialog.text=text; discardDialog.danger=danger; discardDialog.open();
+    }
+    // Leaving the page with a draft, with the texts of the Decky panel. False while another question is open.
+    function confirmLeave(action) {
+        if(discardDialog.visible)return false;
+        askDiscard("Discard changes?","Your unsaved curve changes are lost. The saved curves stay.",true,action);
+        return true;
+    }
     function scopeIndex() { return scopes.findIndex(s=>s.id===scope); }
     readonly property string draftNotice:!dirty?"":[
         Number(settings.revision)!==revision?"Settings changed in Decky or another window. Your draft is preserved; reload before saving.":"",
@@ -90,7 +100,14 @@ ColumnLayout {
         }
     }
     Timer { interval:500; repeat:true; running:panel.backend.windowActive; onTriggered:panel.tick=panel.backend.now() }
-    UiModuleNotice { Layout.fillWidth:true;status:moduleStatus;onManageRequested:panel.navigate("modules") }
+    // Like the other pages: a module that is off shows one card. An unsaved draft keeps the editor open.
+    readonly property bool editorShown:moduleStatus.state!=="disabled" || dirty
+    UiCard {
+        visible:!moduleStatus.ready; Layout.fillWidth:true; Layout.maximumWidth:panel.editorShown?Number.POSITIVE_INFINITY:theme.formWidth
+        title:"Fan curve"; icon:"fan"
+        trailing:UiBadge { text:moduleStatus.label; tone:["disabled","offline","loading","starting"].includes(moduleStatus.state)?"neutral":"amber" }
+        UiModuleNotice { Layout.fillWidth:true;status:moduleStatus;onManageRequested:panel.navigate("modules") }
+    }
     Label { textFormat:Text.PlainText; text:moduleStatus.ready && typeof backend.moduleError==="function"?backend.moduleError("fan"):"";visible:text.length>0;color:theme.warning;wrapMode:Text.WordWrap;Layout.fillWidth:true }
     readonly property bool betaShown:!!fanState.beta
     readonly property bool takeOverShown:Fan.canTakeOver(fanState)
@@ -99,18 +116,19 @@ ColumnLayout {
         Label { objectName:"fanBetaText"; textFormat:Text.PlainText; text:Modules.FAN_BETA_TEXT; color:theme.muted; wrapMode:Text.WordWrap; Layout.fillWidth:true }
     }
     UiCard {
-        Layout.fillWidth:true
+        visible:panel.editorShown; Layout.fillWidth:true
         RowLayout {
-            Layout.alignment:Qt.AlignHCenter; spacing:54
-            ColumnLayout { Label { textFormat:Text.PlainText; text:"APU temperature"; color:theme.muted; Layout.alignment:Qt.AlignHCenter }
-                Label { textFormat:Text.PlainText; text:panel.fresh && tick>=0?Number(readings.apu_temperature).toFixed(1)+"°C":"—"; color:theme.text; font.pixelSize:30; font.weight:Font.DemiBold; Layout.alignment:Qt.AlignHCenter }
-                Label { textFormat:Text.PlainText; text:"Temperature: the hotter of CPU and GPU."; color:theme.muted; font.pixelSize:theme.fontTiny; Layout.alignment:Qt.AlignHCenter } }
-            ColumnLayout { Label { textFormat:Text.PlainText; text:"Fan speed"; color:theme.muted; Layout.alignment:Qt.AlignHCenter }
-                Label { textFormat:Text.PlainText; text:panel.fresh && tick>=0?panel.speed(readings.rpm):"—"; color:theme.text; font.pixelSize:30; font.weight:Font.DemiBold; Layout.alignment:Qt.AlignHCenter } }
+            Layout.fillWidth:true; spacing:14
+            UiMetric { Layout.fillWidth:true; Layout.preferredWidth:1; label:"APU temperature"; value:panel.fresh && tick>=0?Number(readings.apu_temperature).toFixed(1)+" °C":"—"; note:"Hotter of CPU and GPU" }
+            UiMetric { Layout.fillWidth:true; Layout.preferredWidth:1; label:"Fan speed"; value:panel.fresh && tick>=0?panel.speed(readings.rpm):"—" }
+            ColumnLayout {
+                Layout.fillWidth:true; Layout.preferredWidth:1; Layout.alignment:Qt.AlignTop; spacing:4
+                Label { textFormat:Text.PlainText; text:"Status"; color:theme.muted; font.pixelSize:theme.fontSmall }
+                Label { objectName:"fanStatus"; textFormat:Text.PlainText; text:moduleStatus.ready && tick>=0 && backend.age("fan_get_state")<5?panel.status.headline:"Reading fan…"; color:theme.text; font.pixelSize:18; font.weight:Font.DemiBold; wrapMode:Text.WordWrap; Layout.fillWidth:true; Layout.topMargin:6 }
+            }
         }
-        Label { objectName:"fanStatus"; textFormat:Text.PlainText; Layout.alignment:Qt.AlignHCenter; text:moduleStatus.ready && tick>=0 && backend.age("fan_get_state")<5?panel.status.headline:"Reading fan…"; color:theme.text; font.pixelSize:theme.font; font.weight:Font.DemiBold; wrapMode:Text.WordWrap; Layout.fillWidth:true; horizontalAlignment:Text.AlignHCenter }
         UiField {
-            Layout.fillWidth:true; label:"Enable Fan Control"; kind:"toggle"; value:settings.enabled
+            Layout.fillWidth:true; divided:true; label:"Enable Fan Control"; kind:"toggle"; value:settings.enabled
             // Ownership blocks only turning ON; resuming or stale readings must never block turning OFF.
             // Turning on waits for a saved curve; nothing ever blocks turning off.
             enabled:settings.enabled?backend.connected && !backend.busy:panel.editable && !fanState.ownership?.blocked && !panel.dirty && !fanState.needs_curve_review
@@ -122,14 +140,19 @@ ColumnLayout {
             enabled:panel.editable && !panel.dirty && !fanState.needs_curve_review; onClicked:panel.switchControl(true,true) }
         Label { textFormat:Text.PlainText; text:Fan.TAKE_OVER_NOTE; visible:panel.takeOverShown; color:theme.muted
             font.pixelSize:theme.fontTiny; wrapMode:Text.WordWrap; Layout.fillWidth:true }
+        UiField { Layout.fillWidth:true; divided:true; label:"Assign curves to TDP presets"; kind:"toggle"; value:settings.assign_tdp_presets; enabled:panel.editable && !panel.dirty && !fanState.needs_curve_review
+            note:"Each Companion TDP preset can have its own curve (not Steam's Performance setting). Others use the global curve."
+            onEdited:function(value) { backend.mutate("fan_save_assignment_mode",[value,Number(settings.revision)]); } }
     }
     UiCard {
-        Layout.fillWidth:true
+        visible:panel.editorShown; Layout.fillWidth:true
         GridLayout {
             id:curveToolbar
-            Layout.fillWidth:true; columns:panel.width<780?2:3; columnSpacing:12; rowSpacing:12
+            // A narrow window moves the starting curves to their own row.
+            readonly property bool narrow:panel.width<780
+            Layout.fillWidth:true; columnSpacing:12; rowSpacing:12
             ColumnLayout {
-                Layout.fillWidth:true; Layout.minimumWidth:0; spacing:6
+                Layout.row:0; Layout.column:0; Layout.fillWidth:true; Layout.minimumWidth:0; spacing:6
                 Label { textFormat:Text.PlainText; text:"Curve"; color:theme.muted; font.pixelSize:theme.fontSmall }
                 UiComboBox { objectName:"fanScope"; Layout.fillWidth:true; Layout.minimumWidth:0; model:panel.scopes; textRole:"label"; valueRole:"id"; currentIndex:panel.scopeIndex()
                     // The list keeps naming the curve being edited while the discard question is open or was refused.
@@ -137,6 +160,7 @@ ColumnLayout {
                     enabled:panel.editable; Accessible.name:"Curve" }
             }
             ColumnLayout {
+                Layout.row:curveToolbar.narrow?1:0; Layout.column:curveToolbar.narrow?0:1; Layout.columnSpan:curveToolbar.narrow?2:1
                 Layout.fillWidth:true; Layout.minimumWidth:0; spacing:6
                 Label { textFormat:Text.PlainText; text:"Starting curve"; color:theme.muted; font.pixelSize:theme.fontSmall }
                 Flow {
@@ -151,10 +175,10 @@ ColumnLayout {
                     }
                 }
             }
-            UiButton { text:"Full screen curve editor"; Layout.alignment:Qt.AlignRight|Qt.AlignBottom; Layout.columnSpan:curveToolbar.columns===2?2:1; onClicked:fullscreen.showFullScreen(); enabled:moduleStatus.ready && panel.draft.length===8 }
+            UiButton { text:"Full screen editor"; Layout.row:0; Layout.column:curveToolbar.narrow?1:2; Layout.alignment:Qt.AlignRight|Qt.AlignBottom; onClicked:fullscreen.showFullScreen(); enabled:moduleStatus.ready && panel.draft.length===8 }
         }
         CurveGraph {
-            id:graph; Layout.fillWidth:true; Layout.preferredHeight:330
+            id:graph; Layout.fillWidth:true; Layout.preferredHeight:290
             curve:panel.draft; maximum:Number(limits.max_rpm || 4800); minimumRunning:Number(limits.min_rpm || 1500); lastMinimum:Number(limits.last_min_rpm || 2000)
             speedStep:panel.speedStep; unit:panel.unit; writable:panel.editable
             liveValid:panel.fresh && tick>=0; liveTemperature:Number(readings.apu_temperature || 0); liveRpm:Number(readings.rpm || 0)
@@ -162,8 +186,9 @@ ColumnLayout {
         }
         RowLayout {
             Layout.fillWidth:true; spacing:16
-            Label { textFormat:Text.PlainText; text:"Speed unit"; color:theme.muted }
-            UiOptions { objectName:"fanUnits"; Layout.fillWidth:true; choices:[{id:"rpm",label:"RPM"},{id:"percent",label:"Percent"}]; value:panel.unit; enabled:panel.editable; onSelected:function(value){panel.changeUnit(value);} Accessible.name:"Speed unit" }
+            Label { textFormat:Text.PlainText; text:"0 stops the fan. Running range: "+panel.speed(limits.min_rpm || 1500)+" to "+panel.speed(limits.max_rpm || 4800)+"."; color:theme.muted; font.pixelSize:theme.fontSmall; wrapMode:Text.WordWrap; Layout.fillWidth:true }
+            Label { textFormat:Text.PlainText; text:"Speed unit"; color:theme.muted; font.pixelSize:theme.fontSmall }
+            UiOptions { objectName:"fanUnits"; choices:[{id:"rpm",label:"RPM"},{id:"percent",label:"Percent"}]; value:panel.unit; enabled:panel.editable; onSelected:function(value){panel.changeUnit(value);} Accessible.name:"Speed unit" }
         }
         Label { textFormat:Text.PlainText; visible:text.length>0; text:panel.draftNotice; color:theme.warning; wrapMode:Text.WordWrap; Layout.fillWidth:true }
         Flow {
@@ -176,17 +201,9 @@ ColumnLayout {
             UiButton { objectName:"fanUseGlobal"; text:"Use global curve for "+Fan.curveName(panel.scope); visible:panel.hasOwnCurve; enabled:panel.editable && !panel.dirty; onClicked:backend.mutate("fan_save_curve",[panel.scope,null,Number(settings.revision)]) }
             Label { textFormat:Text.PlainText; visible:panel.dirty; text:"Unsaved changes"; color:theme.warning; height:theme.target; verticalAlignment:Text.AlignVCenter; font.pixelSize:theme.fontSmall }
         }
-        Label { textFormat:Text.PlainText; text:"0 stops the fan. Running range: "+panel.speed(limits.min_rpm || 1500)+" to "+panel.speed(limits.max_rpm || 4800)+"."; color:theme.muted; font.pixelSize:theme.fontSmall; wrapMode:Text.WordWrap; Layout.fillWidth:true }
     }
-    UiCard {
-        Layout.fillWidth:true; title:"Settings"; icon:"settings"
-        UiField { Layout.fillWidth:true; label:"Assign curves to TDP presets"; kind:"toggle"; value:settings.assign_tdp_presets; enabled:panel.editable && !panel.dirty && !fanState.needs_curve_review
-            note:"Each Companion TDP preset can have its own curve (not Steam's Performance setting). Others use the global curve."
-            onEdited:function(value) { backend.mutate("fan_save_assignment_mode",[value,Number(settings.revision)]); } }
-    }
-    UiConfirm { id:discardDialog; objectName:"fanDiscardDialog"; parent:fullscreen.visible?fullscreen.contentItem:panel
-        title:"Discard unsaved changes?"; text:"Your changes to this curve haven't been applied."; okText:"Discard"
-        onAccepted: { panel.dirty=false; panel.scope=panel.pendingScope; panel.load(); } }
+    UiConfirm { id:discardDialog; objectName:"fanDiscardDialog"; parent:fullscreen.visible?fullscreen.contentItem:panel; okText:"Discard"
+        onAccepted: { panel.dirty=false; panel.pendingAction(); } }
     ApplicationWindow {
         objectName:"fanFullscreen"
         id:fullscreen; title:"Fan curve editor"; width:1120; height:780; minimumWidth:800; minimumHeight:600; color:theme.background

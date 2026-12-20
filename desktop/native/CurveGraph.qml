@@ -51,7 +51,7 @@ FocusScope {
         else if (event.key===Qt.Key_Up) { nudge(0,1); event.accepted=true; }
         else if (event.key===Qt.Key_Down) { nudge(0,-1); event.accepted=true; }
     }
-    Rectangle { anchors.fill:parent; radius:14; color:theme.sidebar; border.color:graph.activeFocus?theme.accentText:theme.border; border.width:graph.editing?2:1 }
+    Rectangle { anchors.fill:parent; radius:theme.radius; color:theme.background; border.color:graph.activeFocus?theme.accentText:theme.border; border.width:graph.editing?2:1 }
     Item { id:plot; x:70; y:26; width:parent.width-96; height:parent.height-98 }
     Rectangle { x:plot.x; y:graph.pointY(graph.minimumRunning); width:plot.width; height:plot.y+plot.height-y; color:theme.warning; opacity:0.035 }
     Repeater {
@@ -68,7 +68,7 @@ FocusScope {
         delegate:Item {
             required property int index
             x:plot.x+plot.width*index/10; y:plot.y; height:plot.height
-            Rectangle { height:parent.height; width:1; color:theme.input }
+            Rectangle { height:parent.height; width:1; color:theme.divider; opacity:0.5 }
             Label { textFormat:Text.PlainText; x:-18; y:plot.height+12; width:36; horizontalAlignment:Text.AlignHCenter; color:theme.muted; font.pixelSize:13; text:(index*10)+"°" }
         }
     }
@@ -76,7 +76,12 @@ FocusScope {
         anchors.fill:parent
         preferredRendererType:Shape.CurveRenderer
         ShapePath {
-            strokeColor:theme.accentHover; strokeWidth:3; fillColor:"transparent"
+            strokeColor:"transparent"; fillColor:theme.tint(theme.brand,0.14)
+            PathPolyline { path:graph.curve.length?[Qt.point(graph.pointX(graph.curve[0][0]),plot.y+plot.height)].concat(graph.curve.map(p=>Qt.point(graph.pointX(p[0]),graph.pointY(p[1]))),
+                Qt.point(graph.pointX(graph.curve[graph.curve.length-1][0]),plot.y+plot.height)):[] }
+        }
+        ShapePath {
+            strokeColor:theme.brand; strokeWidth:3; fillColor:"transparent"
             startX:graph.curve.length?graph.pointX(graph.curve[0][0]):plot.x
             startY:graph.curve.length?graph.pointY(graph.curve[0][1]):plot.y+plot.height
             PathPolyline { path:graph.curve.map(p=>Qt.point(graph.pointX(p[0]),graph.pointY(p[1]))) }
@@ -91,7 +96,7 @@ FocusScope {
             readonly property var modelData:graph.curve[index]
             width:index===graph.selected?22:16; height:width; radius:width/2
             x:graph.pointX(modelData[0])-width/2; y:graph.pointY(modelData[1])-height/2
-            color:index===graph.selected?theme.text:theme.accentText; border.width:2; border.color:theme.sidebar
+            color:index===graph.selected?theme.text:theme.accentText; border.width:2; border.color:theme.background
             MouseArea {
                 objectName:"curvePointHit"
                 // A finger needs at least 48x48 px whatever the drawn dot size.
@@ -106,8 +111,13 @@ FocusScope {
         }
     }
     Rectangle {
-        visible:graph.liveValid; width:14; height:14; radius:7; color:theme.success; border.color:theme.sidebar; border.width:2
+        visible:graph.liveValid; width:14; height:14; radius:7; color:theme.success; border.color:theme.background; border.width:2
         x:graph.pointX(graph.liveTemperature)-7; y:graph.pointY(graph.liveRpm)-7
+    }
+    Row {
+        visible:graph.liveValid; spacing:8; x:plot.x; anchors { bottom:parent.bottom; bottomMargin:12 }
+        Rectangle { width:10; height:10; radius:5; color:theme.success; anchors.verticalCenter:parent.verticalCenter }
+        Label { textFormat:Text.PlainText; text:"Now"; color:theme.muted; font.pixelSize:14 }
     }
     Label { textFormat:Text.PlainText;
         anchors { left:parent.left; right:parent.right; bottom:parent.bottom; margins:12 }

@@ -7,6 +7,8 @@
 use super::*;
 
 pub const NODE: &str = "hidraw://hidraw0";
+/// InputPlumber's only controller.
+const COMPOSITE: &str = "/org/shadowblip/InputPlumber/CompositeDevice0";
 pub const OTHER_IMU: &str = "iio://iio:device0";
 pub const USB: &str = "/sys/devices/pci0000:00/0000:00:08.1/usb3/3-1/3-1:1.2";
 pub const FOREIGN: &str = "Gamepad:Button:South";
@@ -33,8 +35,11 @@ pub struct Hardware {
 pub struct State {
     pub hw: Hardware,
     pub physical: Option<HidRecord>,
+    pub virtual_pad: Option<HidRecord>,
     /// Another motion sensor InputPlumber reads.
     pub other_imu: bool,
+    /// What InputPlumber cannot give of our motion sensor.
+    pub lacks: Option<&'static str>,
     /// InputPlumber does not answer.
     pub down: bool,
     /// It answers, and does not do what it is told.
@@ -54,6 +59,10 @@ pub struct State {
     pub settings: PathBuf,
     pub battery: u8,
     pub packets: VecDeque<Result<Vec<u8>, Error>>,
+    /// What a test of this node reads, in place of `packets`.
+    pub streams: BTreeMap<String, Box<dyn PacketReader>>,
+    /// The node that cannot be opened for a test.
+    pub shut: Option<&'static str>,
     /// Whether the files of the scratch folder are the pads.
     pub files: bool,
 }
@@ -109,7 +118,7 @@ impl ControllerHw for FakeHw {
         let s = self.lock();
         match s.files {
             true => RealHw.hid_inventory(root, console),
-            false => (s.physical.clone(), None),
+            false => (s.physical.clone(), s.virtual_pad.clone()),
         }
     }
 
@@ -119,8 +128,9 @@ impl ControllerHw for FakeHw {
             return Err(ctl_err("The name is not activatable"));
         }
         if args[0] == "tree" {
-            return Ok("/\n  /org/shadowblip/InputPlumber/CompositeDevice0\n".into());
+            return Ok(format!("/\n  {COMPOSITE}\n"));
         }
+        assert_eq!(args[2], COMPOSITE);
         assert_eq!(
             (args[0], args[4], args[5]),
             ("set-property", "FilteredEvents", "a{sas}")
@@ -155,10 +165,14 @@ impl ControllerHw for FakeHw {
         if s.down {
             return Err(ctl_err("The name is not activatable"));
         }
+        if ["FilteredEvents", "GetAll"].contains(&args[4]) && args[2] != COMPOSITE {
+            return Err(ctl_err("No such interface"));
+        }
         Ok(match args[4] {
             "FilteredEvents" => json!(s.hw.filters),
             "GetAll" => {
-                let mut filterable = json!({ NODE: IMU_KEYS });
+                let keys = IMU_KEYS.into_iter().filter(|key| s.lacks != Some(*key));
+                let mut filterable = json!({ NODE: keys.collect::<Vec<_>>() });
                 if s.other_imu {
                     filterable[OTHER_IMU] = json!(["Gyroscope:Center"]);
                 }
@@ -257,9 +271,13 @@ impl ControllerHw for FakeHw {
         &self,
         _root: &Root,
         _console: Console,
-        _record: &HidRecord,
+        record: &HidRecord,
     ) -> Result<Box<dyn PacketReader>, Error> {
-        Ok(Box::new(FakeReader(self.0.clone())))
+        if self.lock().shut == Some(record.path.as_str()) {
+            return Err(ctl_err("Permission denied"));
+        }
+        let stream = self.lock().streams.remove(&record.path);
+        Ok(stream.unwrap_or_else(|| Box::new(FakeReader(self.0.clone()))))
     }
 }
 
@@ -297,7 +315,9 @@ impl Rig {
                 devnum: "240:0".into(),
                 identity: USB.into(),
             }),
+            virtual_pad: None,
             other_imu: false,
+            lacks: None,
             down: false,
             stubborn: false,
             mute: false,
@@ -310,6 +330,8 @@ impl Rig {
             settings: env.settings.join("controller_settings.json"),
             battery: 85,
             packets: VecDeque::new(),
+            streams: BTreeMap::new(),
+            shut: None,
             files: false,
         }));
         let module = Rc::new(Controller::with_hw(Arc::new(FakeHw(state.clone()))));

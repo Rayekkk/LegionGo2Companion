@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 
+mod power;
+mod random;
+mod rings;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -59,10 +63,15 @@ struct FakeState {
     out_of_range_profile: bool,
     stale_reads_left: HashMap<String, (usize, String)>,
     ignore_write_attr: Option<String>,
+    /// The error of every read of these.
+    read_errors: HashMap<String, i32>,
+    /// The driver takes all but the last byte.
+    short_write: bool,
     dsdt: Option<Vec<u8>>,
     dev_mem_ok: bool,
     mmio_bytes: HashMap<u64, u8>,
     fail_power_write: bool,
+    power_reads: usize,
     power_write_calls: usize,
     /// The controller is away.
     gone: bool,
@@ -80,10 +89,13 @@ impl Default for FakeState {
             out_of_range_profile: false,
             stale_reads_left: HashMap::new(),
             ignore_write_attr: None,
+            read_errors: HashMap::new(),
+            short_write: false,
             dsdt: Some(make_dsdt(POWER_LED_GO2)),
             dev_mem_ok: true,
             mmio_bytes,
             fail_power_write: false,
+            power_reads: 0,
             power_write_calls: 0,
             gone: false,
             looks: 0,
@@ -130,6 +142,9 @@ impl RgbHw for FakeHw {
             if st.out_of_range_profile && matches!(attr.as_str(), "profile" | "effect" | "speed") {
                 return Err(Error::os(Some(EINVAL), "Invalid argument"));
             }
+            if let Some(errno) = st.read_errors.get(&attr) {
+                return Err(Error::os(Some(*errno), "Read failed"));
+            }
             if let Some((left, stale)) = st.stale_reads_left.get_mut(&attr)
                 && *left > 0
             {
@@ -147,7 +162,7 @@ impl RgbHw for FakeHw {
             .unwrap_or_default()
             .to_owned();
         let text = String::from_utf8_lossy(payload).trim().to_owned();
-        {
+        let payload = {
             let mut st = self.state.lock().unwrap();
             st.writes.push((attr.clone(), text.clone()));
             if st.ignore_write_attr.as_deref() == Some(attr.as_str()) {
@@ -156,7 +171,8 @@ impl RgbHw for FakeHw {
             if attr == "profile" && matches!(text.as_str(), "1" | "2" | "3") {
                 st.out_of_range_profile = false;
             }
-        }
+            &payload[..payload.len() - usize::from(st.short_write)]
+        };
         std::fs::write(path, payload)?;
         Ok(payload.len())
     }
@@ -186,13 +202,9 @@ impl RgbHw for FakeHw {
     }
 
     fn read_power_mmio(&self, _root: &Root, layout: PowerLedLayout) -> Result<u8, Error> {
-        Ok(*self
-            .state
-            .lock()
-            .unwrap()
-            .mmio_bytes
-            .get(&layout.address())
-            .unwrap_or(&0))
+        let mut st = self.state.lock().unwrap();
+        st.power_reads += 1;
+        Ok(*st.mmio_bytes.get(&layout.address()).unwrap_or(&0))
     }
 
     fn write_power_mmio(
@@ -461,6 +473,37 @@ fn enabling_control_takes_over_and_restore_returns_original() {
 }
 
 #[test]
+fn a_damaged_original_keeps_the_settings_and_writes_nothing() {
+    run(async {
+        let most = i64::MAX;
+        for (key, max_key, value) in [
+            ("brightness", "brightness_max", json!(most)),
+            ("rgb", "rgb_max", json!([most, most, most])),
+        ] {
+            let rig = Rig::go2();
+            let mut state = json!({
+                "configured": true, "control_enabled": true, "effect": "breathe", "hue": 12, "brightness": 37,
+                "original_rgb": {
+                    "profile": 1, "mode": "custom", "effect": "monocolor", "brightness": 80, "brightness_max": 100,
+                    "rgb": [128, 64, 32], "rgb_max": [255, 255, 255], "speed": 40, "enabled": true,
+                },
+            });
+            state["original_rgb"][key] = value.clone();
+            state["original_rgb"][max_key] = value;
+            let file = json!({ "state": state }).to_string();
+            rig._scratch.write("settings/rgb_settings.json", &file);
+
+            rig.module.withdraw(rig.op(Kind::Cleanup).0).await.unwrap();
+            assert!(rig.written().is_empty(), "{key}");
+            let settings = rig.call("rgb_get_status", vec![]).await["settings"].take();
+            assert_eq!(settings["effect"], json!("breathe"));
+            assert_eq!(settings["hue"], json!(12));
+            assert_eq!(settings["brightness"], json!(37));
+        }
+    });
+}
+
+#[test]
 fn enabling_control_with_out_of_range_profile_seeds_profile_3_and_succeeds() {
     run(async {
         let rig = Rig::go2();
@@ -603,23 +646,67 @@ fn stale_readback_succeeds_without_replaying_write_and_transient_dsdt_recovers()
     });
 }
 
+/// The rings as the kernel shows them: their HID device in `folder`, bound to `driver`.
+#[cfg(unix)]
+fn rings(
+    model: &str,
+    family: &str,
+    folder: &str,
+    hid: &str,
+    driver: &str,
+) -> Result<PathBuf, String> {
+    use std::os::unix::fs::symlink;
+    let scratch = Scratch::go2();
+    scratch.write("sys/class/dmi/id/product_name", model);
+    scratch.write("sys/class/dmi/id/product_family", family);
+    std::fs::create_dir_all(scratch.0.join("sys/devices")).unwrap();
+    let iface = rgb_interface(&scratch.root()).unwrap();
+    let link = scratch.0.join(iface.led_rel);
+    let hid = scratch.0.join(format!("{folder}/0003:{hid}.0001"));
+    let led = hid.join("leds").join(link.file_name().unwrap());
+    let driver = scratch.0.join("sys/bus/hid/drivers").join(driver);
+    for dir in [&led, &driver, link.parent().unwrap()] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    symlink(&driver, hid.join("driver")).unwrap();
+    symlink(&led, &link).unwrap();
+    let found = RealHw.resolve_led(&scratch.root(), &iface)?;
+    assert_eq!(found, std::fs::canonicalize(&led).unwrap());
+    Ok(found)
+}
+
 #[cfg(unix)]
 #[test]
 fn real_hw_resolves_led_symlink_hid_id_and_driver() {
-    let scratch = Scratch::go2();
-    let hid_dir = scratch.0.join("sys/devices/pci0000/0003:17EF:61EB.0001");
-    let led_real = hid_dir.join("leds/go:rgb:joystick_rings");
-    let drv_dir = scratch.0.join("sys/bus/hid/drivers/hid-lenovo-go");
-    std::fs::create_dir_all(&led_real).unwrap();
-    std::fs::create_dir_all(&drv_dir).unwrap();
-    std::os::unix::fs::symlink(&drv_dir, hid_dir.join("driver")).unwrap();
-    let class_link = scratch.0.join("sys/class/leds/go:rgb:joystick_rings");
-    std::fs::create_dir_all(class_link.parent().unwrap()).unwrap();
-    std::os::unix::fs::symlink(&led_real, &class_link).unwrap();
-
-    let iface = rgb_interface(&scratch.root()).unwrap();
-    let resolved = RealHw.resolve_led(&scratch.root(), &iface).unwrap();
-    assert_eq!(resolved, std::fs::canonicalize(&led_real).unwrap());
+    const USB: &str = "sys/devices/pci0000";
+    const GO: (&str, &[&str], &str) = (
+        "hid-lenovo-go",
+        &["17EF:61EB", "17EF:61EC", "17EF:61ED", "17EF:61EE"],
+        "17EF:61EF",
+    );
+    const GO_S: (&str, &[&str], &str) =
+        ("hid-lenovo-go-s", &["1A86:E310", "1A86:E311"], "1A86:E312");
+    let foreign = "The joystick-ring interface does not belong to the expected controller.";
+    for (model, family, (driver, ids, other)) in [
+        ("83N0", "Legion Go 8ASP2", GO),
+        ("83N1", "Legion Go 8AHP2", GO),
+        ("83E1", "", GO),
+        ("83L3", "", GO_S),
+        ("83N6", "", GO_S),
+    ] {
+        let found = |folder, hid, driver| rings(model, family, folder, hid, driver);
+        for hid in ids {
+            found(USB, hid, driver).unwrap();
+        }
+        let refused = |folder, hid, driver| found(folder, hid, driver).unwrap_err();
+        assert_eq!(refused(USB, other, driver), foreign, "{model}");
+        assert_eq!(refused("sys/fake", ids[0], driver), foreign, "{model}");
+        assert_eq!(
+            refused(USB, ids[0], "hid-generic"),
+            format!("The controller is bound to hid-generic, not {driver}."),
+            "{model}"
+        );
+    }
 }
 
 #[test]
@@ -634,14 +721,21 @@ fn resume_and_restore_round_trip() {
         assert_eq!(saved.get("power_led_managed"), Some(&json!(true)));
         assert_eq!(saved.get("power_led_enabled"), Some(&json!(false)));
 
+        let light = async || {
+            let status = rig.call("rgb_get_status", vec![]).await;
+            status["power_led"]["current"].clone()
+        };
+        assert_eq!(light().await, false);
         rig.module.withdraw(rig.op(Kind::Cleanup).0).await.unwrap();
         assert_eq!(rig.attr("profile"), "1");
+        assert_eq!(light().await, true);
 
         rig.module
             .restore(rig.op(Kind::Work).0, saved)
             .await
             .unwrap();
         assert_eq!(rig.attr("profile"), "3");
+        assert_eq!(light().await, false);
     });
 }
 
@@ -796,6 +890,8 @@ fn the_older_led_interface_works_and_an_unknown_one_is_refused() {
             ("max_brightness", "255", "100"),
             ("multi_index", "blue green red", "red green blue"),
             ("profile_range", "1-4", "1-3"),
+            ("enabled_index", "true", "true false"),
+            ("enabled_index", "false", "true false"),
             (
                 "effect_index",
                 "monocolor breathe",
@@ -918,6 +1014,9 @@ fn lost_settings_stop_the_start_and_touch_nothing() {
         assert!(rig.module.start(rig.op(Kind::Start).0).await.is_err());
         // Whether there is something to put back is not known: that is not "restored".
         assert!(rig.module.withdraw(rig.op(Kind::Cleanup).0).await.is_err());
+        // No pause of the controllers, which would pass by itself.
+        rig.drift_for(120).await;
+        assert!(rig.env.diag.find("drift_verification_failed").is_some());
         assert!(rig.written().is_empty());
         assert_eq!(rig.hw.lock().unwrap().power_write_calls, 0);
         for file in &files {
@@ -936,7 +1035,9 @@ mod real_files {
         for layout in [POWER_LED_GO2, POWER_LED_GOS, POWER_LED_GO1] {
             let scratch = Scratch::go2();
             let root = scratch.root();
+            assert!(!RealHw.dev_mem_ready(&root));
             scratch.write(DEV_MEM_REL, "");
+            assert!(RealHw.dev_mem_ready(&root));
             let memory = std::fs::OpenOptions::new()
                 .write(true)
                 .read(true)
@@ -976,7 +1077,9 @@ mod real_files {
         with_power_lock(&root, || Ok(())).unwrap();
         let held = std::fs::File::open(&lock).unwrap();
         let held = nix::fcntl::Flock::lock(held, nix::fcntl::FlockArg::LockExclusive).unwrap();
+        let asked = std::time::Instant::now();
         assert_eq!(refused().name(), "TimeoutError");
+        assert!(asked.elapsed() >= POWER_LOCK_WAIT, "it gave up at once");
         drop(held);
         with_power_lock(&root, || Ok(())).unwrap();
 
@@ -987,9 +1090,15 @@ mod real_files {
         nix::unistd::mkfifo(&lock, nix::sys::stat::Mode::from_bits_truncate(0o600)).unwrap();
         assert_eq!(refused().name(), "ValueError");
         std::fs::remove_file(&lock).unwrap();
+        // A file only its owner can open would pass as the lock, were it not under another name too.
         scratch.write("victim", "keep");
-        symlink(scratch.0.join("victim"), &lock).unwrap();
+        let victim = scratch.0.join("victim");
+        std::fs::set_permissions(&victim, std::fs::Permissions::from_mode(0o600)).unwrap();
+        symlink(&victim, &lock).unwrap();
         refused();
+        std::fs::remove_file(&lock).unwrap();
+        std::fs::hard_link(&victim, &lock).unwrap();
+        assert_eq!(refused().name(), "ValueError");
         assert_eq!(scratch.read("victim"), "keep");
     }
 }

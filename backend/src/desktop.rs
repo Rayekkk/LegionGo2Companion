@@ -2,7 +2,7 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 
 //! The Desktop app's side of the plugin: a local HTTP bridge to the same calls the panel makes, and the app's files
-//! ([`install`]).
+//! (`install`).
 //!
 //! The small part of HTTP it knows takes one request per connection, from this computer only, with the token from the
 //! session file. A client that leaves or waits too long never ends a call that was let in.
@@ -462,10 +462,7 @@ impl Bridge {
             .core
             .call(Source::Desktop, "get_version", vec![])
             .await?;
-        let status = &status["state"];
-        let blocked =
-            status["blocked"] == true || status["error"].as_str().is_some_and(|e| !e.is_empty());
-        let reported = match blocked {
+        let reported = match status["state"]["blocked"] == true {
             true => Some(String::new()),
             false => self.core.reported_game(),
         };

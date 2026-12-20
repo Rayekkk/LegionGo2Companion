@@ -119,11 +119,13 @@ fn open_home(account: &Account) -> Result<(std::os::fd::OwnedFd, String), Error>
     Ok((fd, home.to_owned()))
 }
 
-/// Whether it is an absolute path below "/" without empty, "." or ".." parts.
+/// Whether it is an absolute path below "/" without NUL and without empty, "." or ".." parts.
 #[cfg(unix)]
 fn plain(path: &str) -> bool {
     let mut parts = path.split('/');
-    parts.next() == Some("") && parts.all(|part| !matches!(part, "" | "." | ".."))
+    !path.contains('\0')
+        && parts.next() == Some("")
+        && parts.all(|part| !matches!(part, "" | "." | ".."))
 }
 
 /// `XDG_DESKTOP_DIR` of the user's `user-dirs.dirs` as the folders below home; `None`: none that can be used.

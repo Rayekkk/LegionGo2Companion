@@ -20,6 +20,8 @@ TestCase {
         property bool cpuAc:false
         property string gameProfileApp:"42"
         property var readErrors:({})
+        property var moduleErrors:({})
+        function moduleError(name) { return moduleErrors[name] || ""; }
         property real firmwareAge:0
         signal changed(string method)
         signal mutationDone(string method,var result,bool success)
@@ -32,7 +34,7 @@ TestCase {
     Component { id:factory; ModulePage { width:950;backend:fake;page:"tdp" } }
     property var panel
     function init() {
-        fake.calls=[];fake.reads=[];fake.error="";fake.connected=true;fake.gameProfileApp="42";fake.busy=false;fake.readErrors={};fake.firmwareAge=0;
+        fake.calls=[];fake.reads=[];fake.error="";fake.connected=true;fake.gameProfileApp="42";fake.busy=false;fake.readErrors={};fake.moduleErrors={};fake.firmwareAge=0;
         fake.data={get_version:{blocked:false,modules:{}},desktop_context:{app_id:"42"},get_settings:{spl:15000,sppt:20000,fppt:25000,enabled:true},
             get_caps:{min:5,std:{spl:30,sppt:35,fppt:40},tdp_available:true,presets:{}},get_game_profile:{exists:false}};
         panel=createTemporaryObject(factory,this);verify(panel!==null);
@@ -53,6 +55,30 @@ TestCase {
         compare(fake.calls[0].method,"apply_tdp");compare(fake.calls[0].args[0],18000);
         compare(fake.calls[0].args[3],"");compare(fake.calls[0].args[5],"42");
     }
+    function test_rowsArePartedByAHairlineAndAnOffModuleKeepsOneCard() {
+        const row=(kind,extra)=>Object.assign({kind:kind},extra || {}),at=(...rows)=>panel.dividedAt(rows,rows.length-1);
+        verify(!at(row("toggle")),"the first row");verify(at(row("toggle"),row("toggle")));
+        verify(!at(row("text"),row("text")));verify(at(row("toggle"),row("text")));
+        verify(!at(row("options"),row("range",{join:true})));verify(!at(row("paragraph"),row("toggle")));
+        verify(!at(row("toggle",{visible:()=>false}),row("toggle")),"a hidden row above does not count");
+        panel.page="tdp";compare(panel.cards.map(card=>card.first).join(),"true,false,false,false");
+    }
+    function test_aFailedReadIsSaidOncePerModule() {
+        function shown(item,text) { return (item.visible && item.text===text?1:0)+Array.from(item.children || []).reduce((sum,child)=>sum+shown(child,text),0); }
+        const on={ready:true},owners=["tdp","vibration","remap","controller","rgb","battery","display","wifi"];
+        const each=value=>owners.reduce((all,name)=>Object.assign(all,{[name]:value(name)}),{});
+        fake.moduleErrors=each(name=>"No answer from "+name);
+        const gate={get_version:{blocked:false,modules:each(()=>on)}};
+        // Nothing read yet, then every card of the module on the page.
+        for(const data of [gate,Object.assign({},gate,{wifi_get_status:{live:{wifi_backend:"iwd"}},controller_get_status:{available:true,sleep:{available:true}}})]) {
+            fake.data=data;
+            for(const page of ["tdp","controller","rgb","battery","display","wifi"]) {
+                panel.page=page;
+                for(const owner of page==="controller"?["vibration","remap","controller"]:[page])
+                    tryVerify(()=>shown(panel,"No answer from "+owner)===1,1000,owner);
+            }
+        }
+    }
     // As in Decky: placeholders never show as limits, About names the check result, and a missing driver is said.
     function test_panelRulesSharedWithDecky() {
         fake.data=Object.assign({},fake.data,{get_settings:{enabled:true}});
@@ -65,9 +91,9 @@ TestCase {
         compare(field("tdp","Preset").visible(),true);
         verify(!allFields("tdp").some(item=>item.kind==="paragraph" && item.get()==="Loading power limits…"));
         fake.data=Object.assign({},fake.data,{get_version:{version:"2.2.1",modules:{}},updates_check:{current_version:"2.2.1",no_release:true,update_available:false,download_available:false}});
-        compare(field("about","Updates").get(),"No public release yet");
+        verify(field("about","Updates").note().startsWith("No public release yet. "));
         fake.data=Object.assign({},fake.data,{updates_check:{}});
-        compare(field("about","Updates").get(),"GitHub releases");
+        compare(field("about","Updates").note(),"Not checked yet.");
         fake.data=Object.assign({},fake.data,{vibe_get_driver_status:{found:false}});
         verify(allFields("vibration").some(item=>item.get()==="Controller driver not found. Needs SteamOS 3.8 or newer."));
         fake.data=Object.assign({},fake.data,{vibe_get_driver_status:{found:true}});
@@ -358,6 +384,7 @@ TestCase {
     }
     function test_firmwareButtonFollowsTheExplicitSteps() {
         fake.data=Object.assign({},fake.data,{firmware_get_status:firmware("idle")});
+        compare(panel.firmwarePhase(),"Not checked yet");
         const fields=allFields("controller","firmware");
         const buttons=fields.filter(f=>f.kind==="button");
         compare(buttons.length,1);
@@ -460,7 +487,7 @@ TestCase {
         compare(panel.cards.map(card=>card.owner).join(","),"vibration,remap,controller,controller,firmware","Firmware stays last");
         const firmware=panel.cards.find(c=>c.owner==="firmware");
         verify(firmware!==undefined);
-        panel.page="rgb";compare(panel.cards.map(card=>card.owner).join(","),"rgb");panel.page="controller";
+        panel.page="rgb";compare(panel.cards.map(card=>card.owner).join(","),"rgb,rgb");panel.page="controller";
         verify(panel.fieldEnabled("firmware",firmware.fields.find(f=>f.kind==="button")));
         const vibration=field("vibration","Vibration strength");
         const lighting=field("rgb","Enable lighting control");
@@ -567,7 +594,7 @@ TestCase {
         fake.data=Object.assign({},fake.data,{get_version:{blocked:false,modules:{display:{ready:true}}},
             display_get_state:{steamos_update_needed:true,edid_fix:true,edid_patched:true,edid_game_nits:1107.4,edid_reason:"applied"}});
         panel.page="display";
-        const display=card("Display"),edid=field("display","Fix HDR brightness in games");
+        const display=card("HDR"),edid=field("display","Fix HDR brightness in games");
         compare(display.fields[1].get(),"Update SteamOS to 3.9 or newer, which supports this screen natively. The HDR brightness fix below still works.");
         compare(field("display","Status").get(),"On · games see 1107 nits");
         verify(panel.fieldEnabled("display",edid));
@@ -633,12 +660,12 @@ TestCase {
     }
     function test_unknownExtendedLimitsStateIsOffAndKeepsStandardCaps() {
         fake.data=Object.assign({},fake.data,{get_caps:{min:5,extras:true,tdp_available:true,presets:{},
-            std:{spl:30,sppt:35,fppt:40},max:{spl:45,sppt:50,fppt:55}}});
+            std:{spl:30,sppt:35,fppt:40},max:{spl:30,sppt:50,fppt:50}}});
         // get_extras_unlocked has not arrived (or failed): state() answers {}.
         const extended=field("tdp","Allow up to 50 W");
-        compare(extended.get(),false);compare(panel.tdpCaps().spl,30);
+        compare(extended.get(),false);compare(panel.tdpCaps(),{spl:30,sppt:35,fppt:40});
         fake.data=Object.assign({},fake.data,{get_extras_unlocked:true});
-        compare(extended.get(),true);compare(panel.tdpCaps().spl,45);
+        compare(extended.get(),true);compare(panel.tdpCaps(),{spl:30,sppt:50,fppt:50});
     }
     function confirmDialog() { const dialog=findChild(panel,"confirmDialog");verify(dialog!==null);return dialog; }
     function test_allowing50WattsAsksFirstButTurningItOffDoesNot() {

@@ -4,9 +4,10 @@
 //! One change of the network: written down first, undone when it fails, and undone by the guard, a separate process
 //! started by a systemd timer, when this one dies in the middle.
 //!
-//! The journal has the format of 2.5.0 (schema 1) with two fields more: `program_dir` (the installed plugin) and
-//! `iwd_restarted` (iwd runs with the new setting). What was written is put back only where the value is still ours;
-//! a working connection, or a network the user chose meanwhile, is never dropped.
+//! The journal has the format of 2.5.0 (schema 1) with more fields: `program_dir` (the installed plugin),
+//! `iwd_restarted` (iwd runs with the new setting), [`OWED`], [`ONLY_OWED`] and [`ONLY_CONNECTION`]. What was
+//! written is put back only where the value is still ours; a working connection, or a network the user chose meanwhile,
+//! is never dropped.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -34,6 +35,12 @@ pub(super) const AUTOMATIC_ACTIVATION: Duration = Duration::from_secs(5);
 
 pub(super) const BAND: &str = "802-11-wireless.band";
 pub(super) const BSSID: &str = "802-11-wireless.bssid";
+/// The network the user had taken when undoing restarted iwd, until it or another one works.
+pub(super) const OWED: &str = "rollback_owed_uuid";
+/// All but that network is as it was before the operation.
+const ONLY_OWED: &str = "rollback_only_owed";
+/// The same for any network: that one, or the one the operation dropped.
+const ONLY_CONNECTION: &str = "rollback_only_connection";
 /// "applying" is from 2.2.0 and means "pending".
 const PHASES: [&str; 7] = [
     "pending",
@@ -77,6 +84,12 @@ fn planned(mutations: &Object, name: &str) -> Option<Object> {
 pub(super) fn connection_only(journal: &Object) -> bool {
     let mutations = journal.get("mutations").and_then(Value::as_object);
     text(journal, "operation") == AUTOMATIC && mutations.is_some_and(Map::is_empty)
+}
+
+/// Whether a rollback undid everything but could not bring a connection back.
+fn connection_left(journal: &Object) -> bool {
+    text(journal, "phase") == "rollback_failed"
+        && (flag(journal, ONLY_CONNECTION) || connection_only(journal))
 }
 
 /// Whether a failed rollback can be tried again: the journal still says what to put back.
@@ -319,7 +332,7 @@ impl Net {
         )))
     }
 
-    fn disarm(&self, journal: &Object) {
+    pub(super) fn disarm(&self, journal: &Object) {
         let unit = text(journal, "rollback_unit");
         if !unit.starts_with(BAND_POLICY_ROLLBACK_UNIT_PREFIX) {
             return;
@@ -473,34 +486,52 @@ impl Net {
                     }),
                 );
             }
+            set(journal, json!({OWED: ""}));
             self.note(journal);
         }
-        if flag(journal, "rollback_iwd_restart_required")
-            && !flag(journal, "rollback_iwd_restart_completed")
-        {
+        let restart_due = |journal: &Object| {
+            flag(journal, "rollback_iwd_restart_required")
+                && !flag(journal, "rollback_iwd_restart_completed")
+        };
+        let mut just_restarted = false;
+        if restart_due(journal) {
+            self.note_owed(journal, active_at_first.as_deref());
             match self.restart_iwd() {
                 Err(error) => conflicts.push(format!("iwd restart failed: {}", shown(&error))),
                 Ok(()) => {
                     set(journal, json!({"rollback_iwd_restart_completed": true}));
                     self.note(journal);
-                    if let Some(active) = active_at_first.take() {
-                        self.rejoin(journal, &active, &mut conflicts);
-                    }
+                    active_at_first = None;
+                    just_restarted = true;
                 }
             }
+        }
+        let mut undone = conflicts.is_empty();
+        let mut still_owed = None;
+        if !text(journal, OWED).is_empty() && !restart_due(journal) {
+            still_owed = self.rejoin(journal, backend, just_restarted).err();
         }
         if flag(journal, "rollback_reconnect_required")
             && !flag(journal, "rollback_reconnect_completed")
         {
+            still_owed = None; // the operation's own network will do, and its error says enough
             let joined = self.reconnect_again(journal, backend, active_at_first);
             conflicts.extend(joined.err());
         }
 
-        if conflicts.is_empty()
-            && let Err(error) = self.put_settings_back(&object(journal, "settings_before"))
-        {
+        if undone && let Err(error) = self.put_settings_back(&object(journal, "settings_before")) {
+            undone = false;
             conflicts.push(format!("WiFi settings restore failed: {}", shown(&error)));
         }
+        set(
+            journal,
+            json!({ONLY_OWED: conflicts.is_empty() && still_owed.is_some()}),
+        );
+        conflicts.extend(still_owed);
+        set(
+            journal,
+            json!({ONLY_CONNECTION: undone && !conflicts.is_empty()}),
+        );
         set(
             journal,
             match conflicts.is_empty() {
@@ -601,20 +632,40 @@ impl Net {
         }
     }
 
-    /// The restart of iwd has just dropped another network than the operation's: the user chose it, so it comes first.
-    fn rejoin(&self, journal: &mut Object, active: &str, conflicts: &mut Vec<String>) {
-        let required = flag(journal, "rollback_reconnect_required");
-        if required && text(journal, "rollback_reconnect_uuid") == active {
-            return; // brought back below
+    /// Save which network the restart of iwd is about to drop: this process may die before that one is back.
+    fn note_owed(&self, journal: &mut Object, active: Option<&str>) {
+        if let Some(active) = active
+            && (text(journal, OWED).is_empty() || self.connected_uuid(None).is_some())
+        {
+            let own = flag(journal, "rollback_reconnect_required")
+                && !flag(journal, "rollback_reconnect_completed")
+                && text(journal, "rollback_reconnect_uuid") == active;
+            // the operation's own is brought back anyway
+            set(journal, json!({OWED: if own { "" } else { active }}));
+            self.note(journal);
         }
-        match self.reconnect(active, false, ACTIVATION, None) {
-            Ok(()) => {
-                set(journal, json!({"rollback_reconnect_completed": true}));
-                self.note(journal);
-            }
-            Err(_) if required => {} // then the operation's own
-            Err(error) => conflicts.push(format!("WiFi reconnect failed: {}", shown(&error))),
+    }
+
+    /// Bring back the network undoing has dropped: the user chose it, so it comes before the operation's. Only right
+    /// after the restart does it also replace one that connected by itself.
+    fn rejoin(
+        &self,
+        journal: &mut Object,
+        backend: Option<&str>,
+        just_restarted: bool,
+    ) -> Result<(), String> {
+        if backend.is_none() && !just_restarted {
+            return Err("The active WiFi backend could not be verified for recovery".into());
         }
+        let uuid = text(journal, OWED).to_owned();
+        match self.reconnect(&uuid, false, ACTIVATION, None, !just_restarted) {
+            Ok(()) => set(journal, json!({"rollback_reconnect_completed": true})),
+            Err(_) if self.nm_profile_gone(&uuid) => {}
+            Err(error) => return Err(format!("WiFi reconnect failed: {}", shown(&error))),
+        }
+        set(journal, json!({OWED: ""}));
+        self.note(journal);
+        Ok(())
     }
 
     /// Bring back the connection the operation dropped, unless it or another network works.
@@ -631,6 +682,7 @@ impl Net {
         if uuid.is_empty() {
             return Ok(());
         }
+        let owed = !text(journal, OWED).is_empty();
         let automatic = connection_only(journal);
         let iface = match automatic {
             true => text(journal, "automatic_iface").to_owned(),
@@ -652,10 +704,16 @@ impl Net {
                 true => (active, AUTOMATIC_ACTIVATION),
                 false => (!flag(journal, "rollback_iwd_restart_required"), ACTIVATION),
             };
-            self.reconnect(&uuid, cycle, activation, bound)
+            self.reconnect(&uuid, cycle, activation, bound, owed)
                 .map_err(|error| format!("WiFi reconnect failed: {}", shown(&error)))?;
         }
-        set(journal, json!({"rollback_reconnect_completed": true}));
+        if owed && !self.online() {
+            return Err("WiFi reconnect failed: another network is still connecting".into());
+        }
+        set(
+            journal,
+            json!({"rollback_reconnect_completed": true, OWED: ""}),
+        );
         self.note(journal);
         Ok(())
     }
@@ -707,11 +765,44 @@ impl Net {
         done
     }
 
-    /// Whether all that is left is a dropped connection that could not be brought back: nothing was written, so it
-    /// does not keep the module from starting. The monitor ends it once there is a connection.
+    /// Whether all that is left is a dropped connection that could not be brought back: nothing was written, or it is
+    /// undone, so it does not keep the module from starting. The monitor ends it once there is a connection.
     pub(super) fn only_connection_left(&self) -> bool {
+        self.load_journal().as_ref().is_some_and(connection_left)
+    }
+
+    /// Whether a journal is there whose operation is not over: the guard may still be at it.
+    pub(super) fn unfinished(&self) -> bool {
+        self.load_journal()
+            .is_some_and(|journal| !matches!(text(&journal, "phase"), "committed" | "rolled_back"))
+    }
+
+    /// End a journal that only waits for a connection once a network works. Nothing is written to the network and no
+    /// connection is made or dropped for it, so it is safe beside whatever the user does meanwhile.
+    pub(super) fn close_when_connected(&self, backend: Option<&str>) {
+        if !self.only_connection_left() {
+            return;
+        }
+        let Ok(Some(_lock)) = self.lock(Duration::ZERO) else {
+            return; // the guard or a change is at it
+        };
+        let Some(mut journal) = self.load_journal().filter(connection_left) else {
+            return;
+        };
+        // on wpa_supplicant a connection that iwd lost is NetworkManager's own matter
+        let mutations = object(&journal, "mutations");
+        let iwds = backend == Some("wpa_supplicant") && mutations.keys().all(|name| name == "iwd");
+        if iwds || self.online() {
+            set(&mut journal, json!({"phase": "rolled_back"}));
+            self.note(&journal);
+            self.close_journal(&journal);
+        }
+    }
+
+    /// Whether a change is undone but for the network that dropped.
+    pub(super) fn only_owed(&self) -> bool {
         self.load_journal().is_some_and(|journal| {
-            text(&journal, "phase") == "rollback_failed" && connection_only(&journal)
+            text(&journal, "phase") == "rollback_failed" && flag(&journal, ONLY_OWED)
         })
     }
 

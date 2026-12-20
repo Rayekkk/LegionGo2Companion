@@ -19,7 +19,7 @@ export const driverNotice = status => status?.found === true ? null : ["Controll
 /** The Legion Go S (get_version.device, beta): only strength and touchpad vibration on/off; no modes, touchpad strength or test. */
 export const strengthOnly = device => device?.console === "gos";
 /** Shown on the Legion Go S beside the "Beta" badge. */
-export const BETA_TEXT = "Beta on this console: Companion sends these settings to the controller but cannot read them back, so the page shows what Companion set.";
+const BETA_TEXT = "Beta on this console: Companion sends these settings to the controller but cannot read them back, so the page shows what Companion set.";
 /** The Go S is sent nothing until its owner changes a setting here (get_settings.configured === false), so Legion Space's values stay. */
 export const betaText = settings => settings?.configured === false ? `${BETA_TEXT} Companion sends nothing until you change a setting here.` : BETA_TEXT;
 

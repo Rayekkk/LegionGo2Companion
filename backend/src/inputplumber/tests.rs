@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 
+mod random;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -60,6 +62,11 @@ struct FakeOps {
     cures: AtomicBool,
     checks: Mutex<Vec<Instant>>,
     restarts: Mutex<Vec<Instant>>,
+    udevadm: Mutex<Vec<(Instant, String)>>,
+    /// Whether udev answers each call with an error.
+    refuses: AtomicBool,
+    /// The node that udev gives its usual rights back.
+    shows: Mutex<Option<std::path::PathBuf>>,
 }
 
 impl RecoveryOps for FakeOps {
@@ -80,6 +87,20 @@ impl RecoveryOps for FakeOps {
         }
         Ok(0)
     }
+
+    fn udevadm(&self, args: &[&str]) -> Result<(), Error> {
+        let call = (Instant::now(), args.join(" "));
+        self.udevadm.lock().unwrap().push(call);
+        #[cfg(unix)]
+        if let ("trigger", Some(node)) = (args[0], &*self.shows.lock().unwrap()) {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(node, std::fs::Permissions::from_mode(0o660)).unwrap();
+        }
+        match self.refuses.load(Ordering::SeqCst) {
+            true => Err(ip_err("refused")),
+            false => Ok(()),
+        }
+    }
 }
 
 /// The running watch over a modelled InputPlumber.
@@ -89,8 +110,10 @@ struct Watched {
     ops: Arc<FakeOps>,
     modules: Rc<Absent>,
     wake: Arc<Notify>,
+    pads: Arc<Notify>,
     task: tokio::task::JoinHandle<()>,
-    _scratch: Scratch,
+    #[cfg_attr(not(unix), allow(dead_code))]
+    scratch: Scratch,
 }
 
 impl Watched {
@@ -98,15 +121,17 @@ impl Watched {
         let ops = Arc::new(FakeOps::default());
         ops.lost.store(lost, Ordering::SeqCst);
         let wake = Arc::new(Notify::new());
-        let (c, o, w) = (core.clone(), ops.clone(), wake.clone());
+        let pads = Arc::new(Notify::new());
+        let (c, o, w, p) = (core.clone(), ops.clone(), wake.clone(), pads.clone());
         Self {
             began: Instant::now(),
-            task: tokio::task::spawn_local(async move { recover(&c, o, &w).await }),
+            task: tokio::task::spawn_local(async move { recover(&c, o, &w, &p).await }),
             core,
             ops,
             modules,
             wake,
-            _scratch: scratch,
+            pads,
+            scratch,
         }
     }
 
@@ -153,11 +178,13 @@ mod the_watch {
     #[test]
     fn restarts_inputplumber_once_for_a_loss_that_holds() {
         run(async {
+            let before = restart_count();
             let w = Watched::new(true);
             w.ops.cures.store(true, Ordering::SeqCst);
             w.until(3600).await;
             assert_eq!(w.checks(), [12, 17, 29]);
             assert_eq!(w.restarts(), [17]);
+            assert!(restart_count() > before, "the device report counts it");
             assert!(w.logged("controller_recovered_after_restart"));
         });
     }
@@ -196,6 +223,7 @@ mod the_watch {
             w.until(3 * 3600).await;
             assert!(w.restarts().is_empty());
             assert_eq!(w.checks().len(), 2 * 31);
+            assert_eq!(w.checks()[..6], [12, 17, 77, 82, 142, 147]); // a minute apart
             assert_eq!(w.events(), [12]);
             assert!(w.logged("recovery_held_too_long"));
             w.ops.busy.store(false, Ordering::SeqCst);
@@ -242,6 +270,33 @@ mod the_watch {
                 assert!(w.checks().is_empty());
                 assert!(w.restarts().is_empty());
             }
+        });
+    }
+
+    /// Paused as during a firmware update, so that nothing of this machine is asked or restarted.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn runs_on_the_console_until_the_plugin_stops() {
+        run(async {
+            let scratch = Scratch::go2();
+            let env = Env {
+                root: Root::system(),
+                ..env(&scratch)
+            };
+            env.shared.pause();
+            let modules = Rc::new(Absent::default());
+            let core = core_of(&env, Name::Rgb, modules.clone());
+            let task = tokio::task::spawn_local(watch(core.clone()));
+            let told = async {
+                while modules.0.borrow().is_empty() {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+            };
+            let told = tokio::time::timeout(Duration::from_secs(3600), told).await;
+            assert!(told.is_ok(), "the modules never heard of the start");
+            assert!(!task.is_finished());
+            core.closing().request();
+            task.await.unwrap();
         });
     }
 
@@ -296,6 +351,22 @@ mod the_watch {
     }
 
     #[test]
+    fn restarts_again_when_the_ten_minutes_are_just_over() {
+        run(async {
+            let w = Watched::new(true);
+            w.ops.cures.store(true, Ordering::SeqCst);
+            w.until(60).await;
+            w.ops.lost.store(true, Ordering::SeqCst);
+            let first = w.ops.restarts.lock().unwrap()[0];
+            // the event settles and the loss is confirmed right then
+            tokio::time::sleep_until(first + RESTART_SPACING - SETTLE - CONFIRM).await;
+            w.wake.notify_one();
+            w.until(900).await;
+            assert_eq!(w.restarts(), [17, 617]);
+        });
+    }
+
+    #[test]
     fn looks_again_twelve_seconds_after_a_wake() {
         run(async {
             let w = Watched::new(false);
@@ -334,6 +405,268 @@ mod the_watch {
             assert_eq!(w.checks().len(), checks + 2 * 31);
         });
     }
+}
+
+/// Paths with a colon and the rights of a node: not on Windows.
+#[cfg(unix)]
+mod a_hidden_virtual_pad {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    const PAD: &str = "0003:28DE:12FB.001E";
+    const EARLY: &str = "run/udev/rules.d/50-inputplumber-hide-hidraw4-early.rules";
+    const LATE: &str = "run/udev/rules.d/96-inputplumber-hide-hidraw4-late.rules";
+    const REPAIR: [&str; 2] = [
+        "control --reload",
+        "trigger --settle --action=add /dev/hidraw4",
+    ];
+
+    fn node(scratch: &Scratch, parent: &str, name: &str, mode: u32) {
+        scratch.write(&format!("sys/devices/{parent}/hidraw/{name}/dev"), "");
+        let _ = std::fs::remove_file(scratch.0.join("dev").join(name));
+        scratch.write(&format!("dev/{name}"), "");
+        let rights = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(scratch.0.join("dev").join(name), rights).unwrap();
+    }
+
+    fn uhid(device: &str) -> String {
+        format!("virtual/misc/uhid/{device}")
+    }
+
+    /// As it was found on a Legion Go 2 with InputPlumber 0.78.0.
+    fn hide(scratch: &Scratch) {
+        node(scratch, &uhid(PAD), "hidraw4", 0);
+        scratch.write(EARLY, "");
+        scratch.write(LATE, "");
+    }
+
+    impl Watched {
+        /// Past the check of the start, then with a pad that a repair shows again.
+        async fn hidden() -> Self {
+            let w = Self::new(false);
+            w.until(20).await;
+            hide(&w.scratch);
+            *w.ops.shows.lock().unwrap() = Some(w.scratch.0.join("dev/hidraw4"));
+            w
+        }
+
+        fn udevadm(&self) -> Vec<String> {
+            let calls = self.ops.udevadm.lock().unwrap();
+            calls.iter().map(|(_, call)| call.clone()).collect()
+        }
+
+        fn repaired(&self) -> Vec<u64> {
+            let calls = self.ops.udevadm.lock().unwrap();
+            let triggers = calls.iter().filter(|(_, call)| call.starts_with("trigger"));
+            self.seconds(&triggers.map(|(at, _)| *at).collect::<Vec<_>>())
+        }
+
+        fn result(&self) -> Option<Value> {
+            self.core.env.diag.find("hidden_virtual_pad_repair")
+        }
+    }
+
+    #[test]
+    fn is_shown_a_second_after_its_event_and_the_modules_hear_nothing() {
+        run(async {
+            let w = Watched::hidden().await;
+            let others = [
+                "run/udev/rules.d/50-inputplumber-hide-hidraw40-early.rules",
+                "run/udev/rules.d/96-inputplumber-hide-hidraw3-late.rules",
+            ];
+            for rule in others {
+                w.scratch.write(rule, "");
+            }
+            w.pads.notify_one();
+            tokio::time::sleep(Duration::from_millis(900)).await;
+            assert!(w.udevadm().is_empty(), "udev is not done yet");
+            w.until(3600).await;
+            assert_eq!(w.udevadm(), REPAIR);
+            assert_eq!(w.repaired(), [22]);
+            for rule in [EARLY, LATE] {
+                assert!(!w.scratch.0.join(rule).exists());
+            }
+            for rule in others {
+                assert!(w.scratch.0.join(rule).exists());
+            }
+            assert_eq!((w.events(), w.checks()), (vec![12], vec![12]));
+            let result = w.result().unwrap();
+            assert_eq!(result["level"], "warning");
+            assert_eq!(result["context"]["restored"], true);
+        });
+    }
+
+    #[test]
+    fn is_shown_at_the_start_after_a_controller_event_and_after_a_wake() {
+        run(async {
+            let w = Watched::new(false);
+            hide(&w.scratch);
+            w.until(20).await;
+            assert_eq!(w.repaired(), [12]);
+
+            let w = Watched::hidden().await;
+            w.wake.notify_one();
+            w.until(100).await;
+            assert_eq!(w.repaired(), [33]);
+
+            let w = Watched::hidden().await;
+            w.core
+                .env
+                .clock
+                .sleep_until(Some(Duration::from_secs(3600)));
+            w.until(100).await;
+            assert_eq!(w.repaired().len(), 1);
+            assert_eq!(w.events(), [12]);
+        });
+    }
+
+    /// Its event leaves the time of the other check as it was.
+    #[test]
+    fn does_not_put_off_a_controller_event() {
+        run(async {
+            let w = Watched::new(false);
+            for second in [5, 11] {
+                w.until(second).await;
+                w.pads.notify_one();
+            }
+            w.until(11).await;
+            hide(&w.scratch);
+            w.until(3600).await;
+            assert_eq!((w.events(), w.checks()), (vec![12], vec![12]));
+            assert_eq!(w.repaired(), [12]);
+        });
+    }
+
+    #[test]
+    fn is_repaired_once_and_a_new_one_again() {
+        run(async {
+            let w = Watched::hidden().await;
+            *w.ops.shows.lock().unwrap() = None; // the repair does not help
+            w.pads.notify_one();
+            w.until(30).await;
+            assert_eq!(w.result().unwrap()["context"]["restored"], false);
+            hide(&w.scratch);
+            w.pads.notify_one();
+            w.until(40).await;
+            w.wake.notify_one();
+            w.until(100).await;
+            assert_eq!(w.udevadm(), REPAIR);
+            node(&w.scratch, &uhid("0003:28DE:12FB.001F"), "hidraw5", 0);
+            let rule = "run/udev/rules.d/96-inputplumber-hide-hidraw5-late.rules";
+            w.scratch.write(rule, "");
+            w.pads.notify_one();
+            w.until(110).await;
+            assert_eq!(w.repaired().len(), 2);
+            assert_eq!(w.udevadm()[3], "trigger --settle --action=add /dev/hidraw5");
+        });
+    }
+
+    #[test]
+    fn is_shown_also_when_udev_does_not_confirm_a_step() {
+        run(async {
+            let w = Watched::hidden().await;
+            w.ops.refuses.store(true, Ordering::SeqCst);
+            w.pads.notify_one();
+            w.until(30).await;
+            assert_eq!(w.udevadm(), REPAIR);
+            let result = w.result().unwrap();
+            assert_eq!(result["context"]["restored"], true);
+            assert_eq!(result["error"]["type"], "InputPlumberError");
+        });
+    }
+
+    #[test]
+    fn waits_while_companion_is_held() {
+        run(async {
+            let w = Watched::hidden().await;
+            w.core.env.shared.pause();
+            w.pads.notify_one();
+            w.wake.notify_one();
+            w.until(60).await;
+            assert!(w.udevadm().is_empty() && w.scratch.0.join(EARLY).exists());
+            w.core.env.shared.resume();
+            w.until(200).await;
+            assert_eq!(w.repaired(), [93]); // with the retry of the other check
+        });
+    }
+
+    #[test]
+    fn is_found_only_when_everything_fits() {
+        let found = |change: &dyn Fn(&Scratch)| {
+            let scratch = Scratch::new();
+            change(&scratch);
+            let pads = hidden_pads(&scratch.root());
+            let rules = |pad: HiddenPad| (pad.device, pad.node, pad.rules.len());
+            pads.into_iter().map(rules).collect::<Vec<_>>()
+        };
+        let pad = |rules| vec![(PAD.to_owned(), "/dev/hidraw4".to_owned(), rules)];
+        let remove = |s: &Scratch, path: &str| std::fs::remove_file(s.0.join(path)).unwrap();
+        let rules = |s: &Scratch| [EARLY, LATE].map(|rule| s.write(rule, ""));
+        assert_eq!(found(&hide), pad(2));
+        for rule in [EARLY, LATE] {
+            let one = |s: &Scratch| {
+                hide(s);
+                remove(s, rule);
+            };
+            assert_eq!(found(&one), pad(1), "without {rule}");
+        }
+        let no_rules = |s: &Scratch| {
+            node(s, &uhid(PAD), "hidraw4", 0);
+            s.write(&EARLY.replace("hidraw4", "hidraw3"), "");
+            s.write(&LATE.replace("hidraw4", "hidraw40"), "");
+        };
+        assert_eq!(found(&no_rules), []);
+        for mode in [0o660, 0o600, 0o040, 0o001] {
+            let open = |s: &Scratch| {
+                node(s, &uhid(PAD), "hidraw4", mode);
+                rules(s);
+            };
+            assert_eq!(found(&open), [], "{mode:o}");
+        }
+        for parent in [
+            "virtual/misc/uhid/0005:28DE:12FB.001E", // Bluetooth
+            "virtual/misc/uhid/0003:17EF:61EB.001E",
+            "pci0000:00/usb3/3-1:1.2/0003:17EF:61EB.001E",
+            "pci0000:00/usb3/3-1:1.2/0003:28DE:12FB.001E",
+        ] {
+            let other = |s: &Scratch| {
+                node(s, parent, "hidraw4", 0);
+                rules(s);
+            };
+            assert_eq!(found(&other), [], "{parent}");
+        }
+        for name in ["hidraw", "hidraw4x", "4"] {
+            let other = |s: &Scratch| {
+                node(s, &uhid(PAD), name, 0);
+                s.write(&EARLY.replace("hidraw4", name), "");
+            };
+            assert_eq!(found(&other), [], "{name}");
+        }
+        let gone = |s: &Scratch| {
+            hide(s);
+            remove(s, "dev/hidraw4");
+        };
+        assert_eq!(found(&gone), []);
+    }
+}
+
+#[test]
+fn only_a_new_node_of_a_virtual_pad_is_its_event() {
+    let event = |action: &str, device: &str, subsystem: &str| {
+        let text = format!("{action}@{device}/hidraw/hidraw4\0SUBSYSTEM={subsystem}\0");
+        let event = Uevent::parse(text.as_bytes()).unwrap();
+        assert!(!is_controller_event(&event));
+        is_virtual_pad_event(&event)
+    };
+    let pad = "/devices/virtual/misc/uhid/0003:28DE:12FB.001E";
+    assert!(event("add", pad, "hidraw"));
+    assert!(!event("remove", pad, "hidraw"));
+    assert!(!event("add", pad, "input"));
+    let bluetooth = "/devices/virtual/misc/uhid/0005:28DE:12FB.001E";
+    assert!(!event("add", bluetooth, "hidraw"));
+    assert!(!event("add", "/devices/usb3/0003:28DE:12FB.001E", "hidraw"));
+    assert!(!is_virtual_pad_event(&Uevent::lost()));
 }
 
 #[test]
@@ -421,6 +754,210 @@ fn process_watch_detects_exit_and_pid_reuse() {
     );
     assert!(watch.consume_exit(&scratch.root()));
     assert!(!watch.consume_exit(&scratch.root()));
+}
+
+#[test]
+fn a_processes_state_is_read_from_a_whole_line_of_its_own() {
+    let read = |line: &str| {
+        let scratch = Scratch::new();
+        scratch.write("proc/42/stat", line);
+        read_process(&scratch.root(), 42)
+    };
+    // up to its start time, which is the twentieth field after the name
+    let line = "42 (x) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 12345";
+    let found = Some(("S".to_owned(), 12345));
+    assert_eq!(read(line), found);
+    assert_eq!(read(line.rsplit_once(' ').unwrap().0), None);
+    assert_eq!(read(&format!("{line:<4096}")), found);
+    assert_eq!(read(&format!("{line:<4097}")), None);
+}
+
+/// What the bus says of InputPlumber: its connection and that one's process.
+fn bus(owner: &str, pid: u64) -> impl Fn(&[&str]) -> Result<Value, Error> {
+    move |args| match args.contains(&"GetNameOwner") {
+        true => Ok(json!([owner])),
+        false => Ok(json!([pid])),
+    }
+}
+
+/// InputPlumber's two processes, 42 and then 43.
+fn processes() -> Scratch {
+    let scratch = Scratch::new();
+    for pid in [0, 42, 43] {
+        let stat = format!("{pid} (x) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 12345 0 0\n");
+        scratch.write(&format!("proc/{pid}/stat"), &stat);
+    }
+    scratch
+}
+
+fn exits(scratch: &Scratch, pid: u32) {
+    std::fs::remove_dir_all(scratch.0.join(format!("proc/{pid}"))).unwrap();
+}
+
+#[test]
+fn process_watch_follows_inputplumber_to_its_new_process() {
+    let scratch = processes();
+    let root = scratch.root();
+    let watch = ProcessWatch::default();
+    watch.capture(&root, bus(":1.10", 42), None);
+    // it is known already: nothing is asked again
+    let no_question = |_: &[&str]| -> Result<Value, Error> { panic!("asked again") };
+    watch.capture(&root, no_question, None);
+    watch.capture(&root, no_question, Some(":1.10"));
+    watch.capture(&root, bus(":1.11", 43), Some(":1.11"));
+    exits(&scratch, 42);
+    assert!(!watch.consume_exit(&root), "the old one");
+    exits(&scratch, 43);
+    assert!(watch.consume_exit(&root));
+}
+
+#[test]
+fn process_watch_forgets_a_cleared_process() {
+    let scratch = processes();
+    let watch = ProcessWatch::default();
+    watch.capture(&scratch.root(), bus(":1.10", 42), None);
+    watch.clear();
+    exits(&scratch, 42);
+    assert!(!watch.consume_exit(&scratch.root()));
+}
+
+/// The bus is asked without the lock: an answer that was overtaken does not count.
+#[test]
+fn process_watch_keeps_the_newest_of_two_captures() {
+    let scratch = processes();
+    let root = scratch.root();
+    let watch = ProcessWatch::default();
+    let overtaken = |args: &[&str]| {
+        watch.capture(&root, bus(":1.11", 43), Some(":1.11"));
+        bus(":1.10", 42)(args)
+    };
+    watch.capture(&root, overtaken, Some(":1.10"));
+    exits(&scratch, 42);
+    assert!(!watch.consume_exit(&root), "the older answer");
+    exits(&scratch, 43);
+    assert!(watch.consume_exit(&root));
+}
+
+/// It ends while the bus is still asked about it.
+#[test]
+fn process_watch_takes_no_answer_from_before_it_was_cleared() {
+    let scratch = processes();
+    let root = scratch.root();
+    let watch = ProcessWatch::default();
+    let cleared = |args: &[&str]| {
+        watch.clear();
+        bus(":1.10", 42)(args)
+    };
+    watch.capture(&root, cleared, Some(":1.10"));
+    exits(&scratch, 42);
+    assert!(!watch.consume_exit(&root));
+}
+
+#[test]
+fn process_watch_takes_no_older_answer_after_an_exit() {
+    let scratch = processes();
+    let root = scratch.root();
+    let watch = ProcessWatch::default();
+    let overtaken = |args: &[&str]| {
+        watch.capture(&root, bus(":1.11", 43), Some(":1.11"));
+        exits(&scratch, 43);
+        assert!(watch.consume_exit(&root));
+        bus(":1.10", 42)(args)
+    };
+    watch.capture(&root, overtaken, Some(":1.10"));
+    exits(&scratch, 42);
+    assert!(!watch.consume_exit(&root), "the older answer");
+}
+
+#[test]
+fn process_watch_takes_only_the_number_of_a_process() {
+    for pid in [0, (1 << 32) + 42] {
+        let scratch = processes();
+        let watch = ProcessWatch::default();
+        watch.capture(&scratch.root(), bus(":1.10", pid), None);
+        exits(&scratch, 0);
+        exits(&scratch, 42);
+        assert!(!watch.consume_exit(&scratch.root()), "{pid}");
+    }
+}
+
+/// With what busctl answers without a bus.
+#[test]
+fn busctl_gives_its_output_or_the_reason_of_its_failure() {
+    let long = Duration::from_secs(20);
+    let version = run_busctl(&["--version"], long);
+    let refused = run_busctl(&["--no-such-option"], long).unwrap_err();
+    assert_eq!(refused.name(), "InputPlumberError");
+    if Path::new(BUSCTL).is_file() {
+        assert!(version.unwrap().starts_with("systemd "));
+        assert!(refused.message().contains("no-such-option"), "{refused:?}");
+    } else {
+        let text = "InputPlumber control interface is unavailable.";
+        assert_eq!(version.unwrap_err().message(), text);
+        assert_eq!(refused.message(), text);
+    }
+}
+
+/// With calls that change nothing.
+#[test]
+fn udevadm_says_whether_it_worked() {
+    let known = Path::new(UDEVADM).is_file();
+    assert_eq!(RealOps.udevadm(&["--version"]).is_ok(), known);
+    assert!(RealOps.udevadm(&["--no-such-option"]).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_bus_that_does_not_answer_counts_as_a_running_update() {
+    let mut test = crate::core::testing::alone("inputplumber::tests::without_a_bus");
+    let done = test
+        .env("DBUS_SYSTEM_BUS_ADDRESS", NO_BUS)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&done.stdout);
+    assert!(done.status.success() && text.contains("1 passed"), "{text}");
+}
+
+#[cfg(unix)]
+const NO_BUS: &str = "unix:path=/nowhere/bus";
+
+#[cfg(unix)]
+#[test]
+#[ignore = "started by the test above"]
+fn without_a_bus() {
+    // never this machine's fwupd
+    assert_eq!(std::env::var("DBUS_SYSTEM_BUS_ADDRESS").unwrap(), NO_BUS);
+    assert!(fwupd_busy());
+    let root = Scratch::new();
+    assert!(RealOps.updating_or_fwupd_busy(&root.root()));
+}
+
+/// Nothing is asked then: the driver comes first.
+#[test]
+fn without_its_driver_a_controller_is_not_lost() {
+    let root = Scratch::go2();
+    assert_eq!(RealOps.lost_controller(&root.root()), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_killed_program_is_no_success_and_a_hanging_one_is_ended() {
+    let shell = |script: &str, limit| run_cmd("/bin/sh", &["-c", script], limit);
+    let killed = shell("kill -9 $$", Duration::from_secs(20)).unwrap();
+    assert_eq!(killed.code, -1);
+    let late = shell("exec sleep 30", Duration::from_millis(50));
+    assert_eq!(late.err().unwrap().name(), "TimeoutError");
+}
+
+#[test]
+fn a_programs_output_is_read_to_its_end_and_kept_up_to_four_mebibytes() {
+    use std::io::Read;
+    // one byte first: no read ends exactly at the limit
+    let most = 4 << 20;
+    let output = std::io::repeat(b'a').take(1);
+    let output = output.chain(std::io::repeat(b'b').take(most + 100_000));
+    let kept = drain_pipe(Some(output)).join().unwrap();
+    assert_eq!(kept.len() as u64, most);
 }
 
 #[test]

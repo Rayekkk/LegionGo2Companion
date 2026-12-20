@@ -160,7 +160,9 @@ fn inode(_info: &std::fs::Metadata) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::testing::random::{any_json, cases, damage};
     use crate::core::testing::{Scratch, env, vectors};
+    use proptest::prelude::*;
 
     #[test]
     fn names_are_recognized_as_in_2_5_0() {
@@ -227,6 +229,20 @@ mod tests {
         assert_eq!(plugins.2.records().len(), 5, "repeats are kept back");
     }
 
+    /// Only one that is not there is passed over in silence.
+    #[cfg(unix)]
+    #[test]
+    fn a_manifest_that_cannot_be_looked_at_is_logged() {
+        let mut plugins = Plugins::new();
+        plugins.add("loop", "{}");
+        let manifest = plugins.0.0.join("plugins/loop/plugin.json");
+        std::fs::remove_file(&manifest).unwrap();
+        std::os::unix::fs::symlink(&manifest, &manifest).unwrap();
+        assert!(plugins.scan().is_empty());
+        let logged = plugins.2.find("sibling_manifest_unreadable").unwrap();
+        assert_eq!(logged["context"]["scope"], "loop");
+    }
+
     #[test]
     fn a_manifest_is_read_again_only_after_it_changed() {
         let mut plugins = Plugins::new();
@@ -241,6 +257,46 @@ mod tests {
         assert_eq!(plugins.scan(), ["LeGo Vibe Control"]);
         std::fs::remove_file(plugins.0.0.join("plugins/other/plugin.json")).unwrap();
         assert!(plugins.scan().is_empty());
+    }
+
+    #[test]
+    fn what_is_no_plugin_is_passed_over_without_a_warning() {
+        let mut plugins = Plugins::new();
+        plugins.0.write("plugins/notes.txt", "a file");
+        std::fs::create_dir(plugins.0.0.join("plugins/empty")).unwrap();
+        assert!(plugins.scan().is_empty());
+        assert!(plugins.2.records().is_empty());
+    }
+
+    #[test]
+    fn a_manifest_is_read_up_to_its_limit() {
+        let mut plugins = Plugins::new();
+        let name = r#"{"name": "LeGoTDP"}"#;
+        let manifest = |size: usize| name.to_owned() + &" ".repeat(size - name.len());
+        plugins.add("other", &manifest(MAX_MANIFEST as usize));
+        assert_eq!(plugins.scan(), ["LeGoTDP"]);
+        assert!(plugins.2.records().is_empty());
+        plugins.add("other", &manifest(MAX_MANIFEST as usize + 1));
+        assert!(plugins.scan().is_empty());
+        let logged = plugins.2.find("sibling_manifest_unreadable").unwrap();
+        assert_eq!(logged["context"]["scope"], "other");
+    }
+
+    /// An unpacked plugin keeps the times of its archive.
+    #[cfg(unix)]
+    #[test]
+    fn another_file_of_the_same_size_and_time_is_read() {
+        let mut plugins = Plugins::new();
+        let folder = plugins.0.0.join("plugins/other");
+        let (old, new) = (folder.join("plugin.json"), folder.join("new.json"));
+        plugins.add("other", r#"{"name": "Another"}"#);
+        assert!(plugins.scan().is_empty());
+        std::fs::write(&new, r#"{"name": "LeGoTDP"}"#).unwrap();
+        let time = std::fs::metadata(&old).unwrap().modified().unwrap();
+        let file = std::fs::File::options().write(true).open(&new).unwrap();
+        file.set_modified(time).unwrap();
+        std::fs::rename(&new, &old).unwrap();
+        assert_eq!(plugins.scan(), ["LeGoTDP"]);
     }
 
     #[test]
@@ -267,5 +323,26 @@ mod tests {
             Conflicts::new(&link).scan(&diag).unwrap(),
             ["LeGo Vibe Control"]
         );
+    }
+
+    proptest! {
+        #![proptest_config(cases(48))]
+
+        /// Other plugins write these: a broken one hides neither a predecessor nor makes one up.
+        #[test]
+        fn any_manifest_beside_a_predecessors_changes_nothing(
+            any in any_json(), damage in damage(), junk in prop::collection::vec(any::<u8>(), 0..40), name in "[a-z]{1,9}"
+        ) {
+            let mut plugins = Plugins::new();
+            plugins.add("renamed", "\u{feff}{\"name\": \"LeGo_TDP\"}");
+            let other = dk::json!({"name": name, "any": any}).to_string();
+            let manifests = [other.clone().into_bytes(), damage.of(other.as_bytes()), junk, any.to_string().into_bytes()];
+            for (number, manifest) in manifests.iter().enumerate() {
+                plugins.add(&format!("other{number}"), "");
+                let path = plugins.0.0.join(format!("plugins/other{number}/plugin.json"));
+                std::fs::write(path, manifest).unwrap();
+            }
+            prop_assert_eq!(plugins.scan(), ["LeGoTDP"]);
+        }
     }
 }

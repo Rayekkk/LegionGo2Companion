@@ -13,12 +13,12 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use super::program::{self, Finished};
-use crate::diag::{FILES, Key, LOG_DIR, MAX_BYTES, MAX_RECORD, safe_text};
+use crate::diag::{FILES, Key, LOG_DIR, MAX_BYTES, MAX_RECORD, safe_text, stamp};
 
 pub(crate) const MAX_EVENTS: usize = 1000;
 const MAX_RESPONSE_BYTES: usize = 400 * 1024;
 const JOURNAL_LINE: usize = 16384;
-const JOURNAL_BYTES: [usize; 2] = [6 << 20, 16 << 10];
+pub(super) const JOURNAL_BYTES: [usize; 2] = [6 << 20, 16 << 10];
 const JOURNAL_LIMIT: Duration = Duration::from_secs(3);
 /// Who writes to the journal, as `legiongo2companion-<name>`.
 const SOURCES: [&str; 4] = ["backend", "fan", "firmware", "wifi"];
@@ -27,12 +27,6 @@ const LEVELS: [&str; 5] = ["debug", "info", "warning", "error", "critical"];
 fn is_name(text: &str) -> bool {
     let plain = |b: u8| b.is_ascii_alphanumeric() || b"_.-".contains(&b);
     (1..=80).contains(&text.len()) && text.bytes().all(plain)
-}
-
-/// `2026-12-15T10:11:12.123+00:00`: seconds since 1970 as the log writes them, so that text order is time order.
-pub(crate) fn stamp(seconds: i64, millis: u32) -> String {
-    let seconds = dk::time::iso(seconds);
-    format!("{}.{millis:03}+00:00", seconds.trim_end_matches('Z'))
 }
 
 /// A time with its offset (`…T10:11:12[.123](Z|+01:00)`) in UTC as [`stamp`] writes it.

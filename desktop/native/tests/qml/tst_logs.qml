@@ -116,10 +116,10 @@ TestCase {
     }
     function test_problems_are_the_default_and_all_is_one_tap_away(){
         fake.records=[{time:"2026-10-14T12:00:00Z",event:"a",component:"fan",source:"backend",level:"error"}];
-        compare(findChild(view,"option_warning").tone,"primary");
+        verify(findChild(view,"option_warning").chosen);
         compare(findChild(view,"logsCount").text,"1 problem in 1 collected events");
         mouseClick(findChild(view,"option_all"));compare(fake.level,"all");
-        compare(findChild(view,"option_all").tone,"primary");
+        verify(findChild(view,"option_all").chosen);
         compare(findChild(view,"logsCount").text,"1 of 1 collected events");
         mouseClick(findChild(view,"logsReset"));compare(fake.level,"warning");
     }

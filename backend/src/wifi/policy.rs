@@ -19,7 +19,7 @@ use super::parse::{
 use super::refusal;
 use super::scan::{HIGH_BANDS, SIX_GHZ};
 use super::transaction::{
-    ACTIVATION, BAND, Object, applied_iwd, flag, object, set, text, unix_now,
+    ACTIVATION, BAND, OWED, Object, applied_iwd, flag, object, set, text, unix_now,
 };
 use crate::core::work::STOPPED;
 use crate::diag::{Key, shown};
@@ -305,7 +305,10 @@ impl Net {
                 json!({}),
             );
         }
-        if let Err(conflicts) = self.recover() {
+        // the band setting itself may be what keeps a dropped network away
+        if let Err(conflicts) = self.recover()
+            && !(mode == BAND_POLICY_OFF && self.only_owed())
+        {
             let policy = self.load_settings()?["band_policy"].clone();
             return early(
                 "band_policy_recovery_required",
@@ -555,6 +558,8 @@ impl Net {
         let state = object(change.settings, "band_policy_state");
         let was_active =
             !change.profile.is_empty() && change.active.as_ref() == Some(&change.profile);
+        // an undone change may still owe a network: this one takes that over
+        let left = net.load_journal().unwrap_or_default();
         let mut journal = net.new_journal(
             "",
             json!({
@@ -569,6 +574,7 @@ impl Net {
                 "active_uuid_before": change.active.as_deref().unwrap_or_default(),
                 "backend_before": change.backend,
                 "iwd_before": change.iwd_now.to_json(),
+                OWED: text(&left, OWED),
             }),
         );
         let mut extra = Object::new();
@@ -579,6 +585,7 @@ impl Net {
         if let Some(refused) = net.arm(&mut journal, extra)? {
             return Ok(refused);
         }
+        net.disarm(&left);
         let error = match net.apply(&change, &mut journal) {
             Ok(answer) => return Ok(answer),
             // the plugin stops: the next start, or else the guard, undoes it; here no time is left for that
@@ -677,7 +684,7 @@ impl Net {
                     "The active WiFi profile changed; the new connection was preserved.",
                 ));
             }
-            match self.reconnect(uuid, !restarted, ACTIVATION, None) {
+            match self.reconnect(uuid, !restarted, ACTIVATION, None, false) {
                 Err(error) if !off || error.name() == STOPPED => return Err(error),
                 result => not_back = result.is_err(),
             }

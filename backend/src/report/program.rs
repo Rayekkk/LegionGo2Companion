@@ -123,8 +123,38 @@ mod tests {
             assert!(done.flooded && !done.late);
             assert_eq!(done.stdout.len() == 1000, full);
         }
+        // the limit holds for all of it, not for each piece that is read
+        let done = sh("exec head -c 100000 /dev/zero", long, [70_000, 64]);
+        assert!(done.flooded && done.stdout.len() == 70_000);
+        let done = sh("exec head -c 70000 /dev/zero", long, [70_000, 64]);
+        assert!(!done.flooded && done.stdout.len() == 70_000);
         assert!(began.elapsed() < Duration::from_secs(10));
         let missing = run(&["/nowhere/tool"], "C", long, [1, 1]).unwrap_err();
         assert_eq!(missing.name(), "FileNotFoundError");
+    }
+
+    #[test]
+    fn an_ended_program_does_not_run_on() {
+        let script = "echo $$ xxxxxxxxxxxxxxxxxxxx; exec sleep 120";
+        let done = sh(script, Duration::from_secs(60), [20, 64]);
+        assert!(done.flooded);
+        let text = String::from_utf8(done.stdout).unwrap();
+        let stat = format!("/proc/{}/stat", text.split(' ').next().unwrap());
+        let began = Instant::now();
+        // gone, or dead and not waited for
+        while std::fs::read_to_string(&stat).is_ok_and(|stat| !stat.contains(") Z ")) {
+            assert!(began.elapsed() < Duration::from_secs(60), "still running");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn a_program_that_closed_its_output_is_waited_for_until_the_limit() {
+        let long = Duration::from_secs(20);
+        let done = sh("exec >&- 2>&-; sleep 0.3; exit 3", long, [64, 64]);
+        assert!(!done.late && done.code == Some(3), "{done:?}");
+        let short = Duration::from_millis(200);
+        let done = sh("exec >&- 2>&-; exec sleep 60", short, [64, 64]);
+        assert!(done.late && done.code.is_none());
     }
 }

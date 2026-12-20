@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 
+mod random;
+
 use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -13,7 +15,7 @@ use tokio::sync::Semaphore;
 
 use super::{Bridge, Desktop, MAX_CLIENTS, RPC_LIMIT, new_token, same};
 use crate::core::testing::{Fakes, run};
-use crate::core::{Name, Source};
+use crate::core::{Core, Module, Name, Source};
 
 /// The started plugin and its bridge.
 struct Served {
@@ -121,6 +123,7 @@ fn only_the_app_with_its_token_gets_in() {
             (("Sec-Fetch-Site", "cross-site"), 403, source),
             (("Transfer-Encoding", "chunked"), 403, source),
             (("Content-Length", "65537"), 413, "Request too large."),
+            (("Content-Length", "100000"), 413, "Request too large."),
             (("Content-Length", "+5"), 400, "Malformed request."),
             (("Content-Length", "1000000"), 400, "Malformed request."),
             (("Content-Type", "text/plain"), 400, "Malformed request."),
@@ -161,6 +164,35 @@ fn only_the_app_with_its_token_gets_in() {
 }
 
 #[test]
+fn a_body_may_come_in_parts_and_be_as_large_as_the_limit() {
+    run(async {
+        let app = served().await;
+        let body = r#"{"method":"desktop_context","args":[]}"#;
+        // longer than one read takes
+        let long = format!("{body}{}", " ".repeat(4000));
+        assert_eq!(app.send(&app.request(&long, &[])).await.0, 200);
+        let length = |length: &str| {
+            let request = app.request(body, &[("Content-Length", length)]);
+            let (head, _) = request.split_once("\r\n\r\n").unwrap();
+            app.bridge.headers(head.as_bytes())
+        };
+        assert_eq!(length("65536"), Ok(65536));
+        assert_eq!(length("65537").unwrap_err().0, 413);
+        app.desktop.close().await;
+    });
+}
+
+#[test]
+fn a_test_of_the_core_opens_no_bridge() {
+    run(async {
+        let app = served().await;
+        app.desktop.close().await;
+        app.desktop.start(&app.plugin.core).await;
+        assert!(app.desktop.bridge.lock().await.is_none());
+    });
+}
+
+#[test]
 fn the_app_makes_only_its_calls_and_gets_the_state_or_the_error() {
     run(async {
         let app = served().await;
@@ -186,8 +218,10 @@ fn the_app_makes_only_its_calls_and_gets_the_state_or_the_error() {
         }
         // the app's own two take no arguments
         assert_eq!(app.call("desktop_context", json!([1])).await.1, hidden);
+        assert_eq!(app.call("desktop_get_logs", json!([1])).await.1, hidden);
         let invalid = (409, json!("Invalid RPC request."));
         assert_eq!(app.call("get_caps", json!(vec![1; 13])).await, invalid);
+        assert_ne!(app.call("get_caps", json!(vec![1; 12])).await, invalid);
         assert_eq!(app.call("get_caps", json!({})).await, invalid);
         let request = app.request(r#"{"method":5,"args":[]}"#, &[]);
         assert_eq!(app.send(&request).await, invalid);
@@ -204,8 +238,10 @@ fn the_app_makes_only_its_calls_and_gets_the_state_or_the_error() {
 fn the_app_learns_the_game_the_panel_reported() {
     run(async {
         let app = served().await;
-        app.plugin.root.write("proc/1234/comm", "gamescope-wl\n");
         app.plugin.root.write("proc/55/comm", "reaper\n");
+        let (_, context) = app.call("desktop_context", json!([])).await;
+        assert_eq!(context["gamescope"], json!(false));
+        app.plugin.root.write("proc/1234/comm", "gamescope-wl\n");
         app.plugin.root.write(
             "proc/55/cmdline",
             "/x/reaper\0SteamLaunch\0AppId=70\0--\0game",
@@ -221,6 +257,14 @@ fn the_app_learns_the_game_the_panel_reported() {
         assert_eq!(panel.await.unwrap()["ok"], json!(true));
         let (_, context) = app.call("desktop_context", json!([])).await;
         assert_eq!(context["app_id"], json!("620"));
+        // a conflict closes the plugin: there is no game to set anything for
+        let other = app.plugin.root.0.join("plugins/LeGoTDP");
+        std::fs::create_dir(other).unwrap();
+        tokio::time::sleep(Duration::from_secs(6)).await; // scanned every five
+        assert_eq!(app.plugin.core.status()["blocked"], json!(true));
+        assert_eq!(app.plugin.core.reported_game().as_deref(), Some("620"));
+        let (_, context) = app.call("desktop_context", json!([])).await;
+        assert_eq!(context["app_id"], json!(""));
         app.desktop.close().await;
     });
 }
@@ -243,6 +287,27 @@ fn the_app_reads_the_log_until_the_plugin_stops() {
 }
 
 #[test]
+fn only_the_plugin_on_the_real_system_opens_its_bridge() {
+    run(async {
+        for real in [true, false] {
+            let plugin = Fakes::new();
+            #[cfg(unix)]
+            install::payload(&plugin.root, "one");
+            let mut env = plugin.core.env.clone();
+            if real {
+                env.root = crate::core::root::Root::system();
+            }
+            let modules = plugin.modules.iter().map(|m| m.clone() as Rc<dyn Module>);
+            let core = Core::new(env, modules.collect());
+            let desktop = Desktop::new(&core.env);
+            desktop.start(&core).await;
+            assert_eq!(desktop.bridge.lock().await.is_some(), real);
+            desktop.close().await;
+        }
+    });
+}
+
+#[test]
 fn a_slow_client_is_told_and_one_that_leaves_holds_nothing() {
     run(async {
         let app = served().await;
@@ -257,6 +322,14 @@ fn a_slow_client_is_told_and_one_that_leaves_holds_nothing() {
         let endless = "x".repeat(super::MAX_HEADERS);
         assert_eq!(app.send(&endless).await.0, 400);
         assert_eq!(app.events(), ["request_deadline", "malformed_request"]);
+        // the headers may take up all they are allowed, and no more
+        let body = r#"{"method":"desktop_context","args":[]}"#;
+        let empty = app.request(body, &[("X-Pad", "x")]).len() - body.len() - 1;
+        for (over, status) in [(0, 200), (1, 400)] {
+            let pad = "x".repeat(super::MAX_HEADERS + over - empty);
+            let request = app.request(body, &[("X-Pad", &pad)]);
+            assert_eq!(app.send(&request).await.0, status, "{over}");
+        }
         // as many connections as it takes, and the next is closed at once
         let mut clients = vec![];
         for _ in 0..MAX_CLIENTS {
@@ -352,6 +425,7 @@ fn every_token_is_new_and_compared_whole() {
     }
     assert_ne!(a, b);
     assert!(same(&a, &a) && same("", ""));
+    assert!(!same("ab", "ba") && !same("aabb", "bbaa")); // differences that cancel out
     for other in [&*b, "", &a[1..], &a[..42], &format!("{a}x")] {
         assert!(!same(&a, other));
     }
@@ -390,13 +464,13 @@ mod install {
         root.write(&format!("{PLUGIN}/desktop/icon.svg"), "<svg/>");
     }
 
-    struct Home {
-        root: Scratch,
+    pub struct Home {
+        pub root: Scratch,
         env: crate::core::Env,
     }
 
     impl Home {
-        fn new() -> Self {
+        pub fn new() -> Self {
             let root = Scratch::new();
             payload(&root, "one");
             let env = env(&root);
@@ -408,14 +482,14 @@ mod install {
         fn app(&self) -> DesktopInstall {
             DesktopInstall::new(self.env.plugin.clone(), self.account()).unwrap()
         }
-        fn install(&self) -> Result<(), dk::Error> {
+        pub fn install(&self) -> Result<(), dk::Error> {
             self.app().install(ORIGIN, "secret-token", &self.env.diag)
         }
         fn path(&self, path: &str) -> PathBuf {
             self.root.0.join(path)
         }
         /// Every file below home.
-        fn files(&self) -> Vec<String> {
+        pub fn files(&self) -> Vec<String> {
             let home = self.path("home/deck");
             let (mut folders, mut files) = (vec![home.clone()], vec![]);
             while let Some(folder) = folders.pop() {
@@ -537,6 +611,99 @@ mod install {
     }
 
     #[test]
+    fn a_pipe_in_the_place_of_the_copy_is_refused_unread() {
+        use nix::sys::stat::Mode;
+        let home = Home::new();
+        home.install().unwrap();
+        let copy = home.path(PRIVATE).join(APP);
+        fs::remove_file(&copy).unwrap();
+        nix::unistd::mkfifo(&copy, Mode::S_IRWXU).unwrap();
+        // nobody at its other end, unless the install waits for one
+        let (done, finished) = std::sync::mpsc::channel::<()>();
+        let end = copy.clone();
+        let rescue = std::thread::spawn(move || {
+            let waited = finished.recv_timeout(Duration::from_secs(30)).is_err();
+            waited.then(|| fs::OpenOptions::new().read(true).write(true).open(end))
+        });
+        let refused = home.install().unwrap_err();
+        assert_eq!(refused.name(), dk::fs::UNSAFE_PATH, "{refused}");
+        let _ = done.send(());
+        assert!(rescue.join().unwrap().is_none(), "it waited");
+        // held open, so that a read would find no end
+        let mut open = fs::OpenOptions::new();
+        let _pipe = open.read(true).write(true).open(&copy).unwrap();
+        let refused = home.install().unwrap_err();
+        assert_eq!(refused.name(), dk::fs::UNSAFE_PATH, "{refused}");
+    }
+
+    #[test]
+    fn a_folder_is_safe_only_as_roots_or_the_users() {
+        let home = Home::new();
+        let (app, user) = (home.app(), home.account().uid);
+        let mut info = nix::sys::stat::stat(&home.path("home/deck")).unwrap();
+        info.st_mode = 0o40755;
+        for (owner, safe) in [(0, true), (user, true), (user + 1, false)] {
+            info.st_uid = owner;
+            assert_eq!(app.safe(&info), safe, "{owner}");
+        }
+    }
+
+    #[test]
+    fn only_the_folder_with_the_token_is_closed_to_others() {
+        let home = Home::new();
+        let mode = |path: &str| fs::metadata(home.path(path)).unwrap().mode() & 0o777;
+        home.install().unwrap();
+        for path in [".local", ".local/share", ".config", ".config/autostart"] {
+            assert_eq!(mode(&format!("home/deck/{path}")), 0o755, "{path}");
+        }
+        home.mode(PRIVATE, 0o755);
+        home.install().unwrap();
+        assert_eq!(mode(PRIVATE), 0o700);
+        assert_eq!(mode("home/deck/.local/share/applications"), 0o755);
+    }
+
+    /// No file is said to be there when the disk may not have kept it.
+    #[test]
+    fn a_disk_that_fails_at_any_step_is_told() {
+        use dk::fs::fault;
+        let home = Home::new();
+        fault::record();
+        home.install().unwrap();
+        let steps = fault::steps();
+        fault::clear();
+        assert!(steps.contains(&fault::Step::SyncFolder));
+        for (k, step) in steps.iter().enumerate() {
+            let home = Home::new();
+            fault::fail_at_step(k, fault::EIO);
+            let result = home.install();
+            fault::clear();
+            let skipped = ["app_shortcut_install_failed", "autostart_install_failed"];
+            let logged = skipped.iter().any(|e| home.env.diag.find(e).is_some());
+            assert!(result.is_err() || logged, "{k}: {step:?}");
+            home.install().unwrap();
+        }
+    }
+
+    #[test]
+    #[ignore = "needs root, to give files away"]
+    fn owners_a_file_of_roots_becomes_the_users_again() {
+        use std::os::unix::fs::chown;
+        let home = Home::new();
+        home.install().unwrap();
+        let user = home.account().uid;
+        assert_ne!(user, 0);
+        let files = [APP, "session.json"].map(|name| home.path(PRIVATE).join(name));
+        for file in &files {
+            chown(file, Some(0), Some(0)).unwrap();
+        }
+        home.install().unwrap(); // else the app could not read its token
+        for file in &files {
+            let info = fs::metadata(file).unwrap();
+            assert_eq!((info.uid(), info.gid()), (user, home.account().gid));
+        }
+    }
+
+    #[test]
     fn a_damaged_or_unsafe_program_is_not_published() {
         let home = Home::new();
         let program = format!("{PLUGIN}/dist/desktop/{APP}");
@@ -552,6 +719,13 @@ mod install {
         let manifest = format!("{PLUGIN}/dist/desktop/native-manifest.json");
         home.root.write(&manifest, "{}");
         refused("Unsupported native Desktop payload.");
+        for (key, other) in [("platform", "linux-aarch64"), ("executable", "other")] {
+            payload(&home.root, "one");
+            let mut changed: Value = serde_json::from_str(&home.root.read(&manifest)).unwrap();
+            changed[key] = json!(other);
+            home.root.write(&manifest, &changed.to_string());
+            refused("Unsupported native Desktop payload.");
+        }
         payload(&home.root, "one");
         fs::rename(home.path(&program), home.path("elsewhere")).unwrap();
         symlink(home.path("elsewhere"), home.path(&program)).unwrap();

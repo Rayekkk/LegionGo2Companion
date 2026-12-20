@@ -179,7 +179,7 @@ private slots:
         local.insert("error",QVariantMap{{"type","OSError"},{"errno",104},{"message","privateExceptionMarker"}});
         writeRows(logs,{local},"not-json\n");
         RpcClient rpc(temp.filePath("missing-session"));LogViewer viewer(&rpc,logs,temp.path());viewer.setLevel("all");
-        // Backend rows arrive sanitized (diagnostics_reader); only their known fields are kept.
+        // Backend rows arrive sanitized (backend/src/report/logs.rs); only their known fields are kept.
         auto backend=entry("failed");backend.insert("args","privateArgumentMarker");
         backend.insert("context",QVariantMap{{"reason","timeout"}});backend.insert("error",QVariantMap{{"type","OSError"},{"errno",104}});
         viewer.refresh();complete(rpc,viewer,{backend,QVariantMap{{"event","bad"}}});WAIT_VERIFY(!viewer.loading());

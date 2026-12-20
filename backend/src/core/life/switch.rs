@@ -6,14 +6,18 @@
 //! The choice is saved before the hardware changes: a switch cut short is finished at the next start (`pending` gives
 //! the hardware back and never starts the module; `resume` is brought back after the start).
 
+use std::future::{Future, poll_fn};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::pin::pin;
 use std::rc::Rc;
+use std::task::Poll;
 use std::time::Duration;
 
-use dk::{Error, Value, json};
+use dk::{Error, Map, Value, json};
 use tokio::time::Instant;
 
-use super::{Choice, Core, Health, Held, START_LIMIT};
-use crate::core::work::{Kind, PAUSED, STOPPED, Stop, spawn};
+use super::{Choice, Core, Held, START_LIMIT};
+use crate::core::work::{Kind, PAUSED, STOPPED, Stop, spawn, stopped};
 use crate::core::{Name, refusal_code};
 use crate::diag::{Key, shown};
 
@@ -31,6 +35,8 @@ pub(super) const REFUSALS: [&str; 8] = [
 /// After an update the band policy waits for Wi-Fi to connect again: about two minutes, then the next start tries.
 const BAND_RETRY: Duration = Duration::from_secs(20);
 const BAND_ATTEMPTS: u32 = 6;
+/// How often a start that waits for a clean conflict scan looks again.
+const GUARD_POLL: Duration = Duration::from_secs(1);
 
 /// Work ended by a stop or a pause: nothing failed, and what is saved says how to go on.
 fn interrupted(error: &Error) -> bool {
@@ -38,20 +44,17 @@ fn interrupted(error: &Error) -> bool {
 }
 
 impl Core {
-    /// Start these modules, the enabled ones that apply, and let what is left from before go on beside the calls.
+    /// Start these modules, the enabled ones that apply and do not run yet, and let what is left from before go on
+    /// beside the calls. While the conflict scan fails nothing starts; after a conflict or a stop nothing ever does.
     pub(super) async fn start_modules(self: &Rc<Self>, names: &[Name]) {
         let _one = self.pass.lock().await;
+        if !self.cleared().await {
+            return;
+        }
         for &name in names {
             let slot = self.slot(name);
-            if slot.choice().pending && slot.applies() && !self.paused(name) {
-                let me = self.clone();
-                spawn(&self.env.diag, async move {
-                    let _held = me.hold(&[name]).await;
-                    if me.slot(name).choice().pending && !me.closing.requested() {
-                        me.withdraw(name, "module_recovery_failed").await;
-                        me.publish();
-                    }
-                });
+            if slot.choice().pending {
+                self.settle(name);
             }
         }
         for &name in names {
@@ -59,8 +62,9 @@ impl Core {
             if self.closing.requested() || !self.started.get() {
                 return;
             }
-            // the user may be turning it on right now
-            if !slot.enabled() || !slot.applies() || self.paused(name) || slot.starting.get() {
+            // the user may be turning it on right now, or have done so while this waited
+            let runs = slot.starting.get() || slot.running.get();
+            if !slot.enabled() || !slot.applies() || self.paused(name) || runs {
                 continue;
             }
             if let Some((Ok(()), held)) = self.start_in_turn(name, None).await
@@ -75,6 +79,43 @@ impl Core {
                 });
             }
         }
+    }
+
+    /// Wait while the conflict scan fails; `false` after a conflict or a stop. Whatever waited for anything else asks
+    /// again before it begins in a module that does not run.
+    async fn cleared(&self) -> bool {
+        while self.started.get() && self.shut() {
+            if self.wait_or_close(GUARD_POLL).await {
+                return false;
+            }
+        }
+        self.started.get()
+    }
+
+    /// Beside the calls, once nothing else works in the module: make it what the user chose, as far as the plugin's
+    /// state allows. Whatever leaves that undone (turning off what still starts, a pause of the controllers) asks for
+    /// it here instead of finishing it where it happens to notice.
+    pub(super) fn settle(self: &Rc<Self>, name: Name) {
+        let me = self.clone();
+        spawn(&self.env.diag, async move {
+            let held = me.hold(&[name]).await;
+            let slot = me.slot(name);
+            if !me.cleared().await || !slot.applies() || me.paused(name) {
+                return; // the next start, the module's hardware or the end of the pause asks again
+            }
+            if slot.choice().pending {
+                me.withdraw(name, "module_recovery_failed").await;
+            } else if slot.enabled() && !slot.running.get() {
+                if let Some((Ok(()), _held)) = me.start_in_turn(name, Some(held)).await {
+                    let _ = me.bring_back(name).await; // noted in the module's status
+                }
+            } else if slot.enabled() && !slot.choice().resume.is_empty() {
+                let _ = me.bring_back(name).await;
+            } else {
+                return;
+            }
+            me.publish();
+        });
     }
 
     pub(super) fn paused(&self, name: Name) -> bool {
@@ -145,7 +186,7 @@ impl Core {
 
     /// A start that panicked: not ready, with a text.
     fn crashed(&self, name: Name) -> Error {
-        let error = Error::new("PanicException", "The module stopped unexpectedly.");
+        let error = panicked();
         self.note_failed_start(name, &error);
         error
     }
@@ -157,35 +198,36 @@ impl Core {
             .failure()
             .error(error)
             .log();
-        *self.slot(name).health.borrow_mut() = Health {
-            ready: false,
-            error: shown(error),
-        };
+        *self.slot(name).failure.borrow_mut() = shown(error);
     }
 
     async fn start_one(&self, name: Name) -> Result<(), Error> {
         let slot = self.slot(name);
-        let stop = Stop::default();
-        if self.closing.requested() {
-            stop.request();
+        if !self.cleared().await {
+            return Err(stopped());
         }
-        *slot.stop.borrow_mut() = stop;
-        let failed_before = !slot.ready();
-        *slot.health.borrow_mut() = Health {
-            ready: false,
-            error: String::new(),
-        };
+        if !slot.enabled() {
+            return Ok(()); // turned off while this waited for its turn
+        }
+        if slot.running.get() {
+            return Ok(()); // started by a switch or a pass while this waited for the queue
+        }
+        *slot.stop.borrow_mut() = Stop::default();
+        let failed_before = !slot.failure.take().is_empty();
         let result = async {
             if failed_before {
                 // the failed start may have left monitors: they end before new ones begin
                 self.stop_module(name).await?;
+                if !self.cleared().await {
+                    return Err(stopped()); // that took a while
+                }
             }
             slot.module.start(self.op(name, Kind::Start)).await
         }
         .await;
         match result {
             Ok(()) => {
-                slot.health.borrow_mut().ready = true;
+                slot.running.set(true);
                 Ok(())
             }
             Err(error) if error.name() == STOPPED => {
@@ -200,7 +242,7 @@ impl Core {
                 self.note_failed_start(name, &error);
                 if let Err(cleanup) = self.stop_module(name).await {
                     let text = format!(" Cleanup failed: {}", shown(&cleanup));
-                    slot.health.borrow_mut().error += &text;
+                    *slot.failure.borrow_mut() += &text;
                 }
                 Err(error)
             }
@@ -209,50 +251,49 @@ impl Core {
 
     async fn finish_late(self: &Rc<Self>, name: Name, began: Instant) {
         let slot = self.slot(name);
-        if slot.ready() {
+        if slot.running.get() {
             self.env
                 .diag
                 .event(name.as_str(), "module_started_late")
                 .with(Key::Seconds, seconds(began))
                 .log();
         }
-        if !self.closing.requested() && self.started.get() {
-            if slot.choice().pending {
-                self.withdraw(name, "module_recovery_failed").await; // turned off while it started
-            } else if slot.ready() && slot.choice() != Choice::on() {
-                let _ = self.bring_back(name).await; // noted in the module's status
-            }
+        if slot.running.get() && slot.choice() != Choice::on() {
+            let _ = self.bring_back(name).await; // noted in the module's status
         }
         slot.starting.set(false);
         self.publish();
     }
 
     /// Bring back what the user had before the module was turned off or the plugin updated, and save that it is done.
-    /// The module's queue is held.
+    /// The module's queue is held. Nothing, when it was turned off or everything stopped meanwhile.
     async fn bring_back(self: &Rc<Self>, name: Name) -> Result<(), Error> {
         let slot = self.slot(name);
         let choice = slot.choice();
         let mut result = Ok(());
-        if !choice.resume.is_empty() {
+        let goes_on = self.started.get() && slot.enabled();
+        if goes_on && !choice.resume.is_empty() {
             slot.starting.set(true);
-            let op = self.op(name, Kind::Work);
-            result = slot.module.restore(op, choice.resume.clone()).await;
+            result = self.restore(name, choice.resume.clone()).await;
         }
-        if result.is_ok() && !slot.choice().pending {
-            result = self.choose(name, Choice::on()).await;
-        }
-        if slot.choice().pending {
-            // turned off meanwhile, also while that was saved
-            self.withdraw(name, "module_recovery_failed").await;
-            slot.starting.set(false);
-            return Ok(());
+        if goes_on && result.is_ok() {
+            result = self.choose(name, |now| now.wanted().then(Choice::on)).await;
         }
         slot.starting.set(false);
+        if !slot.enabled() {
+            return Ok(()); // turned off meanwhile, also while that was saved
+        }
         match &result {
-            Err(error) if !interrupted(error) && (choice.update || name == Name::Wifi) => {
+            // after an update a crash is one of the start: the module stays on and its status says why it does not run
+            Err(_) if choice.update && !slot.running.get() => {}
+            Err(error)
+                if !interrupted(error)
+                    && slot.running.get()
+                    && (choice.update || name == Name::Wifi) =>
+            {
                 // The module goes on without its choice, which waits; only what changed nothing is tried again. Without
                 // the module, a band policy that does not apply here could not even be turned off.
-                self.postpone_band(&choice, error);
+                self.postpone_band(error);
                 result = Ok(());
             }
             Err(error) if !interrupted(error) => self.give_up(name, &choice, error).await,
@@ -261,37 +302,22 @@ impl Core {
         result
     }
 
-    /// The same beside the calls, for a module that runs but whose choices still wait: a pause cut that short.
-    pub(super) fn bring_back_later(self: &Rc<Self>, name: Name) {
-        let slot = self.slot(name);
-        let waits = move |me: &Self| {
-            let (slot, choice) = (me.slot(name), me.slot(name).choice());
-            slot.enabled() && slot.ready() && !choice.pending && !choice.resume.is_empty()
-        };
-        if !waits(self) || slot.starting.get() {
-            return;
+    async fn restore(&self, name: Name, resume: Map<String, Value>) -> Result<(), Error> {
+        let module = &self.slot(name).module;
+        let restored = caught(module.restore(self.op(name, Kind::Work), resume)).await;
+        if let Some(result) = restored {
+            return result;
         }
-        let me = self.clone();
-        spawn(&self.env.diag, async move {
-            let _held = me.hold(&[name]).await;
-            if waits(&me) && !me.closing.requested() {
-                let _ = me.bring_back(name).await; // noted in the module's status
-                me.publish();
-            }
-        });
+        let error = self.crashed(name);
+        let _ = self.stop_module(name).await; // nobody knows what it left
+        Err(error)
     }
 
     /// Turning the module on failed: it is off, and its cleanup has to be confirmed before the next try.
     async fn give_up(&self, name: Name, choice: &Choice, error: &Error) {
-        let slot = self.slot(name);
-        *slot.choice.borrow_mut() = Some(Choice {
-            pending: true,
-            resume: choice.resume.clone(),
-            error: shown(error),
-            ..Choice::default()
-        });
-        self.save_noted(name).await;
-        if slot.ready()
+        *self.slot(name).reason.borrow_mut() = shown(error);
+        self.keep_pending(name, choice.resume.clone(), error).await;
+        if self.slot(name).running.get()
             && let Err(error) = self.stop_module(name).await
         {
             self.env
@@ -303,18 +329,7 @@ impl Core {
         }
     }
 
-    async fn save_noted(&self, name: Name) {
-        if let Err(error) = self.save().await {
-            self.env
-                .diag
-                .event(name.as_str(), "module_recovery_persist_failed")
-                .failure()
-                .error(&error)
-                .log();
-        }
-    }
-
-    fn postpone_band(self: &Rc<Self>, choice: &Choice, error: &Error) {
+    fn postpone_band(self: &Rc<Self>, error: &Error) {
         if !REFUSALS.contains(&refusal_code(error).unwrap_or_default()) {
             return self.band_event("band_policy_restore_postponed", 1, error);
         }
@@ -324,13 +339,9 @@ impl Core {
             .warning()
             .error(error)
             .log();
-        if !self.retrying_band.replace(true) {
-            let (me, choice) = (self.clone(), choice.clone());
-            spawn(&self.env.diag, async move {
-                me.retry_band(choice).await;
-                me.retrying_band.set(false);
-            });
-        }
+        let wait = self.band_wait.get() + 1;
+        self.band_wait.set(wait);
+        spawn(&self.env.diag, self.clone().retry_band(wait));
     }
 
     fn band_event(&self, action: &str, attempts: u32, error: &Error) {
@@ -343,21 +354,24 @@ impl Core {
             .log();
     }
 
-    /// Until Wi-Fi is back; a switch of the module or a new choice of the user ends it.
-    async fn retry_band(self: &Rc<Self>, choice: Choice) {
+    /// Until Wi-Fi is back; turning the module off or a new choice of the user ends it.
+    async fn retry_band(self: Rc<Self>, wait: u64) {
         let slot = self.slot(Name::Wifi);
         for attempt in 1..=BAND_ATTEMPTS {
             if self.wait_or_close(BAND_RETRY).await {
                 return;
             }
             let _held = self.hold(&[Name::Wifi]).await;
-            if self.closing.requested() || self.shut() || slot.choice() != choice || !slot.ready() {
+            let choice = slot.choice();
+            let waits = choice.wanted() && slot.running.get() && !choice.resume.is_empty();
+            if !self.cleared().await || !waits || self.band_wait.get() != wait {
                 return; // what is still saved waits for the next start
             }
-            let op = self.op(Name::Wifi, Kind::Work);
-            let mut result = slot.module.restore(op, choice.resume.clone()).await;
+            let mut result = self.restore(Name::Wifi, choice.resume).await;
             if result.is_ok() {
-                result = self.choose(Name::Wifi, Choice::on()).await;
+                result = self
+                    .choose(Name::Wifi, |now| now.wanted().then(Choice::on))
+                    .await;
             }
             match result {
                 Ok(()) => {
@@ -381,11 +395,9 @@ impl Core {
 
     /// End the module's work (its queue is held).
     pub(super) async fn stop_module(&self, name: Name) -> Result<(), Error> {
-        let unloaded = self
-            .slot(name)
-            .module
-            .unload(self.op(name, Kind::Cleanup))
-            .await;
+        self.slot(name).running.set(false);
+        let module = &self.slot(name).module;
+        let unloaded = no_panic(module.unload(self.op(name, Kind::Cleanup))).await;
         self.env.shared.drain(name).await; // threads outlive the task that waited for them
         unloaded?;
         self.env.diag.event(name.as_str(), "module_stopped").log();
@@ -397,17 +409,19 @@ impl Core {
     pub(super) async fn withdraw(&self, name: Name, event: &str) {
         let slot = self.slot(name);
         let resume = slot.choice().resume;
-        let result = async {
+        let result = no_panic(async {
             self.stop_module(name).await?;
             let done = slot.module.withdraw(self.op(name, Kind::Cleanup)).await;
             self.env.shared.drain(name).await;
             done?;
-            let off = Choice {
-                resume: resume.clone(),
-                ..Choice::default()
+            let off = |_| {
+                Some(Choice {
+                    resume: resume.clone(),
+                    ..Choice::off(&slot.reason.borrow())
+                })
             };
             self.choose(name, off).await
-        }
+        })
         .await;
         if let Err(error) = result {
             self.env
@@ -416,13 +430,7 @@ impl Core {
                 .failure()
                 .error(&error)
                 .log();
-            *slot.choice.borrow_mut() = Some(Choice {
-                pending: true,
-                resume,
-                error: shown(&error),
-                ..Choice::default()
-            });
-            self.save_noted(name).await;
+            self.keep_pending(name, resume, &error).await;
         }
     }
 
@@ -440,13 +448,17 @@ impl Core {
                 "This module does not apply to this console.",
             ));
         }
-        if enabled && slot.starting.get() {
+        if enabled && self.starting(slot) {
             return Err(Error::refusal(
                 "This module is still starting. Try again when it has finished.",
             ));
         }
+        let asked = slot.asked.get() + 1;
+        slot.asked.set(asked);
         if !enabled && slot.starting.get() {
-            self.turn_off_starting(name).await?;
+            // its hardware work is never cut short: it is given back when the start ends
+            self.mark_off(name).await?;
+            self.settle(name);
             self.publish();
             return Ok(self.modules());
         }
@@ -454,6 +466,10 @@ impl Core {
         let own = [name];
         let group: &[Name] = if name.is_controller() { &group } else { &own };
         let held = self.hold(group).await;
+        drop(slot.marking.lock().await);
+        if slot.asked.get() != asked {
+            return Ok(self.modules()); // the user has changed their mind since
+        }
         // it may have waited: what let it in is checked again
         self.admit_open()?;
         if self.paused(name) {
@@ -469,27 +485,29 @@ impl Core {
 
     async fn turn_on(self: &Rc<Self>, name: Name, held: Held) -> Result<(), Error> {
         let slot = self.slot(name);
+        if slot.choice().pending && slot.choice().error.is_empty() {
+            self.withdraw(name, "module_withdraw_failed").await; // turned off just before
+        }
         let choice = slot.choice();
         if choice.pending {
             return Err(Error::refusal(
                 "Retry disabling this module to finish restoration first.",
             ));
         }
-        if slot.enabled() && slot.ready() {
+        if slot.enabled() && slot.running.get() {
             return Ok(());
         }
         let on = Choice {
             resume: choice.resume.clone(),
             ..Choice::on()
         };
-        self.choose(name, on.clone()).await?;
+        self.choose(name, |now| (!now.pending).then(|| on.clone()))
+            .await?;
         match self.start_in_turn(name, Some(held)).await {
             None => Ok(()), // it goes on alone: the status says "starting"
             Some((Ok(()), _held)) => self.bring_back(name).await,
             Some((Err(error), _held)) => {
-                if slot.choice().pending {
-                    self.withdraw(name, "module_recovery_failed").await; // turned off meanwhile
-                } else if !interrupted(&error) {
+                if slot.enabled() && !interrupted(&error) {
                     self.give_up(name, &on, &error).await;
                 }
                 self.publish();
@@ -498,25 +516,14 @@ impl Core {
         }
     }
 
-    async fn turn_off(&self, name: Name, _held: Held) -> Result<(), Error> {
+    async fn turn_off(self: &Rc<Self>, name: Name, _held: Held) -> Result<(), Error> {
         let slot = self.slot(name);
         if !slot.enabled() && !slot.choice().pending {
             return Ok(());
         }
-        if slot.enabled() {
-            self.release_fan(name).await?;
-        }
         self.mark_off(name).await?;
         self.withdraw(name, "module_withdraw_failed").await;
         Ok(())
-    }
-
-    /// Its hardware work is never cut short: the module is withdrawn when the start ends.
-    async fn turn_off_starting(&self, name: Name) -> Result<(), Error> {
-        if self.slot(name).enabled() {
-            self.release_fan(name).await?;
-        }
-        self.mark_off(name).await
     }
 
     /// The fan goes back to the firmware first, also when the choice cannot be saved and beside a start that hangs.
@@ -538,8 +545,14 @@ impl Core {
     }
 
     /// Save that the module is to be off, with what turning it on again brings back.
-    async fn mark_off(&self, name: Name) -> Result<(), Error> {
+    async fn mark_off(self: &Rc<Self>, name: Name) -> Result<(), Error> {
         let slot = self.slot(name);
+        let _one = slot.marking.lock().await;
+        if slot.enabled() {
+            self.release_fan(name).await?;
+        } else if !slot.choice().pending {
+            return Ok(()); // off already
+        }
         let choice = slot.choice();
         // what is still to be brought back is the user's choice; the live state is only what came before it
         let resume = match choice.pending || choice.update || !choice.resume.is_empty() {
@@ -551,10 +564,34 @@ impl Core {
             resume,
             ..Choice::default()
         };
-        self.choose(name, off).await?;
+        let saved = self.choose(name, |_| Some(off)).await;
+        if saved.is_err() {
+            self.settle(name); // it is on again: a start that met it as off left it to this
+        }
+        saved?;
+        slot.reason.take();
         self.publish();
         Ok(())
     }
+}
+
+fn panicked() -> Error {
+    Error::new("PanicException", "The module stopped unexpectedly.")
+}
+
+/// `None`: the work panicked.
+async fn caught<T>(work: impl Future<Output = T>) -> Option<T> {
+    let mut work = pin!(work);
+    poll_fn(|cx| {
+        let polled = catch_unwind(AssertUnwindSafe(|| work.as_mut().poll(cx)));
+        polled.map_or(Poll::Ready(None), |done| done.map(Some))
+    })
+    .await
+}
+
+/// A panic is an error like any other: what comes after the work is still done.
+pub(super) async fn no_panic<T>(work: impl Future<Output = Result<T, Error>>) -> Result<T, Error> {
+    caught(work).await.unwrap_or_else(|| Err(panicked()))
 }
 
 fn seconds(since: Instant) -> f64 {

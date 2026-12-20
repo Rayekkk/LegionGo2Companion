@@ -2,6 +2,10 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Portions copyright (c) 2026 piyush-tyagi-13 and M4ttiA, MIT - see LICENSE.MIT
 
+mod profiles;
+mod random;
+mod watch;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -30,6 +34,8 @@ struct FakeState {
     hhd: bool,
     ff_node: Option<PathBuf>,
     rumble_calls: Vec<(u16, u16)>,
+    /// Done once, when the pad is looked for.
+    on_search: Option<Box<dyn FnOnce() + Send>>,
 }
 
 struct FakeHw {
@@ -82,12 +88,11 @@ impl FakeHw {
 
 impl VibeHw for FakeHw {
     fn discover_go2(&self, _root: &Root) -> Option<(PathBuf, &'static str)> {
-        self.state
-            .lock()
-            .unwrap()
-            .dev_dir
-            .clone()
-            .map(|p| (p, "fake"))
+        let mut st = self.state.lock().unwrap();
+        if let Some(then) = st.on_search.take() {
+            then();
+        }
+        st.dev_dir.clone().map(|p| (p, "fake"))
     }
 
     fn discover_go_s(&self, _root: &Root) -> Option<PathBuf> {
@@ -293,6 +298,53 @@ fn pure_functions_and_evdev_structs_match_2_5_0_vectors() {
         legion_sys::pack_input_event(1_700_000_000, 123_456, 7, 1).as_slice(),
         decode_hex(suite["input_event"].as_str().unwrap()).as_slice()
     );
+}
+
+#[cfg(unix)] // the name of the rings has colons
+#[test]
+fn a_go_s_needs_its_driver_and_its_rings() {
+    run(async {
+        for (driver, rings) in [(false, false), (true, false), (false, true), (true, true)] {
+            let rig = Rig::go_s();
+            if driver {
+                rig._scratch.write(&format!("{GO_S_DRIVERS_REL}/bind"), "");
+            }
+            if rings {
+                rig._scratch.write(GO_S_LED_REL, "");
+            }
+            let device = Device::detect(&rig.env.root);
+            let applies = rig.module.applicable(&rig.env, &device).await.unwrap();
+            assert_eq!(applies, driver && rings, "driver {driver}, rings {rings}");
+        }
+    });
+}
+
+#[test]
+fn the_page_is_told_whether_the_module_is_ready() {
+    run(async {
+        let rig = Rig::go2();
+        rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+        let ready = rig.call("vibe_is_ready", vec![]).await;
+        assert_eq!(ready, json!({"ready": true, "error": ""}));
+        rig.module.worker().lock().setup_error = Some("Not saved.".into());
+        let ready = rig.call("vibe_is_ready", vec![]).await;
+        assert_eq!(ready, json!({"ready": false, "error": "Not saved."}));
+        rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+    });
+}
+
+#[test]
+fn a_pad_that_went_away_takes_only_its_own_values_along() {
+    let mut inner = Inner::new();
+    let [gone, here] = ["/sys/one", "/sys/two"].map(PathBuf::from);
+    for pad in [&gone, &here] {
+        let key = (pad.clone(), "rumble_intensity".to_owned());
+        inner.attr_cache.insert(key, "low".into());
+    }
+    inner.device_path = Some(gone);
+    inner.forget_device();
+    let left: Vec<&PathBuf> = inner.attr_cache.keys().map(|(pad, _)| pad).collect();
+    assert_eq!(left, [&here]);
 }
 
 #[test]
@@ -1003,6 +1055,57 @@ fn a_wake_writes_only_what_the_pad_lost() {
     });
 }
 
+#[test]
+fn the_test_rumble_takes_the_first_node_with_the_ids_and_rumble() {
+    let scratch = Scratch::new();
+    let node = |name: &str, vendor: Option<&str>, product: Option<&str>| {
+        scratch.write(&format!("dev/input/{name}"), "");
+        for (file, id) in [("vendor", vendor), ("product", product)] {
+            if let Some(id) = id {
+                let path = format!("sys/class/input/{name}/device/id/{file}");
+                scratch.write(&path, &format!("{id}\n"));
+            }
+        }
+    };
+    node("js0", Some("17ef"), Some("61eb"));
+    node("eventx", Some("17ef"), Some("61eb"));
+    node("event1", Some("046d"), Some("61eb"));
+    node("event2", Some("17ef"), Some("61ec"));
+    node("event3", None, Some("61eb"));
+    node("event4", Some("17ef"), None);
+    node("event5", Some("17ef"), Some("61eb")); // the pad's other node, without rumble
+    node("event10", Some("17ef"), Some("61eb"));
+    node("event9", Some("17EF"), Some("61EB"));
+    let want = ("17ef".to_owned(), "61eb".to_owned());
+    let pick = |rumble: &[&str]| {
+        let opened = Mutex::new(Vec::new());
+        let name = |node: &Path| node.file_name().unwrap().to_str().unwrap().to_owned();
+        let found = RealHw.first_ff_device(&scratch.root(), &want, |node| {
+            opened.lock().unwrap().push(name(node));
+            rumble.contains(&name(node).as_str())
+        });
+        (found.as_deref().map(name), opened.into_inner().unwrap())
+    };
+    let all = [
+        "js0", "eventx", "event1", "event2", "event3", "event4", "event9", "event10",
+    ];
+    assert_eq!(
+        pick(&all),
+        (
+            Some("event9".to_owned()),
+            vec!["event5".to_owned(), "event9".to_owned()]
+        )
+    );
+    assert_eq!(pick(&["event10"]).0.as_deref(), Some("event10"));
+    assert_eq!(
+        pick(&[]),
+        (
+            None,
+            ["event5", "event9", "event10"].map(str::to_owned).to_vec()
+        )
+    );
+}
+
 #[cfg(unix)]
 mod real_files {
     use super::*;
@@ -1027,8 +1130,14 @@ mod real_files {
 
     /// The Go S as its driver shows it.
     fn go_s() -> (Scratch, PathBuf) {
+        go_s_as("sys/devices/usb3", "1A86:E310", GO_S_DRIVER)
+    }
+
+    /// The same with its HID device in `folder`, with this identity and driver.
+    fn go_s_as(folder: &str, id: &str, driver: &str) -> (Scratch, PathBuf) {
         let scratch = Scratch::new();
-        let hid = "sys/devices/usb3/0003:1A86:E310.0003";
+        std::fs::create_dir_all(scratch.0.join("sys/devices")).unwrap();
+        let hid = &format!("{folder}/0003:{id}.0003");
         scratch.write(&format!("{hid}/touchpad/linux_mode"), "auto\n");
         std::fs::write(
             scratch.0.join(hid).join("report_descriptor"),
@@ -1042,7 +1151,7 @@ mod real_files {
         let link = scratch.0.join(GO_S_LED_REL);
         std::fs::create_dir_all(link.parent().unwrap()).unwrap();
         symlink(&leds, link).unwrap();
-        let driver = scratch.0.join("sys/bus/hid/drivers").join(GO_S_DRIVER);
+        let driver = scratch.0.join("sys/bus/hid/drivers").join(driver);
         std::fs::create_dir_all(&driver).unwrap();
         symlink(driver, scratch.0.join(hid).join("driver")).unwrap();
         let hid = std::fs::canonicalize(scratch.0.join(hid)).unwrap();
@@ -1068,6 +1177,20 @@ mod real_files {
         std::fs::write(hid.join("report_descriptor"), GO_S_USAGE_PAGE).unwrap();
         std::fs::remove_file(hid.join("touchpad/linux_mode")).unwrap();
         assert_eq!(RealHw.discover_go_s(&root), None);
+
+        const USB: &str = "sys/devices/usb3";
+        for (folder, id, driver, ours) in [
+            (USB, "1A86:E310", GO_S_DRIVER, true),
+            (USB, "1A86:E311", GO_S_DRIVER, true),
+            (USB, "1A86:E312", GO_S_DRIVER, false),
+            (USB, "17EF:E310", GO_S_DRIVER, false),
+            (USB, "1A86:E310", "hid-generic", false),
+            ("sys/fake", "1A86:E310", GO_S_DRIVER, false),
+        ] {
+            let (scratch, hid) = go_s_as(folder, id, driver);
+            let found = RealHw.discover_go_s(&scratch.root());
+            assert_eq!(found, ours.then_some(hid), "{folder} {id} {driver}");
+        }
     }
 
     #[test]
@@ -1085,5 +1208,76 @@ mod real_files {
         let link = scratch.0.join("dev/link");
         symlink(null, &link).unwrap();
         assert!(RealHw.go_s_send(&link, "1:3", &frame).is_err());
+    }
+
+    #[test]
+    fn a_go_s_node_that_nobody_reads_is_refused_at_once() {
+        let scratch = Scratch::new();
+        let pipe = scratch.0.join("hidraw4");
+        nix::unistd::mkfifo(&pipe, nix::sys::stat::Mode::S_IRWXU).unwrap();
+        let (done, answer) = std::sync::mpsc::channel();
+        // In a thread: opened without O_NONBLOCK it would wait for a reader for ever.
+        std::thread::spawn(move || {
+            let sent = RealHw.go_s_send(&pipe, "240:4", &[0; GO_S_FRAME_SIZE]);
+            done.send(sent.is_err())
+        });
+        assert_eq!(answer.recv_timeout(Duration::from_secs(10)), Ok(true));
+    }
+
+    #[test]
+    fn a_hidraw_node_without_a_proper_name_and_number_is_not_used() {
+        for (name, number, ours) in [
+            ("hidraw4", "240:4", true),
+            ("hidraw", "240:4", false),
+            ("hidraw4x", "240:4", false),
+            ("hidraw4", "240", false),
+            ("hidraw4", ":4", false),
+            ("hidraw4", "240:", false),
+            ("hidraw4", "x:4", false),
+            ("hidraw4", "240:x", false),
+        ] {
+            let scratch = Scratch::new();
+            scratch.write(&format!("pad/hidraw/{name}/dev"), &format!("{number}\n"));
+            let found = RealHw.go_s_hidraw(&scratch.root(), &scratch.0.join("pad"));
+            assert_eq!(found.is_some(), ours, "{name} {number}");
+        }
+    }
+
+    #[test]
+    fn the_drivers_files_are_read_and_written_as_they_are() {
+        let scratch = Scratch::new();
+        scratch.write("pad/rumble_intensity", "medium\n");
+        let file = scratch.0.join("pad/rumble_intensity");
+        let none = scratch.0.join("pad/none");
+        assert!(RealHw.attr_exists(&file) && !RealHw.attr_exists(&none));
+        assert_eq!(RealHw.read_attr(&file).unwrap(), "medium");
+        RealHw.write_attr(&file, "low").unwrap();
+        assert_eq!(scratch.read("pad/rumble_intensity"), "low\n");
+        assert!(RealHw.read_attr(&none).is_err() && RealHw.write_attr(&none, "low").is_err());
+        assert!(!none.exists());
+    }
+
+    #[test]
+    fn only_a_running_hhd_is_one() {
+        let scratch = Scratch::new();
+        assert!(!RealHw.hhd_running(&scratch.root()));
+        scratch.write("proc/7/comm", "hhd-ui\n");
+        assert!(!RealHw.hhd_running(&scratch.root()));
+        scratch.write("proc/8/comm", "hhd\n");
+        assert!(RealHw.hhd_running(&scratch.root()));
+    }
+
+    #[test]
+    fn a_node_that_is_no_input_device_gets_no_test_rumble() {
+        let scratch = Scratch::new();
+        scratch.write("dev/input/event5", "");
+        for (file, id) in [("vendor", "17ef"), ("product", "61eb")] {
+            scratch.write(&format!("sys/class/input/event5/device/id/{file}"), id);
+        }
+        let want = ("17ef".to_owned(), "61eb".to_owned());
+        assert_eq!(RealHw.find_ff_device(&scratch.root(), &want), None);
+        let node = scratch.0.join("dev/input/event5");
+        assert!(RealHw.play_rumble(&node, &want, 100, 1).is_err());
+        assert_eq!(scratch.read("dev/input/event5"), "");
     }
 }

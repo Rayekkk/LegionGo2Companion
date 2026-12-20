@@ -919,7 +919,7 @@ fn decky_plugins(context: &Context) -> Lines {
 
 /// Warnings and errors by name and number; what they say stays in the log.
 pub(super) fn events(context: &Context) -> Lines {
-    let since = logs::stamp(dk::time::now_secs() - 86400, 0);
+    let since = crate::diag::stamp(dk::time::now_secs() - 86400, 0);
     let wanted = |event: &Value| {
         let level = event["level"].as_str().unwrap_or_default();
         ["warning", "error", "critical"].contains(&level)
@@ -1011,7 +1011,7 @@ fn mac(text: &[u8]) -> usize {
 }
 
 /// The last pass over all that was collected: MAC addresses, lines that name a serial number, UUID, asset tag or
-/// SSID, home folders and the user's name become "<removed>" or "/home/<user>".
+/// SSID, home folders and the user's name become `<removed>` or `/home/<user>`.
 pub(super) fn scrub(text: &str, user: &str) -> String {
     let private = regex(r"(?i)serial|uuid|asset|ssid");
     let home = regex(r"/home/[^/\s]+");

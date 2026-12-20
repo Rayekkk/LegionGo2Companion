@@ -3,7 +3,9 @@
 
 //! CPU Boost and EPP: global, per game, and for a game's charger half.
 
+use super::super::cpu::cpufreq_control_dirs;
 use super::*;
+use crate::diag::shown;
 
 const SILENT: [i64; 3] = [8, 15, 20];
 
@@ -163,7 +165,7 @@ fn a_choice_that_cannot_be_saved_never_reaches_the_hardware() {
 fn offline_cpu_policy_returning_ebusy_does_not_disable_epp() {
     run(async {
         let bench = Bench::new("83N0");
-        bench.state().busy = vec!["policy1/energy_performance_preference"];
+        bench.state().unreadable = vec![("policy1/energy_performance_preference", 16)];
         let bench = bench.started().await;
         let state = bench
             .call("get_cpu_power_controls", json!(["", false]))
@@ -175,6 +177,207 @@ fn offline_cpu_policy_returning_ebusy_does_not_disable_epp() {
             .await;
         assert_eq!(state["epp"]["value"], "performance");
         bench.unload().await;
+    });
+}
+
+/// The text of a read that fails although the CPU runs.
+fn broken() -> String {
+    shown(&Error::from(io::Error::from_raw_os_error(5)))
+}
+
+#[test]
+fn an_offline_policy_is_left_out_but_one_that_fails_makes_the_control_unavailable() {
+    for (file, control, name) in [
+        ("policy1/boost", "cpu_boost", "CPU Boost"),
+        ("policy1/energy_performance_preference", "epp", "EPP"),
+    ] {
+        run(async {
+            let bench = Bench::new("83N0").started().await;
+            let status = async |errno| {
+                bench.state().unreadable = vec![(file, errno)];
+                let answer = bench.answer("get_cpu_power_controls", json!(["", false]));
+                answer.await.unwrap()["state"][control].clone()
+            };
+            assert_eq!(status(16).await["available"], true, "{name}");
+            let failed = status(5).await;
+            assert_eq!(failed["available"], false, "{name}");
+            let text = format!("{name} state unavailable: {}", broken());
+            assert_eq!(failed["error"], text);
+            bench.unload().await;
+        });
+    }
+}
+
+#[test]
+fn a_cpu_that_goes_offline_during_a_change_does_not_undo_it() {
+    // when its own write is read back, and at the last look at all of them
+    for path in ["policy1/boost", "policy0/boost"] {
+        run(async {
+            let bench = Bench::new("83N0").started().await;
+            bench.state().breaks = vec![("boost1=0", path, 16)];
+            bench
+                .call("set_cpu_boost", scope(json!(false), "", false))
+                .await;
+            for policy in 0..2 {
+                assert_eq!(bench.machine.get(&format!("{POLICY}{policy}/boost")), "0");
+            }
+            assert_eq!(bench.file()["settings"]["cpu_boost_enabled"], false);
+            bench.unload().await;
+        });
+    }
+    // and before its own write, which it refuses then
+    run(async {
+        let bench = Bench::new("83N0").started().await;
+        bench.state().refused = vec!["epp1=power"];
+        bench.state().breaks = vec![("epp1=power", "policy1/energy_performance_preference", 16)];
+        bench
+            .call("set_epp", scope(json!("power"), "", false))
+            .await;
+        assert_eq!(bench.machine.get(&epp_path(0)), "power");
+        assert_eq!(bench.file()["settings"]["epp"], "power");
+        bench.unload().await;
+    });
+}
+
+/// One policy refuses a change: what becomes of the other, which has it already.
+#[test]
+fn only_a_policy_that_runs_and_was_not_put_back_leaves_the_rollback_incomplete() {
+    let policy0 = "cpufreq/policy0/boost rollback";
+    let failed = format!("{policy0} failed: {}", broken());
+    let mismatch = format!("{policy0} readback mismatch");
+    let file = "policy0/boost";
+    for (breaks, ignored, left) in [
+        // its CPU goes offline before and after it is put back
+        (vec![("boost1=0", file, 16)], vec![], None),
+        (vec![("boost0=1", file, 16)], vec![], None),
+        // nobody knows whether it was
+        (vec![("boost0=1", file, 5)], vec![], Some(failed)),
+        // it says yes and does nothing
+        (vec![], vec!["boost0=1"], Some(mismatch)),
+    ] {
+        run(async {
+            let bench = Bench::new("83N0").started().await;
+            let before = bench.file()["settings"].clone();
+            bench.state().refused = vec!["boost1=0"];
+            bench.state().breaks = breaks;
+            bench.state().ignored = ignored;
+            let text = bench
+                .refusal("set_cpu_boost", scope(json!(false), "", false))
+                .await
+                .replace('\\', "/");
+            let after = bench.file()["settings"].clone();
+            match left {
+                None => {
+                    assert!(text.ends_with("; previous state restored"), "{text}");
+                    assert_eq!(after, before);
+                }
+                Some(left) => {
+                    let end = format!("; rollback incomplete: {left}");
+                    assert!(text.ends_with(&end), "{text}");
+                    assert_eq!(after["cpu_boost_enabled"], false, "{text}");
+                }
+            }
+            bench.unload().await;
+        });
+    }
+}
+
+/// The choice stays when not everything could be put back, and with it the giving back.
+#[test]
+fn a_policy_that_cannot_be_put_back_keeps_the_choice() {
+    // it fails when its own write is read back, and at the last look at all of them
+    for (path, other) in [("policy1/boost", 0), ("policy0/boost", 1)] {
+        run(async {
+            let bench = Bench::new("83N0").started().await;
+            bench.state().breaks = vec![("boost1=0", path, 5)];
+            let text = bench
+                .refusal("set_cpu_boost", scope(json!(false), "", false))
+                .await;
+            let why = broken();
+            let wanted = format!(
+                "CPU Boost write failed: {why}; rollback incomplete: cpufreq/{path} rollback failed: {why}"
+            );
+            assert_eq!(text.replace('\\', "/"), wanted);
+            assert_eq!(bench.machine.get(&format!("{POLICY}{other}/boost")), "1");
+            assert_eq!(bench.file()["settings"]["cpu_boost_enabled"], false);
+            bench.unload().await;
+        });
+    }
+    // EBUSY of a CPU that runs is a refusal, not an offline CPU
+    run(async {
+        let bench = Bench::new("83N0").started().await;
+        bench.state().refused = vec!["epp1=power", "epp0=balance_performance"];
+        let text = bench
+            .refusal("set_epp", scope(json!("power"), "", false))
+            .await;
+        assert!(text.contains("; rollback incomplete: "), "{text}");
+        assert_eq!(bench.file()["settings"]["epp"], "power");
+        bench.unload().await;
+    });
+}
+
+/// "default" can stand for any name, so a value nobody knows may be what it did.
+#[test]
+fn an_unknown_value_after_a_change_is_someone_elses_unless_default_was_written() {
+    for (value, stays) in [("power", json!(null)), ("default", json!("default"))] {
+        run(async {
+            let bench = Bench::new("83N0").started().await;
+            let path = bench.root.0.join(epp_path(1));
+            bench.state().ignored = vec!["epp1"];
+            bench.state().on_write = Some(Box::new(move |write| {
+                if write.starts_with("epp1") {
+                    std::fs::write(&path, "turbo").unwrap();
+                }
+            }));
+            let text = bench
+                .refusal("set_epp", scope(json!(value), "", false))
+                .await;
+            assert!(text.contains("changed externally"), "{text}");
+            assert_eq!(bench.file()["settings"]["epp"], stays, "{value}");
+            bench.unload().await;
+        });
+    }
+}
+
+#[test]
+fn policies_come_in_the_order_of_their_numbers() {
+    let root = Scratch::new();
+    let cpu = root.0.join("sys/devices/system/cpu");
+    let make = |names: [&str; 3]| {
+        for name in names {
+            std::fs::create_dir_all(cpu.join(name)).unwrap();
+        }
+        let found = cpufreq_control_dirs(&root.root()).into_iter();
+        let name = |path: PathBuf| {
+            let name = path.strip_prefix(&cpu).unwrap().to_string_lossy();
+            name.replace('\\', "/")
+        };
+        Vec::from_iter(found.map(name))
+    };
+    // a kernel without policies has a folder in each CPU
+    let found = make(["cpu10/cpufreq", "cpu2/cpufreq", "cpuidle/cpufreq"]);
+    assert_eq!(found, ["cpu2/cpufreq", "cpu10/cpufreq"]);
+    let found = make(["cpufreq/policy10", "cpufreq/policy2", "cpufreq/policyx"]);
+    assert_eq!(found, ["cpufreq/policy2", "cpufreq/policy10"]);
+}
+
+#[test]
+fn settings_that_cannot_be_read_still_give_the_panel_a_status() {
+    run(async {
+        let bench = Bench::new("83N0");
+        bench.root.write("settings/tdp_settings.json", "{broken");
+        bench.applies().await;
+        let answer = bench.answer("get_cpu_power_controls", json!(["7", false]));
+        let answer = answer.await.unwrap();
+        assert_eq!(answer["error"], "CPU power controls unavailable");
+        let state = &answer["state"];
+        assert_eq!(state["cpu_boost"]["available"], false);
+        for control in ["cpu_boost", "epp"] {
+            assert_eq!(state[control]["error"], answer["error"], "{control}");
+        }
+        assert_eq!(state["epp"]["profiles"], json!([]));
+        let profile = json!({"app_id": "7", "ac_profile": false, "active": false, "cpu_boost_enabled": null, "epp": null});
+        assert_eq!(state["profile"], profile);
     });
 }
 
@@ -217,6 +420,35 @@ fn a_control_some_policies_do_not_have_is_not_offered() {
         bench.set("", [20, 32, 35], "performance").await;
         bench.unload().await;
     });
+}
+
+#[test]
+fn epp_is_offered_only_with_a_choice_every_policy_understands() {
+    for (lists, error) in [
+        (["custom", "custom"], ""),
+        (
+            ["power", "performance"],
+            "no EPP preference is supported by every CPU policy",
+        ),
+        (
+            ["power 128", "power 128"],
+            "EPP state unavailable: invalid EPP preference '128'",
+        ),
+    ] {
+        run(async {
+            let bench = Bench::new("83N0");
+            for (policy, list) in lists.iter().enumerate() {
+                let path = format!("{POLICY}{policy}/energy_performance_available_preferences");
+                bench.root.write(&path, list);
+            }
+            let bench = bench.started().await;
+            let answer = bench.answer("get_cpu_power_controls", json!(["", false]));
+            let epp = answer.await.unwrap()["state"]["epp"].clone();
+            assert_eq!(epp["available"], error.is_empty(), "{epp}");
+            assert_eq!(epp["error"], error);
+            bench.unload().await;
+        });
+    }
 }
 
 #[test]
@@ -276,6 +508,10 @@ fn a_games_choice_ends_with_the_game() {
         assert_eq!(file["settings"]["cpu_boost_enabled"], true);
         assert_eq!(file["settings"]["epp"], "balance_performance");
         assert_eq!(file["game_profiles"]["7"]["spl"], 16_000);
+        // a charger half begins with what the game has then, so nothing is kept for it now
+        assert!(file["game_profiles"]["7"]["ac_epp"].is_null());
+        let event = bench.events("cpu_profile_saved").pop().unwrap();
+        assert_eq!(event["context"]["scope"], "game");
         // Global behind it is only saved
         bench.wrote();
         bench
@@ -387,6 +623,11 @@ fn the_charger_half_has_choices_of_its_own() {
             (&state["profile"]["active"], &state["profile"]["epp"]),
             (&json!(true), &json!("performance"))
         );
+        // turned off it keeps its choices, which no longer count
+        let off = json!(["7", 20_000, 32_000, 35_000, false, "performance", false]);
+        bench.call("set_game_ac_profile", off).await;
+        assert_eq!(bench.file()["game_profiles"]["7"]["ac_epp"], "performance");
+        assert_eq!(bench.cpu().1, "power");
         bench.unload().await;
     });
     // an older profile's charger half had none and followed the battery one: it stays where it is
@@ -404,6 +645,12 @@ fn the_charger_half_has_choices_of_its_own() {
         bench.play("7");
         let bench = bench.started().await;
         assert_eq!(bench.cpu().1, "power");
+        // new limits for it are no choice of CPU Boost or EPP
+        let ac = json!(["7", 25_000, 32_000, 35_000, true, "", false]);
+        bench.call("set_game_ac_profile", ac).await;
+        let file = bench.file();
+        assert!(file["game_profiles"]["7"]["ac_epp"].is_null(), "{file}");
+        assert!(file["settings"]["cpu_boost_enabled"].is_null(), "{file}");
         bench
             .call("set_epp", scope(json!("balance_power"), "7", false))
             .await;
@@ -481,6 +728,53 @@ fn cpu_choices_follow_limits_the_firmware_refused_and_their_own_failure_is_told(
         assert_eq!(state["cpu_power_errors"].as_array().unwrap().len(), 1);
         bench.event("cpu_power_restore_failed");
         assert_eq!(bench.firmware(), [16, 25, 30]);
+        bench.unload().await;
+    });
+}
+
+/// Without the system's own values saved nothing is written, and the module starts all the same.
+#[test]
+fn a_start_that_cannot_save_the_systems_values_leaves_the_cpu_alone() {
+    run(async {
+        let mut settings = values([16, 25, 30], "balanced");
+        settings["enabled"] = json!(false);
+        settings["epp"] = json!("power");
+        let saved = json!({"settings": settings, "baseline": {"pending": true}});
+        let bench = Bench::new("83N0").saved_as(saved);
+        let (file, away) = (
+            bench.root.0.join("settings/tdp_settings.json"),
+            bench.root.0.join("away"),
+        );
+        // the disk is full by the time they were read
+        bench.state().on_read = Some(Box::new(move |path| {
+            if path.ends_with("platform-profile-0/profile") && std::fs::rename(&file, &away).is_ok()
+            {
+                std::fs::create_dir(&file).unwrap();
+            }
+        }));
+        let bench = bench.started().await;
+        assert_eq!(bench.wrote(), [""; 0]);
+        bench.event("cpu_power_restore_failed");
+        bench.event("startup_cpu_unconfirmed");
+        bench.unload().await;
+    });
+}
+
+/// Where no limits were ever confirmed there are no settings to go back to but those of a fresh install.
+#[test]
+fn a_first_choice_the_hardware_refuses_leaves_the_settings_of_a_fresh_install() {
+    run(async {
+        let bench = Bench::new("83N0");
+        bench.state().refused = vec!["ppt", "boost"];
+        let bench = bench.started().await;
+        assert!(bench.file()["settings"].is_null());
+        let choice = scope(json!(false), "", false);
+        bench.refusal("set_cpu_boost", choice).await;
+        let saved = bench.file()["settings"].take();
+        let watts = ["spl", "sppt", "fppt"].map(|key| saved[key].as_i64());
+        assert_eq!(watts, [16_000, 25_000, 30_000].map(Some));
+        assert_eq!(saved["enabled"], true);
+        assert_eq!(saved["cpu_boost_enabled"], json!(null));
         bench.unload().await;
     });
 }

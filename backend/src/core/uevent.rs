@@ -110,7 +110,46 @@ impl Uevents {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
+    use crate::core::testing::random::{cases, damage};
+
+    proptest! {
+        #![proptest_config(cases(128))]
+
+        #[test]
+        fn one_damaged_value_leaves_the_others(
+            action in "[a-z]{1,8}",
+            path in "/[!-~]{0,30}",
+            values in prop::collection::btree_map("[A-Z_]{1,8}", "[ -~]{0,12}", 0..5),
+            junk in "[^=\0]{0,8}",
+        ) {
+            let mut data = format!("{action}@{path}\0{junk}\0").into_bytes();
+            for (key, value) in &values {
+                data.extend(format!("{key}={value}\0").bytes());
+            }
+            prop_assert_eq!(Uevent::parse(&data), Some(Uevent { action, path, values }));
+        }
+
+        #[test]
+        fn a_cut_or_damaged_event_gives_only_what_it_holds(
+            damage in damage(), any in prop::collection::vec(any::<u8>(), 0..40)
+        ) {
+            let good = b"bind@/devices/0003:17EF:61EB.0001\0SUBSYSTEM=hid\0HID_ID=0003:000017EF:000061EB\0";
+            for data in [damage.of(good), any] {
+                let text = String::from_utf8_lossy(&data).into_owned();
+                let Some(event) = Uevent::parse(&data) else { continue };
+                prop_assert!(!event.action.is_empty() && event.path.starts_with('/'));
+                let head = format!("{}@{}", event.action, event.path);
+                prop_assert!(text.starts_with(&head));
+                for (key, value) in &event.values {
+                    let line = format!("{key}={value}");
+                    prop_assert!(text.contains(&line));
+                }
+            }
+        }
+    }
 
     #[test]
     fn an_event_gives_its_action_path_and_values() {
@@ -136,20 +175,97 @@ mod tests {
         }
     }
 
-    /// Only root may ask the kernel for an event.
     #[cfg(target_os = "linux")]
     #[test]
-    fn an_event_of_the_kernel_arrives() {
+    #[ignore = "needs root, to ask the kernel for an event"]
+    fn owners_an_event_of_the_kernel_arrives() {
         use std::time::Duration;
         crate::core::testing::run(async {
             let events = Uevents::open().unwrap();
-            if std::fs::write("/sys/class/net/lo/uevent", "change").is_err() {
-                return;
-            }
+            std::fs::write("/sys/class/net/lo/uevent", "change").unwrap();
             let found = async { while events.next().await.unwrap().subsystem() != "net" {} };
             tokio::time::timeout(Duration::from_secs(60), found)
                 .await
                 .unwrap();
         });
+    }
+
+    /// Sockets anyone may open in the place of the kernel's events, which only root can cause.
+    #[cfg(target_os = "linux")]
+    mod sockets {
+        use std::os::fd::{AsRawFd, OwnedFd};
+        use std::time::Duration;
+
+        use nix::errno::Errno;
+        use nix::sys::socket::{
+            AddressFamily, MsgFlags, NetlinkAddr, SockFlag, SockProtocol, SockType, bind,
+            getsockname, recvfrom, sendto, setsockopt, socket, sockopt,
+        };
+
+        use super::super::*;
+        use crate::core::testing::run;
+
+        fn netlink(protocol: SockProtocol) -> OwnedFd {
+            let flags = SockFlag::SOCK_CLOEXEC | SockFlag::SOCK_NONBLOCK;
+            let family = AddressFamily::Netlink;
+            let fd = socket(family, SockType::Datagram, flags, protocol).unwrap();
+            bind(fd.as_raw_fd(), &NetlinkAddr::new(0, 0)).unwrap();
+            fd
+        }
+
+        fn events(fd: OwnedFd) -> Uevents {
+            let socket = std::os::unix::net::UnixDatagram::from(fd);
+            Uevents(tokio::net::UnixDatagram::from_std(socket).unwrap())
+        }
+
+        #[test]
+        fn what_another_program_sends_is_no_event() {
+            run(async {
+                let fd = netlink(SockProtocol::NetlinkUserSock);
+                let raw = fd.as_raw_fd();
+                let to: NetlinkAddr = getsockname(raw).unwrap();
+                let events = events(fd);
+                let program = netlink(SockProtocol::NetlinkUserSock);
+                let forged = b"remove@/devices/pad\0SUBSYSTEM=hid\0";
+                sendto(program.as_raw_fd(), forged, &to, MsgFlags::empty()).unwrap();
+                // the clock is paused: this ends when nothing is left to read
+                let next = tokio::time::timeout(Duration::from_secs(1), events.next()).await;
+                assert!(next.is_err(), "{next:?}");
+                let left = recvfrom::<NetlinkAddr>(raw, &mut [0; 64]);
+                assert_eq!(left.unwrap_err(), Errno::EAGAIN, "it was read");
+            });
+        }
+
+        #[test]
+        fn a_full_queue_gives_a_lost_event() {
+            run(async {
+                let fd = netlink(SockProtocol::NetlinkRoute);
+                setsockopt(&fd, sockopt::RcvBuf, &1).unwrap();
+                // each message of an unknown type is answered with an error nobody reads
+                let mut message = [0; 16];
+                message[0] = 16; // the length
+                message[4] = 0xff; // the type
+                message[5] = 0xff;
+                message[6] = 1; // a request
+                for _ in 0..64 {
+                    let kernel = NetlinkAddr::new(0, 0);
+                    sendto(fd.as_raw_fd(), &message, &kernel, MsgFlags::empty()).unwrap();
+                }
+                assert_eq!(events(fd).next().await.unwrap(), Uevent::lost());
+            });
+        }
+
+        #[test]
+        fn a_socket_that_fails_is_an_error() {
+            run(async {
+                tokio::time::resume(); // a loop that never ends would keep a paused clock still
+                let flags = SockFlag::SOCK_CLOEXEC | SockFlag::SOCK_NONBLOCK;
+                let unconnected = socket(AddressFamily::Unix, SockType::Stream, flags, None);
+                let events = events(unconnected.unwrap());
+                let next = tokio::time::timeout(Duration::from_secs(60), events.next());
+                let error = next.await.unwrap().unwrap_err();
+                assert_eq!(error.raw_os_error(), Some(Errno::EINVAL as i32));
+            });
+        }
     }
 }

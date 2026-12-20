@@ -120,7 +120,7 @@ fn is_go_hid_id(name: &str) -> bool {
     pid_ok && !inst.is_empty() && inst.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn parse_hid_id(value: &str) -> Option<(u16, u16)> {
+pub(super) fn parse_hid_id(value: &str) -> Option<(u16, u16)> {
     let mut parts = value.split(':');
     if parts.next()? != "0003" {
         return None;
@@ -265,8 +265,8 @@ fn find_imu_device(root: &Root, console: Console) -> Result<PathBuf, Error> {
 }
 
 #[cfg(unix)]
-struct HidrawReader {
-    file: fs::File,
+pub(super) struct HidrawReader {
+    pub(super) file: fs::File,
 }
 
 #[cfg(unix)]

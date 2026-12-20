@@ -447,4 +447,303 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), memory);
         std::fs::remove_file(&path).unwrap();
     }
+
+    /// The kernel's flags of an open descriptor.
+    #[cfg(target_os = "linux")]
+    fn flags(fd: &str) -> libc::c_int {
+        let info = std::fs::read_to_string(format!("/proc/self/fdinfo/{fd}")).unwrap();
+        let flags = info.lines().find_map(|line| line.strip_prefix("flags:"));
+        libc::c_int::from_str_radix(flags.unwrap().trim(), 8).unwrap()
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn the_memory_is_opened_for_uncached_access() {
+        let memory = Memory::new("sync");
+        memory.1.set_len(1).unwrap();
+        let opened = map_mmio(&memory.0, 0, false, |_| {
+            let mut open = std::fs::read_dir("/proc/self/fd").unwrap().flatten();
+            // The test's own descriptor of the file is open for writing too.
+            open.find_map(|fd| {
+                let ours = std::fs::read_link(fd.path()).is_ok_and(|file| file == memory.0);
+                let flags = ours.then(|| flags(fd.file_name().to_str().unwrap()))?;
+                (flags & libc::O_ACCMODE == libc::O_RDONLY).then_some(flags)
+            })
+        });
+        let wanted = libc::O_SYNC | libc::O_CLOEXEC;
+        assert_eq!(opened.unwrap().unwrap() & wanted, wanted);
+    }
+
+    /// An EC that answers the first change of a byte with a value of its own: the writer is run one instruction at a
+    /// time, and the EC looks at the byte after each.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    mod ec {
+        use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, Ordering::SeqCst};
+
+        static BYTE: AtomicPtr<u8> = AtomicPtr::new(std::ptr::null_mut());
+        static BEFORE: AtomicU8 = AtomicU8::new(0);
+        static ANSWER: AtomicU8 = AtomicU8::new(0);
+        static ANSWERED: AtomicBool = AtomicBool::new(false);
+
+        extern "C" fn step(_signal: libc::c_int) {
+            // SAFETY: `beside` gets a mapped byte and nothing steps after it returned.
+            let byte = unsafe { AtomicU8::from_ptr(BYTE.load(SeqCst)) };
+            if byte.load(SeqCst) != BEFORE.load(SeqCst) && !ANSWERED.swap(true, SeqCst) {
+                byte.store(ANSWER.load(SeqCst), SeqCst);
+            }
+        }
+
+        /// Run `work` beside the EC. For one test: the state is the process's.
+        pub fn beside<T>(byte: *mut u8, before: u8, answer: u8, work: impl FnOnce() -> T) -> T {
+            // SAFETY: the caller's pointer is to a mapped byte.
+            unsafe { byte.write_volatile(before) };
+            BYTE.store(byte, SeqCst);
+            BEFORE.store(before, SeqCst);
+            ANSWER.store(answer, SeqCst);
+            ANSWERED.store(false, SeqCst);
+            let handler = step as extern "C" fn(libc::c_int);
+            // SAFETY: the handler only touches atomics; the trap flag is this thread's and is cleared again.
+            let out = unsafe {
+                libc::signal(libc::SIGTRAP, handler as libc::sighandler_t);
+                std::arch::asm!("pushfq", "or qword ptr [rsp], 0x100", "popfq");
+                let out = work();
+                std::arch::asm!("pushfq", "and qword ptr [rsp], -0x101", "popfq");
+                out
+            };
+            assert!(ANSWERED.load(SeqCst), "the byte was never written");
+            out
+        }
+    }
+
+    #[test]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    fn a_bit_the_ec_takes_back_is_reported_and_its_other_bits_stay() {
+        const MASK: u8 = 0x20;
+        let memory = Memory::new("refused");
+        memory.1.set_len(0x2000).unwrap();
+        let address = 0x1052;
+        // The EC puts our bit back as it was and changes others at the same moment.
+        for (clear, before, answer) in [(true, 0xA5, 0xE6), (false, 0x5A, 0x99)] {
+            assert_eq!(before & MASK, answer & MASK);
+            let done = map_mmio(&memory.0, address, true, |byte| {
+                let change = || rmw_mmio_bit(&memory.0, address, MASK, clear);
+                ec::beside(byte, before, answer, change)
+            });
+            assert!(!done.unwrap().unwrap(), "clear: {clear}");
+            assert_eq!(memory.at(address), [0, answer, 0], "clear: {clear}");
+        }
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_descriptor_taken_over_is_closed_on_exec_and_a_closed_one_refused() {
+        use std::os::fd::{AsRawFd, IntoRawFd};
+        let file = File::open("/dev/null").unwrap().into_raw_fd();
+        // SAFETY: F_SETFD of a descriptor this test owns.
+        assert_eq!(unsafe { libc::fcntl(file, libc::F_SETFD, 0) }, 0);
+        assert_eq!(flags(&file.to_string()) & libc::O_CLOEXEC, 0);
+        let owned = own_fd(file).unwrap();
+        assert_eq!(owned.as_raw_fd(), file);
+        assert_ne!(flags(&file.to_string()) & libc::O_CLOEXEC, 0);
+        assert_eq!(own_fd(-1).unwrap_err().raw_os_error(), Some(libc::EBADF));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn exactly_the_opened_process_is_killed_and_only_while_it_runs() {
+        use std::os::fd::AsFd;
+        use std::os::unix::process::ExitStatusExt;
+        let mut child = std::process::Command::new("sleep").arg("60").spawn();
+        let child = child.as_mut().unwrap();
+        let opened = pidfd_open(child.id());
+        let killed = opened.as_ref().map(|fd| pidfd_kill(fd.as_fd()));
+        if !matches!(killed, Ok(Ok(()))) {
+            child.kill().unwrap();
+        }
+        // Not killed by the call above: this would wait a minute and see no signal.
+        assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+        killed.unwrap().unwrap();
+        let gone = pidfd_kill(opened.unwrap().as_fd()).unwrap_err();
+        assert_eq!(gone.raw_os_error(), Some(libc::ESRCH));
+        // Above the kernel's highest pid.
+        let nobody = pidfd_open(i32::MAX as u32).unwrap_err();
+        assert_eq!(nobody.raw_os_error(), Some(libc::ESRCH));
+    }
+
+    /// A rumble node of the test: its ioctls are answered here as evdev would, the events go to an ordinary file. Only
+    /// for the thread that has one; no input device of this machine is ever opened.
+    #[cfg(target_os = "linux")]
+    mod evdev {
+        use std::cell::RefCell;
+
+        pub const HAS: u32 = 0x8020_4535;
+        pub const ID: u32 = 0x8008_4502;
+        pub const UPLOAD: u32 = 0x4030_4580;
+        pub const REMOVE: u32 = 0x4004_4581;
+
+        #[derive(Default)]
+        pub struct Driver {
+            pub ids: [u16; 4],
+            pub bits: [u8; 32],
+            /// The id an uploaded effect gets.
+            pub effect: i16,
+            pub fails: Option<u32>,
+            pub uploaded: Vec<[u8; 48]>,
+            pub removed: Vec<usize>,
+        }
+
+        thread_local! {
+            pub static DRIVER: RefCell<Option<Driver>> = const { RefCell::new(None) };
+        }
+
+        /// In the place of libc's, for the whole test program.
+        #[unsafe(no_mangle)]
+        extern "C" fn ioctl(
+            fd: libc::c_int,
+            request: libc::Ioctl,
+            arg: *mut libc::c_void,
+        ) -> libc::c_int {
+            let answer = DRIVER.try_with(|driver| {
+                let mut driver = driver.borrow_mut();
+                let driver = driver.as_mut()?;
+                let request = request as u32;
+                if driver.fails == Some(request) {
+                    // SAFETY: errno is this thread's.
+                    unsafe { *libc::__errno_location() = libc::ENODEV };
+                    return Some(-1);
+                }
+                // SAFETY: the sizes are those in the request numbers; REMOVE takes a number, not a pointer.
+                unsafe {
+                    match request {
+                        HAS => arg.cast::<[u8; 32]>().write_unaligned(driver.bits),
+                        ID => arg.cast::<[u16; 4]>().write_unaligned(driver.ids),
+                        UPLOAD => {
+                            let effect = arg.cast::<[u8; 48]>();
+                            let mut bytes = effect.read_unaligned();
+                            driver.uploaded.push(bytes);
+                            bytes[2..4].copy_from_slice(&driver.effect.to_le_bytes());
+                            effect.write_unaligned(bytes);
+                        }
+                        REMOVE => driver.removed.push(arg as usize),
+                        _ => return None,
+                    }
+                }
+                Some(if request == HAS { 32 } else { 0 })
+            });
+            match answer {
+                Ok(Some(answer)) => answer,
+                // SAFETY: the caller's own arguments, for the kernel.
+                _ => unsafe { libc::syscall(libc::SYS_ioctl, fd, request, arg) as libc::c_int },
+            }
+        }
+
+        /// Do this with the driver behind every node; what it did.
+        pub fn with<T>(driver: Driver, work: impl FnOnce() -> T) -> (T, Driver) {
+            DRIVER.set(Some(driver));
+            let out = work();
+            (out, DRIVER.take().unwrap())
+        }
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn only_the_rumble_bit_says_a_node_has_rumble() {
+        let node = Memory::new("has");
+        let has = |bits: [u8; 32], fails| {
+            let driver = evdev::Driver {
+                bits,
+                fails,
+                ..Default::default()
+            };
+            evdev::with(driver, || evdev_has_rumble(&node.0)).0
+        };
+        let mut rumble = [0; 32];
+        rumble[10] = 1;
+        assert!(has(rumble, None).unwrap());
+        assert!(has([0xFF; 32], None).unwrap());
+        assert!(!has([0; 32], None).unwrap());
+        let others = rumble.map(|bits| !bits);
+        assert!(!has(others, None).unwrap());
+        let failed = has(rumble, Some(evdev::HAS)).unwrap_err();
+        assert_eq!(failed.raw_os_error(), Some(libc::ENODEV));
+        // No input device at all: the kernel itself answers.
+        assert!(evdev_has_rumble(&node.0).is_err());
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_test_rumble_is_uploaded_played_stopped_and_removed() {
+        for effect in [0, 1, 7] {
+            let node = Memory::new("play");
+            let driver = evdev::Driver {
+                ids: [3, 0x17EF, 0x61EB, 1],
+                effect,
+                ..Default::default()
+            };
+            let play = || evdev_play_rumble(&node.0, 0x17EF, 0x61EB, 30, 0xA8F5);
+            let start = std::time::Instant::now();
+            let (played, driver) = evdev::with(driver, play);
+            played.unwrap();
+            assert!(start.elapsed() >= std::time::Duration::from_millis(30));
+            let mut wanted = [0; 48];
+            wanted[..4].copy_from_slice(&[0x50, 0, 0xFF, 0xFF]); // FF_RUMBLE, a new effect
+            wanted[10] = 30;
+            wanted[16..20].copy_from_slice(&[0xF5, 0xA8, 0xF5, 0xA8]);
+            assert_eq!(driver.uploaded, [wanted]);
+            assert_eq!(driver.removed, [effect as usize]);
+
+            let events = std::fs::read(&node.0).unwrap();
+            assert_eq!(events.len(), 48);
+            assert_eq!(events[16..24], [0x15, 0, effect as u8, 0, 1, 0, 0, 0]);
+            assert_eq!(events[40..48], [0x15, 0, effect as u8, 0, 0, 0, 0, 0]);
+            assert_ne!(events[..8], [0; 8], "its time");
+        }
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_test_rumble_refused_at_any_step_says_so_and_leaves_nothing_behind() {
+        let ids = [3, 0x17EF, 0x61EB, 1];
+        let play = |node: &Path, ids, effect, fails| {
+            let driver = evdev::Driver {
+                ids,
+                effect,
+                fails,
+                ..Default::default()
+            };
+            let play = || evdev_play_rumble(node, 0x17EF, 0x61EB, 1, 1);
+            let (played, driver) = evdev::with(driver, play);
+            (played.unwrap_err(), driver)
+        };
+        let node = Memory::new("refuse");
+        let sent = || std::fs::read(&node.0).unwrap().len();
+        for other in [[3, 0x046D, 0x61EB, 1], [3, 0x17EF, 0x61EC, 1]] {
+            let (error, driver) = play(&node.0, other, 1, None);
+            assert!(error.to_string().contains("endpoint changed"), "{error}");
+            assert!(driver.uploaded.is_empty());
+        }
+        for step in [evdev::ID, evdev::UPLOAD] {
+            let (error, driver) = play(&node.0, ids, 1, Some(step));
+            assert_eq!(error.raw_os_error(), Some(libc::ENODEV));
+            assert!(driver.removed.is_empty());
+        }
+        let (error, _) = play(&node.0, ids, -1, None);
+        assert!(error.to_string().contains("rejected"), "{error}");
+        assert_eq!(sent(), 0);
+
+        // The pad went away while it played, or takes no event: the effect is removed all the same.
+        let (error, _) = play(&node.0, ids, 1, Some(evdev::REMOVE));
+        assert_eq!(error.raw_os_error(), Some(libc::ENODEV));
+        assert_eq!(sent(), 48);
+        let (error, driver) = play(Path::new("/dev/full"), ids, 4, None);
+        assert_eq!(error.raw_os_error(), Some(libc::ENOSPC));
+        assert_eq!(driver.removed, [4]);
+
+        let link = node.0.with_extension("link");
+        std::os::unix::fs::symlink(&node.0, &link).unwrap();
+        let (error, driver) = play(&link, ids, 1, None);
+        std::fs::remove_file(&link).unwrap();
+        assert_eq!(error.raw_os_error(), Some(libc::ELOOP));
+        assert!(driver.uploaded.is_empty());
+    }
 }

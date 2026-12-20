@@ -515,6 +515,7 @@ fn rank_sections(lines: &[String]) -> Vec<(usize, usize)> {
     out
 }
 
+// deliberate: no random test of its own, `iwd_rank_snapshot_from_str` feeds it every line of a random file
 fn parse_ini_kv<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     let trimmed = line.trim_start();
     let rest = trimmed.strip_prefix(key)?;
@@ -522,6 +523,10 @@ fn parse_ini_kv<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     let val_part = after_key.strip_prefix('=')?;
     let no_comment = val_part.split(['#', ';']).next().unwrap_or("").trim();
     Some(no_comment)
+}
+
+fn has_control(value: &str) -> bool {
+    value.bytes().any(|b| b < 0x20 || b == 0x7f)
 }
 
 pub(crate) fn iwd_rank_snapshot_from_str(
@@ -563,7 +568,11 @@ pub(crate) fn iwd_rank_snapshot_from_str(
             }
         }
     }
-    snap.ambiguous = unsafe_file || snap.rank_section_count > 1 || snap.modifier_count > 1;
+    // a value that could not be written back must not be replaced either
+    snap.ambiguous = unsafe_file
+        || snap.rank_section_count > 1
+        || snap.modifier_count > 1
+        || has_control(&snap.modifier_value);
     snap
 }
 
@@ -575,7 +584,7 @@ pub(crate) fn edit_iwd_rank_modifier(
     cleanup_created_rank: bool,
 ) -> Result<Option<String>, Error> {
     if let Some(v) = value
-        && v.bytes().any(|b| b < 0x20 || b == 0x7f)
+        && has_control(v)
     {
         return Err(Error::refusal(
             "Refusing an iwd band modifier value with control characters",
@@ -628,7 +637,6 @@ pub(crate) fn edit_iwd_rank_modifier(
             None => {
                 if let Some(last) = lines.last_mut()
                     && !last.ends_with('\n')
-                    && !last.ends_with('\r')
                 {
                     last.push_str(newline);
                 }
@@ -643,7 +651,6 @@ pub(crate) fn edit_iwd_rank_modifier(
             Some(_) => {
                 if let Some(prev) = lines.get_mut(rank_end.saturating_sub(1))
                     && !prev.ends_with('\n')
-                    && !prev.ends_with('\r')
                 {
                     prev.push_str(newline);
                 }

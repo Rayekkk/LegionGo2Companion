@@ -456,6 +456,7 @@ pub(crate) fn events_for_block(block: &str) -> Option<Vec<(String, String)>> {
     Some(events)
 }
 
+// deliberate: no random test of its own, `events_for_block` feeds it every line of a random mapping
 fn parse_button_line(line: &str) -> Option<&str> {
     let rest = line.strip_prefix("      button:")?;
     let val = rest.trim();

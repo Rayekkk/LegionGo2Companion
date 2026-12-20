@@ -37,7 +37,7 @@ TestCase {
         fake.calls=[];
         fake.data={get_version:{blocked:false,modules:{tdp:{enabled:true,ready:true}}},desktop_context:{app_id:""},
             get_settings:settings(advanced,spl,sppt,fppt),get_extras_unlocked:false,get_game_profile:{exists:false},
-            get_caps:{min:5,std:std || {spl:35,sppt:37,fppt:45},max:{spl:50,sppt:50,fppt:50},extras:true,tdp_available:true,
+            get_caps:{min:5,std:std || {spl:35,sppt:37,fppt:45},max:{spl:35,sppt:50,fppt:50},extras:true,tdp_available:true,
                 presets:{silent:{spl:8,sppt:15,fppt:20},balanced:{spl:16,sppt:25,fppt:30},performance:{spl:20,sppt:32,fppt:35},max:{spl:35,sppt:37,fppt:45}}}};
         panel=createTemporaryObject(factory,this);verify(panel!==null);
     }
@@ -110,8 +110,8 @@ TestCase {
         compare(limits(),[20,30,35],"A saved Custom profile follows the single-dial rule");
         spl.set(35);compare(applied(),[35,37,45]);
         fake.data=Object.assign({},fake.data,{get_extras_unlocked:true});
-        compare(spl.maximum(),50);
-        spl.set(50);compare(applied(),[50,50,50]);
+        compare(spl.maximum(),35,"Only the boosts go above the firmware");
+        spl.set(35);compare(applied(),[35,45,50]);
         fake.data=Object.assign({},fake.data,{get_settings:settings(true,20,21,22)});
         fake.mutationDone("set_advanced_tdp_control",null,true);
         verify(field("Slow boost").visible());verify(field("Fast boost").visible());
@@ -177,7 +177,7 @@ TestCase {
         fake.data=Object.assign({},fake.data,{get_caps:caps({helper_retry_available:true})});
         verify(!field("Retry helper download").visible(),"Nothing to retry while TDP and 50 W work");
         compare(panel.tdpNoticeText(),"");
-        fake.data=Object.assign({},fake.data,{get_caps:caps({helper_retry_available:true,extras:false}),get_extras_unlocked:true});
+        fake.data=Object.assign({},fake.data,{get_caps:caps({helper_retry_available:true,extras:false,max:fake.data.get_caps.std}),get_extras_unlocked:true});
         verify(field("Retry helper download").visible());
         compare(panel.tdpNoticeText(),"50 W paused. Firmware limits are active until the 50 W helper is available. Saved profiles are kept.");
         fake.data=Object.assign({},fake.data,{get_caps:caps({tdp_available:false})});

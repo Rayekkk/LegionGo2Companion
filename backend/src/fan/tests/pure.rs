@@ -84,6 +84,15 @@ fn a_hundred_degrees_is_full_speed_at_once() {
     assert!(validate_curve(&json!(curve)).is_err());
 }
 
+/// From one look to the next it rises by 2000 RPM at most.
+#[test]
+fn a_sudden_heat_speeds_the_fan_up_in_steps() {
+    let curve = BALANCED.map(|[t, _]| [t, if t < 80 { 1500 } else { 4800 }]);
+    let mut control = CurveControl::new(0.0, 45.0, &curve);
+    let speeds = [0.25, 0.5].map(|now| control.step(&curve, 90.0, now));
+    assert_eq!(speeds, [3500, 4800]);
+}
+
 /// Long random days: every command and every verdict about a stalled fan.
 #[test]
 fn the_speed_follows_the_temperature_as_before() {
@@ -107,6 +116,52 @@ fn the_speed_follows_the_temperature_as_before() {
             assert!(temperature < 100.0 || target == MAX_RPM);
         }
     }
+}
+
+/// A lower curve slows the fan while it gets no more than 2 °C warmer: a sensor can say exactly that.
+#[test]
+fn two_degrees_more_do_not_end_the_way_down_to_a_lower_curve() {
+    for (warmer, slower) in [(2.0, true), (2.125, false)] {
+        let high = BALANCED.map(|[t, rpm]| [t, rpm.max(3000)]);
+        let mut control = CurveControl::new(0.0, 45.0, &high);
+        assert_eq!(control.target, 3000);
+        control.retarget(45.0, 0.0);
+        for quarter in 1..=20 {
+            control.step(&BALANCED, 45.0 + warmer, f64::from(quarter) * 0.25);
+        }
+        assert_eq!(control.target < 3000, slower, "{warmer}");
+    }
+}
+
+#[test]
+fn a_fan_is_stalled_only_after_its_whole_grace() {
+    let control = CurveControl::new(0.0, 45.0, &BALANCED);
+    assert!(!control.is_stalled(0, 12.0, 12.0));
+    assert!(control.is_stalled(0, 12.25, 12.0));
+}
+
+/// The lowest speed is 1500 RPM: the fan has to reach six tenths of it.
+#[test]
+fn a_fan_is_stalled_below_six_tenths_of_its_speed() {
+    let control = CurveControl::new(0.0, 45.0, &BALANCED.map(|[t, _]| [t, MIN_RPM]));
+    assert!(control.is_stalled(899, 13.0, 12.0));
+    assert!(!control.is_stalled(900, 13.0, 12.0));
+}
+
+/// Where the curve is flat the temperature falls without a change of the speed: that counts as cooled down.
+#[test]
+fn a_fall_along_a_flat_part_of_the_curve_counts() {
+    let mut curve = BALANCED.map(|[t, _]| [t, 3000]);
+    curve[3] = [50, 3000];
+    curve[2] = [49, 2000];
+    (curve[0][1], curve[1][1]) = (1500, 1500);
+    let mut control = CurveControl::new(0.0, 60.0, &curve);
+    assert_eq!(control.step(&curve, 50.0, 1.0), 3000);
+    for quarter in 8..28 {
+        control.step(&curve, 49.0, f64::from(quarter) * 0.25);
+    }
+    assert_eq!(control.target, 3000);
+    assert!(control.step(&curve, 49.0, 7.0) < 3000); // after its five seconds
 }
 
 /// Issue #11: a fan that had to start again runs for a minute and stops only 5 °C below where it started.
@@ -213,6 +268,16 @@ pub struct Model {
 
 pub struct ModelPorts(pub Arc<Mutex<Model>>);
 
+/// A console at 45 °C with this override.
+pub fn model(own: u16) -> Arc<Mutex<Model>> {
+    let [low, high] = own.to_le_bytes();
+    Arc::new(Mutex::new(Model {
+        selectors: [0xAA, 0x12, 0xC6, 0xC9],
+        memory: HashMap::from([(0xC307, 45), (0xC6C8, low), (0xC6C9, high)]),
+        ..Model::default()
+    }))
+}
+
 impl Model {
     fn access(&mut self) -> Result<(), Error> {
         self.count += 1;
@@ -274,6 +339,64 @@ impl Ports for ModelPorts {
 
 fn diag() -> Diag {
     env(&Scratch::new()).diag
+}
+
+/// Between the two readings before the first write another program or the firmware changes one register.
+struct Unsteady {
+    ports: ModelPorts,
+    register: (u16, u8),
+    readings: u32,
+}
+
+impl Ports for Unsteady {
+    fn read(&mut self, port: u16) -> Result<u8, Error> {
+        let version = [0x2F, 0x12, 0xC3, 0x00]; // what a reading begins with
+        if port == 0x4F && self.ports.0.lock().unwrap().selectors == version {
+            self.readings += 1;
+            if self.readings == 2 {
+                let (address, value) = self.register;
+                let mut model = self.ports.0.lock().unwrap();
+                model.memory.insert(address, value);
+            }
+        }
+        self.ports.read(port)
+    }
+
+    fn write(&mut self, port: u16, value: u8) -> Result<(), Error> {
+        self.ports.write(port, value)
+    }
+
+    fn try_lock(&mut self) -> Result<bool, Error> {
+        self.ports.try_lock()
+    }
+
+    fn unlock(&mut self) -> Result<(), Error> {
+        self.ports.unlock()
+    }
+}
+
+#[test]
+fn two_different_readings_are_no_ground_for_a_first_write() {
+    for (register, steady) in [
+        ((0xC307, 47), true), // it was 45 °C
+        ((0xC307, 43), true),
+        ((0xC307, 48), false),
+        ((0xC307, 42), false),
+        ((0xC6C8, 1), false),
+    ] {
+        let ports = Unsteady {
+            ports: ModelPorts(model(0)),
+            register,
+            readings: 0,
+        };
+        let mut ec = Ec::new(Box::new(ports), &diag(), None);
+        let seen = ec.transaction(Ec::plausible);
+        assert_eq!(seen.is_ok(), steady, "{register:?}");
+        if let Err(error) = seen {
+            let text = "EC fan readings are unstable; Fan Control stays on automatic.";
+            assert_eq!(error.message(), text);
+        }
+    }
 }
 
 /// Every read and write of a port, in order, is the one 2.5.0 made: also after an error, a disturbed read, a stop.
@@ -417,4 +540,28 @@ fn the_ec_version_may_not_change_within_a_session() {
     assert_eq!(error.message(), "EC address outside the fan whitelist.");
     let error = ec.transaction(|ec| ec.write_byte(0xC683, 1, &|| false));
     assert_eq!(error.unwrap_err().message(), "Unsafe EC data write.");
+}
+
+#[test]
+fn only_a_possible_speed_is_read_or_written() {
+    let model = model(1800);
+    let mut ec = Ec::new(Box::new(ModelPorts(model.clone())), &diag(), None);
+    for address in [0xC6C0, 0xC6C2] {
+        let set = |rpm: u16| {
+            let [low, high] = rpm.to_le_bytes();
+            let mut model = model.lock().unwrap();
+            model.memory.extend([(address, low), (address + 1, high)]);
+        };
+        set(10000);
+        ec.transaction(Ec::status).unwrap();
+        set(10001);
+        let error = ec.transaction(Ec::status).unwrap_err();
+        assert_eq!(error.message(), "Implausible EC fan telemetry.");
+        set(0);
+    }
+    // the high byte of 4800 is the highest there is
+    let mut write = |byte| ec.transaction(|ec| ec.write_byte(0xC6C9, byte, &|| false));
+    write(18).unwrap();
+    assert_eq!(write(19).unwrap_err().message(), "Unsafe EC data write.");
+    assert_eq!(model.lock().unwrap().memory[&0xC6C9], 18);
 }

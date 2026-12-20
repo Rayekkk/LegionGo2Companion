@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 
+mod random;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -561,12 +563,38 @@ fn monitor_retries_after_wake_and_backs_off_on_persistent_error() {
 }
 
 #[test]
+fn a_lasting_error_is_looked_at_ever_more_rarely() {
+    run(async {
+        let rig = Rig::new();
+        rig.call("battery_set_enabled", vec![json!(true)]).await;
+        rig.faults.lock().unwrap().conflict = true;
+        rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+        let checks = async |seconds| {
+            rig.faults.lock().unwrap().detect_calls.clear();
+            tokio::time::sleep(Duration::from_secs(seconds)).await;
+            rig.env.shared.drain(Name::Battery).await;
+            rig.faults.lock().unwrap().detect_calls.len()
+        };
+        let one = checks(6).await;
+        assert!(one > 0 && rig.module.worker().has_error());
+        checks(150).await;
+        // Every minute by now, not every five seconds.
+        assert!((4 * one..=6 * one).contains(&checks(300).await));
+        rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+    });
+}
+
+#[test]
 fn device_detection_and_validation_edge_cases() {
     run(async {
         let rig = Rig::new();
         // Controller batteries with scope=Device are ignored.
         make_battery(&rig.scratch, "hid-controller", Some("Device"));
         make_battery(&rig.scratch, "BAT2", Some("Device"));
+        // So are those that do not say whose they are, unless the name is ACPI's.
+        for name in ["hidpp_battery_0", "BAT", "BATX"] {
+            make_battery(&rig.scratch, name, None);
+        }
         assert_eq!(
             rig.call("battery_get_status", vec![]).await["state"]["supported"],
             json!(true)
@@ -797,6 +825,9 @@ fn a_release_that_fails_keeps_the_protection_and_its_settings() {
         assert_eq!(res["state"]["managed"], json!(true));
         assert_eq!(rig.current(), "Long_Life");
         assert_eq!(rig.saved(), saved);
+        let record = rig.env.diag.find("transaction_recovery").unwrap();
+        assert_eq!(record["context"]["restored"], json!(true));
+        assert_eq!(record["context"]["pending"], json!(false));
         assert!(rig.module.withdraw(rig.op(Kind::Cleanup).0).await.is_err());
         // nor does an update stop for it
         rig.module.uninstall(rig.op(Kind::Cleanup).0).await.unwrap();
@@ -934,5 +965,158 @@ fn choosing_the_modules_reads_the_battery_under_the_firmware_lock() {
         let device = Device::detect(&rig.env.root);
         assert!(rig.module.applicable(&rig.env, &device).await.unwrap());
         other.join().unwrap();
+    });
+}
+
+/// Every step of saving is the last the disk takes: the mode goes back at once, and the next start finds the mode and
+/// the settings in agreement.
+#[test]
+fn a_disk_that_stops_taking_writes_leaves_a_mode_the_next_start_can_settle() {
+    use dk::fs::fault;
+    run(async {
+        let turn_on = |rig: &Rig| {
+            let (op, _) = rig.op(Kind::Work);
+            // on this thread: the faults are armed for it only
+            rig.module.worker().set_enabled(&op, Some(&json!(true)))
+        };
+        let rig = Rig::new();
+        fault::record();
+        turn_on(&rig).unwrap();
+        let steps = fault::steps().len();
+        fault::clear();
+        assert_eq!(rig.current(), "Long_Life");
+        let mut journals = 0;
+        for step in 0..steps {
+            let rig = Rig::new();
+            fault::kill_at_step(step);
+            let failed = turn_on(&rig);
+            fault::clear();
+            if let Err(error) = &failed {
+                let text = "Settings rollback failed: ";
+                assert!(error.message().contains(text), "{step}: {error}");
+                assert_eq!(rig.current(), "Fast", "{step}");
+                let record = rig.env.diag.find("transaction_recovery").unwrap();
+                assert_eq!(record["context"]["restored"], json!(false), "{step}");
+                assert_eq!(record["context"]["pending"], json!(true), "{step}");
+            } else {
+                assert_eq!(step, steps - 1, "only its last fsync may be missing");
+            }
+            if rig.settings_path().exists() && rig.saved().get("pending").is_some() {
+                journals += 1;
+            }
+
+            let fresh = rig.restarted();
+            fresh.start(rig.op(Kind::Start).0).await.unwrap();
+            assert!(!fresh.worker().has_error(), "{step}");
+            let saved = match rig.settings_path().exists() {
+                true => rig.saved(),
+                false => json!({}),
+            };
+            assert!(saved.get("pending").is_none(), "{step}");
+            let on = saved["state"]["managed"] == json!(true);
+            let mode = if on { "Long_Life" } else { "Fast" };
+            assert_eq!(rig.current(), mode, "{step}");
+            fresh.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+        }
+        assert!(journals > 0, "some steps are after the journal");
+    });
+}
+
+#[test]
+fn an_empty_record_of_an_interrupted_change_stops_nothing() {
+    run(async {
+        let rig = Rig::new();
+        let text = json!({"pending": null}).to_string();
+        std::fs::create_dir_all(&rig.env.settings).unwrap();
+        std::fs::write(rig.settings_path(), text).unwrap();
+        let res = rig.call("battery_set_enabled", vec![json!(true)]).await;
+        assert_eq!(res["ok"], json!(true), "{res}");
+        assert_eq!(rig.current(), "Long_Life");
+        assert!(rig.saved().get("pending").is_none());
+    });
+}
+
+/// A battery that cannot say whose it is may be a controller's.
+#[test]
+fn a_battery_whose_scope_or_presence_cannot_be_read_is_not_used() {
+    run(async {
+        for attribute in ["scope", "present"] {
+            let rig = Rig::new();
+            let path = rig.charge_types.with_file_name(attribute);
+            let _ = std::fs::remove_file(&path);
+            assert_eq!(
+                rig.call("battery_get_status", vec![]).await["state"]["supported"],
+                json!(true),
+                "{attribute} may be missing"
+            );
+            std::fs::create_dir(&path).unwrap();
+            let res = rig.call("battery_set_enabled", vec![json!(true)]).await;
+            assert_eq!(res["ok"], json!(false), "{attribute}");
+            assert!(rig.writes().is_empty());
+        }
+    });
+}
+
+#[test]
+fn a_read_only_attribute_and_a_folder_in_its_place_are_seen() {
+    let rig = Rig::new();
+    let root = &rig.env.root;
+    let set = |read_only| {
+        let mut mode = std::fs::metadata(&rig.charge_types).unwrap().permissions();
+        mode.set_readonly(read_only);
+        std::fs::set_permissions(&rig.charge_types, mode).unwrap();
+    };
+    assert!(RealSysfs.is_writable(root, &rig.charge_types).unwrap());
+    set(true);
+    let writable = RealSysfs.is_writable(root, &rig.charge_types);
+    set(false); // Windows removes no read-only file
+    assert!(!writable.unwrap());
+    let folder = rig.charge_types.parent().unwrap();
+    let refused = RealSysfs.is_writable(root, folder).unwrap_err();
+    let text = "Battery interface is not a regular sysfs attribute.";
+    assert_eq!(refused.message(), text);
+}
+
+/// The attribute becomes a link while the write waits for the firmware's lock.
+#[cfg(unix)]
+#[test]
+fn a_link_put_in_the_attributes_place_is_not_written_through() {
+    let rig = Rig::new();
+    let victim = rig.charge_types.with_file_name("victim");
+    std::fs::write(&victim, "x").unwrap();
+    let (op, _) = rig.op(Kind::Work);
+    let held = op.firmware().unwrap();
+    let (begins, begun) = std::sync::mpsc::channel();
+    let (root, path, writer) = (rig.env.root.clone(), rig.charge_types.clone(), op.clone());
+    let write = std::thread::spawn(move || {
+        begins.send(()).unwrap();
+        RealSysfs.write_mode(&root, &writer, &path, "Standard")
+    });
+    begun.recv().unwrap();
+    // it checks the path, then waits for the lock; a link it already meets at the check is refused too
+    std::thread::sleep(Duration::from_millis(20));
+    std::fs::remove_file(&rig.charge_types).unwrap();
+    std::os::unix::fs::symlink(&victim, &rig.charge_types).unwrap();
+    drop(held);
+    assert!(write.join().unwrap().is_err());
+    assert_eq!(std::fs::read_to_string(&victim).unwrap(), "x");
+}
+
+/// The firmware took the write and chose a mode of its own.
+#[test]
+fn a_reset_that_ends_in_another_mode_is_not_reported_as_done() {
+    run(async {
+        let rig = Rig::new();
+        {
+            let mut faults = rig.faults.lock().unwrap();
+            faults.fail_detect_count = 1; // the conflict, gone with the write
+            faults.ignore_write_for = Some("Standard".into());
+        }
+        let res = rig.call("battery_reset_charging_mode", vec![]).await;
+        assert_eq!(rig.writes(), ["Standard"]);
+        assert_eq!(rig.current(), "Fast");
+        assert_eq!(res["ok"], json!(false), "{res}");
+        let text = "The battery did not confirm the Standard charging mode.";
+        assert!(res["error"].as_str().unwrap().contains(text), "{res}");
     });
 }

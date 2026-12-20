@@ -20,8 +20,8 @@ import { AppWatcher } from "./tdp_watcher";
 
 // ── Live TDP readings ──────────────────────────────────────────────────────────
 
-// Must stay comfortably under _PANEL_ACTIVE_TTL_S in main.py (90 s).
-export const PANEL_LEASE_MS = 30000;
+// Must stay comfortably under PANEL_LEASE in backend/src/tdp/control.rs (90 s).
+const PANEL_LEASE_MS = 30000;
 
 /** Live limits and package draw while the page is shown; null until the first reading. */
 export const useTdpInfo = ({ visible: tabShown = true }: { visible?: boolean } = {}) => {

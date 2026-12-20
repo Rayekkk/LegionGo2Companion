@@ -37,6 +37,7 @@ nix = { version = "0.30", default-features = false, features = ["dir", "fs", "po
 [dev-dependencies]
 # dk::fs::fault
 deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", tag = "v0.4.1", version = "=0.4.1", features = ["testing"] }
+proptest = { version = "1", default-features = false, features = ["std"] }
 tokio = { version = "1", default-features = false, features = ["test-util"] }
 
 [lints]

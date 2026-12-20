@@ -27,7 +27,7 @@
 //! ([`store::write_object`]) and finishes or undoes it at the next start. Keep the handles of `op.monitor(...)` and
 //! stop them in `unload`.
 //!
-//! **Device events.** [`uevent::Uevents`] in a monitor: hints to look again, never the only check.
+//! **Device events.** `uevent::Uevents` in a monitor: hints to look again, never the only check.
 //!
 //! **Settings.** Keep one [`Store`], opened in the first `op.blocking` of `start` (opening reads the disk). `set`
 //! changes memory, `commit` saves; commit only what the hardware confirmed. Formats and names stay those of 2.5.0.
@@ -35,9 +35,9 @@
 //! **Log.** `op.event(...)`, `op.transition(...)`: see [`crate::diag`].
 //!
 //! **Tests.** Never the real `/sys` or `/dev`: take every path from `op.env.root`, which a test points at a
-//! [`testing::Scratch`] folder, and time from `op.env.clock`, which it moves. Keep decisions in plain functions and put
-//! the hardware or program behind a small trait or function the test replaces. [`testing::run`] runs async tests,
-//! [`testing::env`] makes an [`Env`], [`testing::op`] an [`Op`].
+//! `testing::Scratch` folder, and time from `op.env.clock`, which it moves. Keep decisions in plain functions and put
+//! the hardware or program behind a small trait or function the test replaces. `testing::run` runs async tests,
+//! `testing::env` makes an [`Env`], `testing::op` an [`Op`].
 
 pub mod active_app;
 pub mod clock;

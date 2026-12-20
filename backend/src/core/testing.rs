@@ -4,6 +4,8 @@
 //! What tests of the core and of every module start from: a folder in the place of `/`, a clock moved by hand, an
 //! [`Env`] over both, and a module that records what the core does with it.
 
+pub mod random;
+
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::future::Future;
@@ -66,6 +68,24 @@ impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+/// Whether a program that has `path` in its command line still runs.
+#[cfg(target_os = "linux")]
+pub fn in_use(path: &std::path::Path) -> bool {
+    let path = path.to_str().unwrap();
+    std::fs::read_dir("/proc").unwrap().flatten().any(|entry| {
+        let line = std::fs::read(entry.path().join("cmdline")).unwrap_or_default();
+        String::from_utf8_lossy(&line).contains(path)
+    })
+}
+
+/// This test program with only the ignored test `name`: for what reads the environment or ends the process.
+#[cfg(unix)]
+pub fn alone(name: &str) -> std::process::Command {
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command.args(["--exact", name, "--ignored", "--nocapture"]);
+    command
 }
 
 /// Who owns the test's home folder: never root, as on a console.
@@ -221,7 +241,7 @@ pub struct Fakes {
     pub root: Scratch,
     pub core: Rc<Core>,
     pub log: Rc<RefCell<Vec<String>>>,
-    modules: Vec<Rc<Fake>>,
+    pub modules: Vec<Rc<Fake>>,
     /// The events sent to the panel.
     pub sent: Arc<Mutex<Vec<(String, Value)>>>,
 }

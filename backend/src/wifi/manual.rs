@@ -273,7 +273,7 @@ impl Net {
                 "The temporary access-point selection could not be verified",
             )
         })?;
-        self.reconnect(uuid, true, ACTIVATION, Some(iface))?;
+        self.reconnect(uuid, true, ACTIVATION, Some(iface), false)?;
         let there = |frequency: Option<u32>| {
             let frequency = frequency.filter(|f| target.band.contains(f))?;
             let same = self.profile_is_active(uuid, Some(iface))

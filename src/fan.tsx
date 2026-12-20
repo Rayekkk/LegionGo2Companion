@@ -11,7 +11,7 @@ import { canTakeOver, curveName as title, editPoint, fanStatus, nudgeSpeed, poin
   TAKE_OVER_NOTE } from "../desktop/native/fan.mjs";
 import { FAN_BETA_TEXT } from "../desktop/native/modules.mjs";
 
-export type Curve = [number, number][];
+type Curve = [number, number][];
 export interface FanState {
   supported: boolean; beta?: boolean; error: string; active_curve: string;
   needs_curve_review?: boolean;

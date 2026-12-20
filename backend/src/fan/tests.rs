@@ -9,5 +9,6 @@ mod module;
 #[cfg(target_os = "linux")]
 mod process;
 mod pure;
+mod random;
 #[cfg(target_os = "linux")]
 mod system;

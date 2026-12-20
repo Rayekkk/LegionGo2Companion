@@ -24,7 +24,7 @@ use super::device::updater_busy;
 use super::work::{Kind, Op, Stop, spawn};
 use super::{Device, Env, Module, Name, Store};
 use crate::desktop::Desktop;
-use crate::diag::Key;
+use crate::diag::{Key, shown};
 use crate::firmware::Firmware;
 use crate::report::Report;
 use crate::updates::Updates;
@@ -63,6 +63,11 @@ struct Choice {
 }
 
 impl Choice {
+    /// The user wants it on.
+    fn wanted(&self) -> bool {
+        self.enabled && !self.pending
+    }
+
     fn on() -> Self {
         Self {
             enabled: true,
@@ -125,22 +130,24 @@ impl Choice {
     }
 }
 
-/// Whether the last start worked.
-#[derive(Clone)]
-struct Health {
-    ready: bool,
-    error: String,
-}
-
 /// A module and where it is in its life.
 struct Slot {
     name: Name,
     module: Rc<dyn Module>,
     /// `None`: the default, on.
     choice: RefCell<Option<Choice>>,
-    health: RefCell<Health>,
     /// It starts, or its choices are being brought back: its calls are refused.
     starting: Cell<bool>,
+    /// Its last start worked and nothing has stopped it since.
+    running: Cell<bool>,
+    /// Why its last start failed, "" when it did not or there was none.
+    failure: RefCell<String>,
+    /// Why turning it on last failed. It is still said once the hardware is given back, until the user turns it off.
+    reason: RefCell<String>,
+    /// How many times it was asked to be on or off: an older request that still waits is dropped.
+    asked: Cell<u64>,
+    /// Held while turning it off is being saved, which may go on beside a start.
+    marking: Queue<()>,
     /// `None` until the console is known.
     applies: Cell<Option<bool>>,
     /// Held by whatever runs in the module. Controller and remap share one: both use InputPlumber's filters and
@@ -159,12 +166,11 @@ impl Slot {
     }
 
     fn enabled(&self) -> bool {
-        let choice = self.choice();
-        choice.enabled && !choice.pending
+        self.choice().wanted()
     }
 
-    fn ready(&self) -> bool {
-        self.health.borrow().ready
+    fn failed(&self) -> bool {
+        !self.failure.borrow().is_empty()
     }
 
     fn applies(&self) -> bool {
@@ -202,7 +208,8 @@ pub struct Core {
     ever_started: Cell<bool>,
     closing: Stop,
     stop_by: Cell<Option<Instant>>,
-    retrying_band: Cell<bool>,
+    /// Counts the waits for Wi-Fi to bring the band policy back: a new one ends the one before.
+    band_wait: Cell<u64>,
     /// Until when the panel and the Desktop app said they are open.
     open_until: Cell<[Option<Instant>; 2]>,
     /// The running game as the panel reported it to TDP, and when.
@@ -230,11 +237,12 @@ impl Core {
                 name,
                 module,
                 choice: RefCell::default(),
-                health: RefCell::new(Health {
-                    ready: true,
-                    error: String::new(),
-                }),
                 starting: Cell::default(),
+                running: Cell::default(),
+                failure: RefCell::default(),
+                reason: RefCell::default(),
+                asked: Cell::default(),
+                marking: Queue::default(),
                 applies: Cell::default(),
                 queue: match name {
                     Name::Controller | Name::Remap => shared.clone(),
@@ -264,7 +272,7 @@ impl Core {
             ever_started: Cell::default(),
             closing: Stop::default(),
             stop_by: Cell::default(),
-            retrying_band: Cell::default(),
+            band_wait: Cell::default(),
             open_until: Cell::default(),
             game: RefCell::default(),
             jobs: Cell::default(),
@@ -279,6 +287,13 @@ impl Core {
 
     fn slot(&self, name: Name) -> &Slot {
         &self.slots[name as usize]
+    }
+
+    /// It starts, or will: it is on and neither runs nor has failed, and nothing keeps it closed.
+    fn starting(&self, slot: &Slot) -> bool {
+        let closed = self.blocked.get() || self.closing.requested() || self.paused(slot.name);
+        let waits = slot.enabled() && slot.applies() && !slot.running.get() && !slot.failed();
+        slot.starting.get() || waits && !closed
     }
 
     fn op(&self, name: Name, kind: Kind) -> Op {
@@ -374,9 +389,7 @@ impl Core {
                 .warning()
                 .log();
             let me = self.clone();
-            spawn(&self.env.diag, async move {
-                me.start_controllers_after_updater().await
-            });
+            spawn(&self.env.diag, async move { me.wait_for_updater().await });
         }
         self.start_modules(&Name::ALL).await;
         if self.closing.requested() {
@@ -392,16 +405,13 @@ impl Core {
             Some(names.join(",")).filter(|names| !names.is_empty())
         };
         self.plugin_event("startup_complete")
-            .with(
-                Key::Ready,
-                names(&|s| s.enabled() && s.applies() && s.ready()),
-            )
+            .with(Key::Ready, names(&|s| s.enabled() && s.running.get()))
             .with(Key::NotApplicable, names(&|s| !s.applies()))
             .with(
                 Key::Failed,
-                names(&|s| !s.ready() && !s.starting.get() || s.choice().pending),
+                names(&|s| s.failed() && !self.starting(s) || s.choice().pending),
             )
-            .with(Key::Starting, names(&|s| s.starting.get()))
+            .with(Key::Starting, names(&|s| self.starting(s)))
             .log();
     }
 
@@ -417,7 +427,7 @@ impl Core {
             .unwrap_or(true)
     }
 
-    async fn start_controllers_after_updater(self: Rc<Self>) {
+    async fn wait_for_updater(self: Rc<Self>) {
         let deadline = Instant::now() + UPDATER_LIMIT;
         while self.updater_running().await {
             if Instant::now() > deadline {
@@ -433,13 +443,7 @@ impl Core {
                 return;
             }
         }
-        if !self.started.get() {
-            return;
-        }
-        self.env.shared.resume();
-        let controllers = Name::ALL.map(|n| n.is_controller().then_some(n));
-        let controllers: Vec<Name> = controllers.into_iter().flatten().collect();
-        self.start_modules(&controllers).await;
+        drop(Maintenance::end(&self));
         self.publish();
     }
 
@@ -462,13 +466,6 @@ impl Core {
                 }
             }
             drop(Maintenance::end(&self));
-            // a start the updater met failed
-            let failed = |n: &Name| n.is_controller() && !self.slot(*n).ready();
-            let failed: Vec<Name> = Name::ALL.into_iter().filter(failed).collect();
-            for name in Name::ALL.into_iter().filter(|n| n.is_controller()) {
-                self.bring_back_later(name);
-            }
-            self.start_modules(&failed).await;
             self.publish();
         }
     }
@@ -529,9 +526,6 @@ impl Core {
         }
         for name in &new {
             self.slot(*name).applies.set(Some(true));
-            if self.paused(*name) {
-                self.slot(*name).health.borrow_mut().ready = false; // it starts after the pause
-            }
         }
         if let Some(known) = self.device.borrow_mut().as_mut() {
             known.controller_driver |= device.controller_driver;
@@ -539,7 +533,14 @@ impl Core {
         self.plugin_event("modules_now_applicable")
             .with(Key::Modules, join(&new))
             .log();
-        if self.started.get() && !self.shut() {
+        if self.shut() {
+            // the start waits for a clean scan, the caller does not
+            let me = self.clone();
+            spawn(&self.env.diag, async move {
+                me.start_modules(&new).await;
+                me.publish();
+            });
+        } else {
             self.start_modules(&new).await;
         }
         self.publish();
@@ -568,22 +569,22 @@ impl Core {
     /// Every module for the panel and the Desktop app.
     pub fn modules(&self) -> Value {
         let entries = self.slots.iter().map(|slot| {
-            let (choice, health) = (slot.choice(), slot.health.borrow().clone());
-            let enabled = slot.enabled();
+            let (choice, enabled) = (slot.choice(), slot.enabled());
             let error = match choice.error.is_empty() && enabled {
-                true => health.error, // a failed start no longer matters once the module is off
+                true => slot.failure.borrow().clone(), // no longer matters once the module is off
                 false => choice.error,
             };
             let mut entry = json!({
                 "enabled": enabled,
                 // null until the console is known: both wait rather than show every module
                 "applicable": slot.applies.get(),
-                "ready": health.ready,
+                // one that is off lacks nothing
+                "ready": slot.running.get() || !enabled && !slot.failed(),
                 "pending": choice.pending,
                 "error": error,
                 "note": "",
             });
-            if slot.starting.get() {
+            if self.starting(slot) {
                 // also once turned off meanwhile: it is withdrawn when the start ends
                 entry["ready"] = json!(false);
                 entry["starting"] = json!(true);
@@ -629,9 +630,8 @@ impl Core {
         (self.env.emit)("companion_guard", self.status());
     }
 
-    /// Save every module's choice as it is now.
-    async fn save(&self) -> Result<(), Error> {
-        let _one = self.saving.lock().await;
+    /// Write every module's choice; `saving` is held.
+    async fn write_choices(&self) -> Result<(), Error> {
         let store = self.store.borrow().clone();
         let store = store.ok_or_else(|| Error::refusal(LOST_CHOICES))?;
         let modules: Map<String, Value> = self
@@ -649,15 +649,43 @@ impl Core {
         .await
     }
 
-    /// Change a module's choice and save it; after an error it is what it was.
-    async fn choose(&self, name: Name, choice: Choice) -> Result<(), Error> {
+    /// Change a module's choice and save it; after an error it is what it was. Changes are made one after another, each
+    /// from what the one before left: `change` gets that, and `None` leaves it.
+    async fn choose(
+        &self,
+        name: Name,
+        change: impl FnOnce(Choice) -> Option<Choice>,
+    ) -> Result<(), Error> {
+        let _one = self.saving.lock().await;
         let slot = self.slot(name);
+        let Some(choice) = change(slot.choice()) else {
+            return Ok(());
+        };
         let before = slot.choice.replace(Some(choice));
-        let saved = self.save().await;
+        let saved = self.write_choices().await;
         if saved.is_err() {
             *slot.choice.borrow_mut() = before;
         }
         saved
+    }
+
+    /// The hardware is not given back yet: that counts also when it cannot be saved, which is only noted.
+    async fn keep_pending(&self, name: Name, resume: Map<String, Value>, error: &Error) {
+        let _one = self.saving.lock().await;
+        *self.slot(name).choice.borrow_mut() = Some(Choice {
+            pending: true,
+            resume,
+            error: shown(error),
+            ..Choice::default()
+        });
+        if let Err(error) = self.write_choices().await {
+            self.env
+                .diag
+                .event(name.as_str(), "module_recovery_persist_failed")
+                .failure()
+                .error(&error)
+                .log();
+        }
     }
 }
 

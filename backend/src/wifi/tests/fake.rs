@@ -110,6 +110,8 @@ pub struct World {
     pub joining: Duration,
     /// Commands with this text fail, with this reason.
     pub fails: Vec<(&'static str, &'static str)>,
+    /// Commands with this text work and print this.
+    pub says: Vec<(&'static str, String)>,
     /// Done once, right before the first command with this text.
     pub before: Vec<(&'static str, Act)>,
     pub log: Vec<(Duration, String)>,
@@ -144,6 +146,12 @@ impl World {
         let ap = self.ap(bssid).clone();
         self.link = Some((uuid.into(), ap, self.activations));
         self.joins_at = None;
+    }
+
+    /// The card goes to another access point within the same activation.
+    pub fn roam(&mut self, bssid: &str) {
+        let ap = self.ap(bssid).clone();
+        self.link.as_mut().unwrap().1 = ap;
     }
 
     pub fn on(&self) -> Option<(&str, u32)> {
@@ -555,6 +563,10 @@ impl Runner for Fake {
         if let Some((_, reason)) = fails {
             return CmdResult::fail(*reason);
         }
+        let says = world.says.iter().find(|(text, _)| line.contains(text));
+        if let Some((_, text)) = says {
+            return done(text.as_str());
+        }
         let args = &cmd[1..];
         match cmd[0] {
             "/usr/bin/NetworkManager" => done(format!(
@@ -636,6 +648,7 @@ impl Rig {
             scanning: 0,
             joining: Duration::from_secs(2),
             fails: vec![],
+            says: vec![],
             before: vec![],
             log: vec![],
             timers: vec![],

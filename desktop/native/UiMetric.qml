@@ -9,8 +9,9 @@ ColumnLayout {
     property string value:"—"
     property string note:""
     UiTheme { id:theme }
-    spacing:7
-    Label { textFormat:Text.PlainText; text:metric.label; color:theme.muted; font.pixelSize:14; Layout.fillWidth:true; elide:Text.ElideRight }
-    Label { textFormat:Text.PlainText; text:metric.value; color:theme.text; font.pixelSize:25; font.weight:Font.DemiBold; Layout.fillWidth:true; elide:Text.ElideRight }
-    Label { textFormat:Text.PlainText; text:metric.note; visible:text.length>0; color:theme.faint; font.pixelSize:13; Layout.fillWidth:true; elide:Text.ElideRight }
+    Layout.alignment:Qt.AlignTop // labels and values of neighbours line up, with or without a note
+    spacing:4
+    Label { textFormat:Text.PlainText; text:metric.label; color:theme.muted; font.pixelSize:theme.fontSmall; Layout.fillWidth:true; elide:Text.ElideRight }
+    Label { textFormat:Text.PlainText; text:metric.value; color:theme.text; font.pixelSize:26; font.weight:Font.DemiBold; Layout.fillWidth:true; elide:Text.ElideRight }
+    Label { textFormat:Text.PlainText; text:metric.note; visible:text.length>0; color:theme.faint; font.pixelSize:theme.fontTiny; Layout.fillWidth:true; wrapMode:Text.WordWrap }
 }

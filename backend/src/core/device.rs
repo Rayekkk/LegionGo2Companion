@@ -166,6 +166,8 @@ pub fn processes(root: &Root) -> impl Iterator<Item = std::path::PathBuf> {
 mod tests {
     use super::*;
     use crate::core::testing::Scratch;
+    use crate::core::testing::random::{cases, damage};
+    use proptest::prelude::*;
 
     fn dmi(root: &Scratch, fields: &[(&str, &str)]) -> Device {
         let _ = std::fs::remove_dir_all(root.0.join("sys/class/dmi"));
@@ -224,6 +226,11 @@ mod tests {
         assert!(device.firmware && device.power_led);
         let device = dmi(&root, &go2[..3]);
         assert!(device.firmware && !device.power_led);
+        for one in 3..5 {
+            let mut other = go2;
+            other[one].1 = "another";
+            assert!(!dmi(&root, &other).power_led, "{}", other[one].0);
+        }
         let device = dmi(&root, &go2[..2]);
         assert!(!device.firmware && !device.power_led);
         assert_eq!(
@@ -231,6 +238,14 @@ mod tests {
             json!({"console": "go2", "model": "83N0", "firmware": false, "power_led": false,
                 "controller_driver": false})
         );
+        for (family, power_led) in [("Legion Go 8AHP2", true), ("Legion Go 8ASP2", false)] {
+            let z2 = [
+                ("sys_vendor", "LENOVO"),
+                ("product_name", "83N1"),
+                ("product_family", family),
+            ];
+            assert_eq!(dmi(&root, &z2).power_led, power_led, "83N1 {family}");
+        }
         let device = dmi(&root, &[("sys_vendor", "LENOVO"), ("product_name", "83E1")]);
         assert!(device.power_led && !device.firmware);
         assert_eq!(dmi(&root, &[]).status()["model"], Value::Null);
@@ -281,5 +296,25 @@ mod tests {
         assert!(busy(true));
         root.write("proc/41/comm", "fwupdmgr\n");
         assert!(busy(false));
+    }
+
+    proptest! {
+        #![proptest_config(cases(48))]
+
+        /// No damaged or foreign name opens a module of another console.
+        #[test]
+        fn only_a_whole_machine_type_is_a_console(model in "[ -~]{0,8}", version in "[ -~]{0,20}", damage in damage()) {
+            const KNOWN: [&str; 5] = ["83E1", "83L3", "83N6", "83N0", "83N1"];
+            let root = Scratch::new();
+            for (model, version) in [(model, version.clone()), (damage.text("83N0"), version)] {
+                let fields = [("sys_vendor", "LENOVO"), ("product_name", &model), ("product_version", &version)];
+                let device = dmi(&root, &fields);
+                let known = KNOWN.contains(&model.trim()) || version.trim().starts_with("Legion Go");
+                prop_assert!(known || device.console.is_none(), "{:?}", device);
+                let go2 = ["83N0", "83N1"].contains(&model.trim());
+                prop_assert_eq!(device.console == Some(Console::Go2), go2);
+                prop_assert!(!device.power_led || KNOWN.contains(&model.trim()));
+            }
+        }
     }
 }

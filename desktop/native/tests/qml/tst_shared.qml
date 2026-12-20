@@ -249,6 +249,17 @@ TestCase {
         compare(fan.revision,1);compare(fan.draft[1][1],1600);verify(fan.scopes.some(s=>s.id==="custom"));
         fan.dirty=false;fan.load();compare(fan.revision,2);compare(fan.draft[1][1],1500);
     }
+    function test_fanOffInModulesShowsOneCardButNeverHidesADraft() {
+        const curve=[[0,0],[45,1500],[55,2000],[65,2600],[75,3200],[85,3900],[95,4500],[100,4800]];
+        const gate=enabled=>({blocked:false,modules:{fan:{enabled:enabled,ready:enabled}}});
+        model.snapshots={get_version:gate(false),fan_get_state:{supported:true,settings:{revision:1,global_curve:curve,presets:{}}}};
+        model.received={get_version:fake.clock,fan_get_state:fake.clock};
+        const fan=createTemporaryObject(fanFactory,this,{backend:model});verify(fan!==null);
+        verify(!fan.editorShown);
+        fan.dirty=true;verify(fan.editorShown,"the draft can still be seen and discarded");fan.dirty=false;
+        model.snapshots=Object.assign({},model.snapshots,{get_version:gate(true)});
+        verify(fan.editorShown);
+    }
     function test_fanStatusFollowsTheSharedMappingTopDown() {
         const readings={valid:true,automatic:false,rpm:0,apu_temperature:50,age_seconds:0};
         function publish(state) { model.snapshots=Object.assign({},model.snapshots,{fan_get_state:Object.assign({supported:true,readings:readings},state)}); }

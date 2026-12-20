@@ -25,9 +25,9 @@ const UNSAFE_LOG: &str = "UnsafeLogPath";
 
 /// A bounded queue and the thread behind it: the caller never waits for the disk.
 pub struct Writer {
-    queue: SyncSender<Option<String>>,
-    dropped: Arc<AtomicU64>,
-    ended: Receiver<()>,
+    pub(super) queue: SyncSender<Option<String>>,
+    pub(super) dropped: Arc<AtomicU64>,
+    pub(super) ended: Receiver<()>,
 }
 
 impl Writer {
@@ -184,7 +184,7 @@ fn private_file(info: &std::fs::Metadata) -> bool {
 }
 
 #[cfg(unix)]
-fn open_append(path: &Path) -> Result<(std::fs::File, u64), Error> {
+pub(super) fn open_append(path: &Path) -> Result<(std::fs::File, u64), Error> {
     use nix::fcntl::OFlag;
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let file = std::fs::OpenOptions::new()

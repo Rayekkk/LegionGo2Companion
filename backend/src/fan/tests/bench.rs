@@ -37,6 +37,8 @@ pub const CURVE: Curve = [
     [100, 4800],
 ];
 const SELECTORS: [u8; 4] = [0xAA, 0x12, 0xC6, 0xC9];
+/// Where the file counts the guardian's readings of the EC, outside every register in use.
+const LOOKS: u64 = 8;
 
 /// The same speed up to 85 °C.
 pub fn flat(rpm: i64, last: i64) -> Curve {
@@ -55,6 +57,13 @@ pub fn until(seconds: f64, mut condition: impl FnMut() -> bool) -> bool {
         sleep(0.02);
     }
     true
+}
+
+/// `/proc/<pid>/stat` from the state on.
+pub fn stat(pid: i32) -> Option<Vec<String>> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let fields = stat.rsplit_once(") ")?.1.split(' ');
+    Some(fields.map(str::to_owned).collect())
 }
 
 /// Set in a process that a test started.
@@ -213,6 +222,22 @@ impl FilePorts {
         self.put(0xC6C2, &effective.to_le_bytes());
     }
 
+    /// The guardian has read everything once.
+    fn looked(&self) {
+        self.put(LOOKS, &[self.get(LOOKS).wrapping_add(1)]);
+        let left = self
+            .fake
+            .marked("follows-for")
+            .filter(|_| self.get(0xC6C9) != 0);
+        if let Some(left) = left.map(|n| n.parse::<u32>().unwrap()) {
+            if left == 1 {
+                self.put(0xC6C0, &[0, 0]);
+            }
+            let left = left.saturating_sub(1).to_string();
+            std::fs::write(self.fake.marker("follows-for"), left).unwrap();
+        }
+    }
+
     fn die(&mut self, marker: &str, signal: Signal) {
         if let Some(position) = self.fake.marked(marker).filter(|_| self.fake.owner) {
             self.writes += 1;
@@ -228,6 +253,9 @@ impl Ports for FilePorts {
         let cell = self.cell(port);
         let misread = || std::fs::remove_file(self.fake.marker("misread-once")).is_ok();
         let noise = cell == 0xC6C8 && self.fake.owner && misread();
+        if cell == 0xC683 && self.fake.owner {
+            self.looked(); // the last byte of a reading
+        }
         Ok(self.get(cell) ^ if noise { 0x55 } else { 0 })
     }
 
@@ -390,10 +418,7 @@ impl Bench {
 
     /// Before it has told the plugin its pid: the parent of the backup.
     pub fn guardian(&self) -> Pid {
-        let parent = |pid: &i32| -> Option<i32> {
-            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-            stat.rsplit_once(") ")?.1.split(' ').nth(1)?.parse().ok()
-        };
+        let parent = |pid: &i32| stat(*pid)?[1].parse().ok();
         let pids = self.inhibitors();
         let guardian = pids.iter().filter_map(parent).find(|p| pids.contains(p));
         Pid::from_raw(guardian.unwrap())
@@ -428,11 +453,14 @@ impl Bench {
         self.path("run/legiongo2companion-fan").join(name)
     }
 
-    /// While the process is in no transaction.
+    /// While the process is in no transaction; a stopped one really stands when this returns.
     pub fn send(&self, process: Pid, signal: Signal) -> nix::Result<()> {
         let ec = File::open(self.path("ec")).unwrap();
         ec.lock().unwrap();
-        kill(process, signal)
+        kill(process, signal)?;
+        let stands = || stat(process.as_raw()).is_none_or(|stat| stat[0] == "T");
+        assert!(signal != Signal::SIGSTOP || until(10.0, stands));
+        Ok(())
     }
 
     /// Something else writes to the EC, under the same lock.
@@ -445,6 +473,23 @@ impl Bench {
 
     pub fn poke_override(&self, rpm: u16) {
         self.poke(0xC6C8, &rpm.to_le_bytes());
+    }
+
+    /// What the backup does at 100 °C, whatever the temperature is; `owned`: the target it writes down.
+    pub fn full_speed(&self, session: &str, owned: i64) {
+        let file = OpenOptions::new().write(true).open(self.path("ec"));
+        let file = file.unwrap();
+        file.lock().unwrap();
+        file.write_all_at(&4800u16.to_le_bytes(), 0xC6C8).unwrap();
+        let session = self.run(session);
+        let owned = format!(r#"{{"rpm": {owned}}}"#);
+        std::fs::write(session.join("owned-target.json"), owned).unwrap();
+        std::fs::write(session.join("hard-max"), "").unwrap();
+    }
+
+    /// How often the guardian has read the EC (modulo 256).
+    pub fn looks(&self) -> u8 {
+        std::fs::read(self.path("ec")).unwrap()[LOOKS as usize]
     }
 
     pub fn override_(&self) -> i64 {
