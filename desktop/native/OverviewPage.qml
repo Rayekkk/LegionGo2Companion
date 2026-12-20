@@ -62,7 +62,7 @@ ColumnLayout {
     }
     GridLayout {
         id:summaryGrid
-        Layout.fillWidth:true; columns:overview.width>=860 && overview.shown("battery") && overview.performanceShown?2:1; columnSpacing:theme.gap; rowSpacing:theme.gap
+        Layout.fillWidth:true; columns:overview.width>=theme.twoColumns && overview.shown("battery") && overview.performanceShown?2:1; columnSpacing:theme.gap; rowSpacing:theme.gap
         UiCard {
             objectName:"overviewBattery"
             visible:overview.shown("battery")
