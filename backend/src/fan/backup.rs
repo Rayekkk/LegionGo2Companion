@@ -98,7 +98,12 @@ impl Backup<'_> {
             let pulse = pulse.ok_or_else(|| fault("The guardian's pulse is unreadable."))?;
             if now >= next_temperature {
                 self.stage = "backup_sensor";
-                independent_hard_max(ec, &self.files, sensors.read()?.highest())?;
+                let temperature = sensors.read()?.highest();
+                match independent_hard_max(ec, &self.files, temperature) {
+                    // the guardian holds the fan and is alive: look again, the lease still ends a hang
+                    Err(error) if error.name() == "TimeoutError" => {}
+                    result => result?,
+                }
                 next_temperature = now + 0.5;
             }
             if self.files.has("stop") {

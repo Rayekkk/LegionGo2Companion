@@ -28,6 +28,7 @@ All notable changes to Legion Go 2 Companion, newest first.
 - If the full-screen curve editor cannot be shown, only its window closes; Steam stays on screen.
 - An external AMD graphics card no longer turns it off, and it can be turned on again after its background process was
   killed.
+- A short wait for the fan controller at 100 °C no longer hands the fan back to the firmware for a moment.
 
 **TDP**
 - One CPU core that is off no longer disables CPU Boost and EPP, and Extras notices when the firmware lowers the boost
