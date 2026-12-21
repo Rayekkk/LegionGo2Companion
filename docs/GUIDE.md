@@ -522,7 +522,7 @@ Legion Go S only Fan Control on one 83N6, so reports from these consoles help mo
 1. In Decky open Companion → **About** → **Save device report** (Desktop app: **About → View logs
    → Save device report**). A file `LegionGoCompanion-device-report-<date>-<time>.txt` appears on
    your Desktop.
-2. Open a [Beta report](https://github.com/Rayekkk/LegionGo2Companion/issues/new?template=beta-report.yml),
+2. Open a [Bug or beta report](https://github.com/Rayekkk/LegionGo2Companion/issues/new?template=beta-report.yml),
    say what works and what does not, and attach the file.
 
 The report is made on the console, without internet, and only reads. It lists the model and

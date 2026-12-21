@@ -1,12 +1,13 @@
-name: Beta report (Legion Go / Go S)
-description: How Companion works on a Legion Go, Legion Go S, Legion Go 2 Z2 (83N1) or another new model.
-title: "Beta report: Legion Go / Go S"
+name: Bug or beta report
+description: A problem on any supported console, or how Companion works on a console in beta.
+title: "Bug or beta report: "
 body:
   - type: dropdown
     id: console
     attributes:
       label: Console
       options:
+        - Legion Go 2
         - Legion Go
         - Legion Go S
         - Legion Go 2 Z2 (83N1)
@@ -19,6 +20,22 @@ body:
       label: Companion version
       description: Shown in Decky under Legion Go 2 Companion → About.
       placeholder: "2.3.0"
+    validations:
+      required: true
+  - type: input
+    id: steamos
+    attributes:
+      label: SteamOS version
+      description: Shown in Steam under Settings → System.
+      placeholder: "3.9"
+    validations:
+      required: true
+  - type: input
+    id: decky
+    attributes:
+      label: Decky version
+      description: Shown in Decky under Settings → General.
+      placeholder: "3.3.1"
     validations:
       required: true
   - type: textarea
