@@ -9,7 +9,7 @@ use std::io::Write;
 
 use dk::Error;
 
-use super::collect::{Context, Lines, reason};
+use super::collect::{Context, Lines, reason, shown};
 use crate::rgb::aml::{aml_fields, aml_region};
 
 /// The EC's RAM window as the family's DSDTs name it: ERAM (Go 2, Go S) or ECMM (Go 1).
@@ -101,7 +101,7 @@ pub(super) fn memory(context: &Context) -> Lines {
         let telemetry = facts.fan.as_ref().ok().map(|fan| &fan["telemetry"]);
         let reading = |key: &&str| {
             let value = telemetry?.get(*key)?;
-            Some(format!("{key}={}", dk::py::str_of(value)))
+            Some(format!("{key}={}", shown(value)))
         };
         let readings: Vec<String> = TELEMETRY.iter().filter_map(reading).collect();
         let readings = match readings.is_empty() {

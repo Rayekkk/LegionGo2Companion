@@ -139,8 +139,8 @@ dependencies = [
 
 [[package]]
 name = "deckykit"
-version = "0.4.1"
-source = "git+https://github.com/Rayekkk/DeckyKit-RS?tag=v0.4.1#7d91bfeb7b3a49e55b6e32dd534bceeb0427a65d"
+version = "0.5.0"
+source = "git+https://github.com/Rayekkk/DeckyKit-RS?tag=v0.5.0#427ed516d5feb7d532a2b3b6381e55e7746477c5"
 dependencies = [
  "bytes",
  "dk-plugin",
@@ -171,8 +171,8 @@ dependencies = [
 
 [[package]]
 name = "dk-plugin"
-version = "0.4.1"
-source = "git+https://github.com/Rayekkk/DeckyKit-RS?tag=v0.4.1#7d91bfeb7b3a49e55b6e32dd534bceeb0427a65d"
+version = "0.5.0"
+source = "git+https://github.com/Rayekkk/DeckyKit-RS?tag=v0.5.0#427ed516d5feb7d532a2b3b6381e55e7746477c5"
 dependencies = [
  "libc",
  "serde_json",

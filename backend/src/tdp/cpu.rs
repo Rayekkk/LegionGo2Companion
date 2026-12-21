@@ -8,7 +8,6 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use dk::json::py_repr;
 use serde_json::{Value, json};
 
 use super::io::Io;
@@ -16,7 +15,7 @@ use super::presets::{
     EPP_MAX, EPP_MIN, UNSUPPORTED_MODEL, canonical_epp_str, epp_named_numeric, is_epp_decimal,
 };
 use crate::core::root::Root;
-use crate::diag::{Diag, Key, shown};
+use crate::diag::{Diag, Key, quoted, shown};
 
 /// An error's text without the path and "(os error 5)".
 fn reason(error: io::Error) -> String {
@@ -192,7 +191,7 @@ pub(crate) fn capture_cpu_boost(root: &Root, io: &dyn Io, supported_model: bool)
                 let Some(state) = parse_boost_token(&raw) else {
                     res.error = format!(
                         "CPU Boost state unavailable: unexpected CPU Boost value {}",
-                        py_repr(&raw)
+                        quoted(&raw)
                     );
                     return res;
                 };
@@ -245,10 +244,10 @@ fn preference_tokens(root: &Root, io: &dyn Io, path: &Path) -> Result<Vec<String
     let mut out = Vec::new();
     for token in raw.split_whitespace() {
         if token != "custom" && canonical_epp_str(token).is_none() {
-            return Err(format!("invalid EPP preference {}", py_repr(token)));
+            return Err(format!("invalid EPP preference {}", quoted(token)));
         }
         if token != "custom" && is_epp_decimal(token) {
-            return Err(format!("invalid EPP preference {}", py_repr(token)));
+            return Err(format!("invalid EPP preference {}", quoted(token)));
         }
         if !out.iter().any(|x| x == token) {
             out.push(token.to_owned());

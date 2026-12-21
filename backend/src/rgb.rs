@@ -84,18 +84,18 @@ pub(crate) fn bounded_int(value: Option<&Value>, default: i64, low: i64, high: i
     let parsed = match v {
         Value::Bool(_) => None,
         Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|f| f as i64)),
-        Value::String(s) => parse_py_int(s),
+        Value::String(s) => parse_int(s),
         _ => None,
     };
     parsed.map_or(default, |n| n.clamp(low, high))
 }
 
-fn parse_py_int(s: &str) -> Option<i64> {
+fn parse_int(s: &str) -> Option<i64> {
     let trimmed = s.trim();
     if trimmed.is_empty() {
         return None;
     }
-    // Python's int() accepts underscores between digits (not leading/trailing/double).
+    // Single underscores may separate digits (not leading, trailing or doubled), as 2.5.0 accepted them.
     let bytes = trimmed.as_bytes();
     let (neg, rest) = match bytes[0] {
         b'-' => (true, &trimmed[1..]),
@@ -125,7 +125,7 @@ pub(crate) fn strict_bool(value: Option<&Value>, default: bool) -> bool {
 pub(crate) fn normalise_attr(attr: &str, value: &str) -> Result<String, Error> {
     let collapsed = value.split_whitespace().collect::<Vec<_>>().join(" ");
     if matches!(attr, "brightness" | "profile" | "speed") {
-        let n = parse_py_int(&collapsed)
+        let n = parse_int(&collapsed)
             .ok_or_else(|| Error::new("ValueError", format!("invalid integer for {attr}")))?;
         return Ok(n.to_string());
     }
@@ -135,7 +135,7 @@ pub(crate) fn normalise_attr(attr: &str, value: &str) -> Result<String, Error> {
 pub(crate) fn parse_triplet(value: &str) -> Result<[i64; 3], Error> {
     let parts: Vec<i64> = value
         .split_whitespace()
-        .map(|s| parse_py_int(s).ok_or_else(|| Error::new("ValueError", "invalid RGB channel")))
+        .map(|s| parse_int(s).ok_or_else(|| Error::new("ValueError", "invalid RGB channel")))
         .collect::<Result<_, _>>()?;
     if parts.len() != 3 {
         return Err(Error::new("ValueError", "expected three RGB channels"));
@@ -192,7 +192,7 @@ fn value_as_int(v: &Value) -> Option<i64> {
     match v {
         Value::Bool(b) => Some(i64::from(*b)),
         Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|f| f as i64)),
-        Value::String(s) => parse_py_int(s),
+        Value::String(s) => parse_int(s),
         _ => None,
     }
 }
@@ -897,7 +897,7 @@ impl Worker {
         let maxima = match self.hw.read_attr(&path.join("multi_max_intensity")) {
             Ok(raw) => parse_triplet(&raw)?,
             Err(err) if err.errno() == Some(ENOENT) => {
-                let max_b = parse_py_int(&self.hw.read_attr(&path.join("max_brightness"))?)
+                let max_b = parse_int(&self.hw.read_attr(&path.join("max_brightness"))?)
                     .ok_or_else(|| Error::new("ValueError", "invalid max_brightness"))?;
                 if max_b != 100 {
                     return Err(Error::new(
@@ -971,7 +971,7 @@ impl Worker {
                 .collect();
             let speed_range = self.hw.read_attr(&real.join("speed_range"))?;
             let maxima = self.channel_maxima(&real)?;
-            let max_brightness = parse_py_int(&self.hw.read_attr(&real.join("max_brightness"))?)
+            let max_brightness = parse_int(&self.hw.read_attr(&real.join("max_brightness"))?)
                 .ok_or_else(|| Error::new("ValueError", "invalid max_brightness"))?;
             if !enabled.contains("true")
                 || !enabled.contains("false")
@@ -1094,10 +1094,10 @@ impl Worker {
             let rgb = parse_triplet(&read("multi_intensity", &mut last_attr).map_err(|_| ())?)
                 .map_err(|_| ())?;
             let brightness_max =
-                parse_py_int(&read("max_brightness", &mut last_attr).map_err(|_| ())?).ok_or(())?;
+                parse_int(&read("max_brightness", &mut last_attr).map_err(|_| ())?).ok_or(())?;
             let brightness =
-                parse_py_int(&read("brightness", &mut last_attr).map_err(|_| ())?).ok_or(())?;
-            let speed = parse_py_int(&read("speed", &mut last_attr).map_err(|_| ())?).ok_or(())?;
+                parse_int(&read("brightness", &mut last_attr).map_err(|_| ())?).ok_or(())?;
+            let speed = parse_int(&read("speed", &mut last_attr).map_err(|_| ())?).ok_or(())?;
             let enabled_text = read("enabled", &mut last_attr)
                 .map_err(|_| ())?
                 .to_ascii_lowercase();
@@ -1111,7 +1111,7 @@ impl Worker {
                 .hw
                 .read_attr(&path.join("profile"))
                 .ok()
-                .and_then(|s| parse_py_int(&s));
+                .and_then(|s| parse_int(&s));
             let enabled = match enabled_text.as_str() {
                 "true" => true,
                 "false" => false,
@@ -1190,8 +1190,7 @@ impl Worker {
         let Ok(raw_max) = self.hw.read_attr(&path.join("max_brightness")) else {
             return false;
         };
-        let Some(brightness_max) = parse_py_int(&raw_max).filter(|&b| (1..=255).contains(&b))
-        else {
+        let Some(brightness_max) = parse_int(&raw_max).filter(|&b| (1..=255).contains(&b)) else {
             return false;
         };
         let snapshot = snapshot.scaled(maxima, brightness_max);
@@ -1248,7 +1247,7 @@ impl Worker {
         let Ok(raw_max) = self.hw.read_attr(&path.join("max_brightness")) else {
             return false;
         };
-        let Some(brightness_max) = parse_py_int(&raw_max) else {
+        let Some(brightness_max) = parse_int(&raw_max) else {
             return false;
         };
         let target = state.target_for_maxima(maxima, brightness_max);
@@ -1520,7 +1519,7 @@ impl Worker {
                 self.hw
                     .read_attr(&p.join("max_brightness"))
                     .ok()
-                    .and_then(|s| parse_py_int(&s)),
+                    .and_then(|s| parse_int(&s)),
             ) {
                 (Ok(maxima), Some(max_b)) => !state.matches_snapshot(cur, maxima, max_b),
                 _ => true,
@@ -1608,7 +1607,7 @@ impl Worker {
                     self.hw
                         .read_attr(&path.join("max_brightness"))
                         .ok()
-                        .and_then(|s| parse_py_int(&s)),
+                        .and_then(|s| parse_int(&s)),
                 ) {
                     (Ok(maxima), Some(max_b)) => !state.matches_snapshot(cur, maxima, max_b),
                     _ => true,

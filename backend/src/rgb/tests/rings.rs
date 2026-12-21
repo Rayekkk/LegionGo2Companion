@@ -47,7 +47,7 @@ fn only_a_whole_number_is_read() {
         ("--5", None),
         ("+-5", None),
     ] {
-        assert_eq!(parse_py_int(text), number, "{text}");
+        assert_eq!(parse_int(text), number, "{text}");
     }
 }
 

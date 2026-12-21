@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
-use dk::py::{splitlines, str_of, strip, truthy};
 use dk::{Error, Value};
 use regex_lite::Regex;
 
@@ -20,6 +19,7 @@ use super::{ec, logs};
 use crate::core::root::read_text;
 use crate::core::work::Shared;
 use crate::core::{Root, Stop};
+use crate::diag::quoted;
 use crate::rgb::aml::read_dsdt_path;
 use crate::tdp::ryzenadj;
 
@@ -166,7 +166,7 @@ pub(super) fn reason(error: &Error) -> String {
         _ => {}
     }
     let text = error.shown();
-    let text = splitlines(&text).first().copied().unwrap_or_default();
+    let text = split_lines(&text).first().copied().unwrap_or_default();
     let text: String = text.chars().take(80).collect();
     match error.is_refusal() || text.is_empty() || text == error.name() {
         true if text.is_empty() => error.name().to_owned(),
@@ -323,6 +323,111 @@ fn printable(text: &str, limit: usize) -> String {
     text.chars().map(plain).take(limit).collect()
 }
 
+/// Splits the text at every line break the report may see: `\n`, `\r\n`, `\r`, vertical tab, form feed, the
+/// ASCII separators, NEL and the Unicode line/paragraph separators; the line ends are left out.
+fn split_lines(text: &str) -> Vec<&str> {
+    let mut lines = vec![];
+    let (mut start, mut chars) = (0, text.char_indices().peekable());
+    while let Some((at, c)) = chars.next() {
+        if matches!(
+            c,
+            '\n' | '\r'
+                | '\x0b'
+                | '\x0c'
+                | '\x1c'
+                | '\x1d'
+                | '\x1e'
+                | '\u{85}'
+                | '\u{2028}'
+                | '\u{2029}'
+        ) {
+            lines.push(&text[start..at]);
+            start = at + c.len_utf8();
+            if c == '\r' && chars.peek().is_some_and(|&(_, n)| n == '\n') {
+                chars.next();
+                start += 1;
+            }
+        }
+    }
+    if start < text.len() {
+        lines.push(&text[start..]);
+    }
+    lines
+}
+
+/// The report's text for a value: a string as it is, anything else as this report has always written it
+/// (`None`, `True`, `{'spl': 35}`).
+pub(super) fn shown(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        other => repr(other),
+    }
+}
+
+fn repr(value: &Value) -> String {
+    match value {
+        Value::Null => "None".into(),
+        Value::Bool(true) => "True".into(),
+        Value::Bool(false) => "False".into(),
+        Value::Number(n) if n.is_f64() => float_text(n.as_f64().unwrap_or_default()),
+        Value::Number(n) => n.to_string(),
+        Value::String(s) => quoted(s),
+        Value::Array(items) => format!(
+            "[{}]",
+            items.iter().map(repr).collect::<Vec<_>>().join(", ")
+        ),
+        Value::Object(map) => format!(
+            "{{{}}}",
+            map.iter()
+                .map(|(k, v)| format!("{}: {}", quoted(k), repr(v)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+
+/// A float as the report writes it: the shortest digits that read back the same, plain notation between
+/// 1e-4 and 1e16.
+fn float_text(f: f64) -> String {
+    if f.is_nan() {
+        return "NaN".into();
+    }
+    if f.is_infinite() {
+        return if f > 0.0 { "Infinity" } else { "-Infinity" }.into();
+    }
+    let sci = format!("{f:e}");
+    let (mantissa, exp) = sci.split_once('e').expect("{:e} has an exponent");
+    let exp: i32 = exp.parse().expect("an integer exponent");
+    let (sign, mantissa) = match mantissa.strip_prefix('-') {
+        Some(m) => ("-", m),
+        None => ("", mantissa),
+    };
+    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    if !(-4..16).contains(&exp) {
+        let (first, rest) = digits.split_at(1);
+        let dot = if rest.is_empty() {
+            String::new()
+        } else {
+            format!(".{rest}")
+        };
+        let esign = if exp < 0 { '-' } else { '+' };
+        return format!("{sign}{first}{dot}e{esign}{:02}", exp.abs());
+    }
+    if exp < 0 {
+        return format!("{sign}0.{}{digits}", "0".repeat((-exp - 1) as usize));
+    }
+    let point = exp as usize + 1;
+    if digits.len() <= point {
+        return format!("{sign}{digits}{}.0", "0".repeat(point - digits.len()));
+    }
+    format!("{sign}{}.{}", &digits[..point], &digits[point..])
+}
+
+/// Whitespace the report trims off a device name: Unicode whitespace and the four ASCII information separators.
+fn is_space(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '\x1c'..='\x1f')
+}
+
 fn or_none(mut lines: Vec<String>, none: &str) -> Vec<String> {
     if lines.is_empty() {
         lines.push(none.into());
@@ -358,7 +463,7 @@ fn system(context: &Context) -> Lines {
         "org.shadowblip.InputManager",
         "Version",
     ]);
-    let version = version.map(|v| str_of(&v)).or_else(|_| {
+    let version = version.map(|v| shown(&v)).or_else(|_| {
         // it does not run, or is a version without the property
         let package = context.command(&["/usr/bin/pacman", "-Q", "inputplumber"])?;
         let version = package.split_whitespace().next_back().unwrap_or_default();
@@ -367,7 +472,7 @@ fn system(context: &Context) -> Lines {
     let version = version.unwrap_or_else(|e: Error| unavailable(&e));
     lines.push(format!("InputPlumber: {version}"));
     let fwupd = match context.busctl(&["get-property", FWUPD, "/", FWUPD, "DaemonVersion"]) {
-        Ok(version) => str_of(&version),
+        Ok(version) => shown(&version),
         Err(e) => format!("{} (fwupd may not be running)", unavailable(&e)),
     };
     lines.push(format!("fwupd: {fwupd}"));
@@ -384,7 +489,7 @@ fn system(context: &Context) -> Lines {
 
 /// `key=value` of these fields.
 fn fields(of: &Value, keys: &[&str]) -> String {
-    let field = |key: &&str| format!("{key}={}", str_of(&of[*key]));
+    let field = |key: &&str| format!("{key}={}", shown(&of[*key]));
     keys.iter().map(field).collect::<Vec<_>>().join(" ")
 }
 
@@ -423,7 +528,7 @@ fn companion(context: &Context) -> Lines {
         let state = fields(entry, &["applicable", "enabled", "ready"]);
         let mut line = format!("module {name}: {state}");
         for flag in ["pending", "starting", "maintenance"] {
-            if truthy(&entry[flag]) {
+            if entry[flag].as_bool() == Some(true) {
                 line += &format!(" {flag}");
             }
         }
@@ -447,8 +552,8 @@ fn companion(context: &Context) -> Lines {
         Ok(caps) => {
             let keys = ["tdp_available", "wmi", "extras", "min", "std", "max"];
             lines.push(format!("TDP: {}", fields(caps, &keys)));
-            if truthy(&caps["tdp_error"]) {
-                lines.push(format!("TDP error: {}", str_of(&caps["tdp_error"])));
+            if caps["tdp_error"].as_str().is_some_and(|s| !s.is_empty()) {
+                lines.push(format!("TDP error: {}", shown(&caps["tdp_error"])));
             }
         }
         Err(why) => lines.push(format!("TDP: unavailable: {why}")),
@@ -456,10 +561,10 @@ fn companion(context: &Context) -> Lines {
     match &facts.fan {
         Ok(fan) => {
             let state = fields(fan, &["supported", "beta"]);
-            let on = str_of(&fan["settings"]["enabled"]);
+            let on = shown(&fan["settings"]["enabled"]);
             let mut line = format!("Fan: {state} control_on={on}");
-            if truthy(&fan["error"]) {
-                let error: String = str_of(&fan["error"]).chars().take(100).collect();
+            if fan["error"].as_str().is_some_and(|s| !s.is_empty()) {
+                let error: String = shown(&fan["error"]).chars().take(100).collect();
                 line += &format!(" error={error}");
             }
             lines.push(line);
@@ -661,7 +766,7 @@ fn controllers(context: &Context) -> Lines {
                     "org.shadowblip.Input.CompositeDevice",
                     "Name",
                 ]);
-                let name = name.map_or_else(|e| unavailable(&e), |name| str_of(&name));
+                let name = name.map_or_else(|e| unavailable(&e), |name| shown(&name));
                 lines.push(format!("InputPlumber {}: {name}", &device[1]));
             }
             if devices.is_empty() {
@@ -771,7 +876,7 @@ pub(super) fn edid_identity(data: &[u8]) -> Result<String, Error> {
                 true => char::from(*b),
                 false => '\u{fffd}',
             });
-            name = strip(&String::from_iter(text)).to_owned();
+            name = String::from_iter(text).trim_matches(is_space).to_owned();
         }
     }
     if name.is_empty() {
@@ -867,17 +972,17 @@ fn fwupd(context: &Context) -> Lines {
         }
         let flags = match value("Flags").as_u64() {
             Some(flags) => format!("{flags:#x}"),
-            None => str_of(value("Flags")),
+            None => shown(value("Flags")),
         };
         let guids = match value("Guid").as_array() {
-            Some(guids) => guids.iter().map(str_of).collect::<Vec<_>>().join(","),
-            None => str_of(value("Guid")),
+            Some(guids) => guids.iter().map(shown).collect::<Vec<_>>().join(","),
+            None => shown(value("Guid")),
         };
         lines.push(format!(
             "{}: plugin={plugin} version={} bootloader={} flags={flags} guids={guids}",
-            str_of(value("Name")),
-            str_of(value("Version")),
-            str_of(value("VersionBootloader")),
+            shown(value("Name")),
+            shown(value("Version")),
+            shown(value("VersionBootloader")),
         ));
     }
     Ok(or_none(lines, "no Legion or Lenovo devices"))
@@ -904,9 +1009,9 @@ fn decky_plugins(context: &Context) -> Lines {
             continue; // no plugin's folder
         };
         let version = part("package.json", "version");
-        let version = version.map_or_else(|| "unknown".into(), |version| str_of(&version));
+        let version = version.map_or_else(|| "unknown".into(), |version| shown(&version));
         let off = disabled.is_some_and(|disabled| disabled.contains(&name));
-        let (name, version) = (printable(&str_of(&name), 64), printable(&version, 32));
+        let (name, version) = (printable(&shown(&name), 64), printable(&version, 32));
         let off = if off { " (disabled)" } else { "" };
         lines.push(format!("{name} {version}{off}"));
     }
@@ -937,9 +1042,9 @@ pub(super) fn events(context: &Context) -> Lines {
         let text = |key: &str| event[key].as_str().unwrap_or_default().to_owned();
         // the state a transition reached tells which failure it was
         let status = &event["context"]["status"];
-        let status = match truthy(status) {
-            true => format!(" {}", printable(&str_of(status), 32)),
-            false => String::new(),
+        let status = match status.as_str() {
+            Some(status) if !status.is_empty() => format!(" {}", printable(status, 32)),
+            _ => String::new(),
         };
         let key = [text("component"), text("event"), status, text("level")];
         *counts.entry(key).or_default() += 1;
@@ -1021,7 +1126,7 @@ pub(super) fn scrub(text: &str, user: &str) -> String {
     };
     let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
     let mut out = String::new();
-    for line in splitlines(text) {
+    for line in split_lines(text) {
         if private.is_match(line) {
             out += "<removed>\n";
             continue;
