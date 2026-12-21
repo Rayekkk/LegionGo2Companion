@@ -65,6 +65,8 @@ struct FakeState {
     xprops: usize,
     /// The next EDID writes: `Some(n)` fails after n bytes.
     breaks: std::collections::VecDeque<Option<usize>>,
+    /// The disk is full once the last of `breaks` was used.
+    then_full: bool,
     /// The connector publishes a new file just before the next EDID write.
     swapped: bool,
     /// The module is stopped during the next EDID write.
@@ -181,7 +183,11 @@ impl DisplayHw for FakeHw {
             if let Some(stop) = st.stop_on_write.take() {
                 stop.request();
             }
-            st.breaks.pop_front().flatten()
+            let broken = st.breaks.pop_front().flatten();
+            if st.then_full && st.breaks.is_empty() {
+                dk::fs::fault::fail_after_bytes(0, dk::fs::fault::ENOSPC);
+            }
+            broken
         };
         let id = self.file_identity(path)?;
         if expected_id.is_some_and(|e| e != id) {
@@ -623,6 +629,57 @@ fn no_edid_is_written_before_the_intent_is_saved() {
     fault::clear();
     assert_eq!(answer, RewriteStatusOrFail::Failed);
     assert_eq!(rig.published(), original());
+}
+
+/// Every write of the EDID or of what puts it back leaves a trace when it fails, with its cause.
+#[test]
+fn a_failed_edid_write_and_a_failed_recovery_save_are_logged() {
+    use dk::fs::fault;
+    let logged = |rig: &Rig, event: &str, stage: &str| {
+        let all = rig.env.diag.records();
+        let found = all
+            .iter()
+            .find(|r| r["event"] == event && r["context"]["stage"] == stage);
+        found.unwrap_or_else(|| panic!("no {event} {stage} in {all:?}"))["error"].clone()
+    };
+    let rewrite = |rig: &Rig| {
+        let id = rig.fake.file_identity(&rig.edid_file).unwrap();
+        let op = rig.op(Kind::Work).0;
+        rig.module.worker().rewrite_with_journal(
+            &op,
+            &rig.edid_file,
+            &original(),
+            &trimmed(),
+            Some(id),
+        )
+    };
+    // The EDID writes in `breaks` fail, and so does the save after them.
+    let save_after = |rig: &Rig, breaks: &[Option<usize>]| {
+        rig.hw().breaks = breaks.iter().copied().collect();
+        rig.hw().then_full = true;
+        assert_eq!(rewrite(rig), RewriteStatusOrFail::Failed);
+        fault::clear();
+    };
+
+    let rig = Rig::new();
+    fault::fail_after_bytes(0, fault::ENOSPC);
+    assert_eq!(rewrite(&rig), RewriteStatusOrFail::Failed);
+    fault::clear();
+    logged(&rig, "edid_recovery_store", "intent");
+    assert!(rig.env.diag.find("edid_write_failed").is_none());
+
+    let rig = Rig::new();
+    save_after(&rig, &[Some(128), Some(0)]);
+    assert_eq!(logged(&rig, "edid_write_failed", "write")["errno"], 28);
+    assert_eq!(logged(&rig, "edid_write_failed", "rollback")["errno"], 28);
+    logged(&rig, "edid_recovery_store", "partial");
+
+    let rig = Rig::new();
+    rig.save("edid_write_pending", json!({"schema": 1}));
+    save_after(&rig, &[Some(128)]);
+    assert_eq!(rig.published(), original());
+    logged(&rig, "edid_write_failed", "write");
+    logged(&rig, "edid_recovery_store", "previous");
 }
 
 /// The same bytes as ours in another file: at the same path or a new one, before or after a reload, after a patch that

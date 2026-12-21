@@ -823,16 +823,30 @@ impl Worker {
                 true
             }
             Err(exc) => {
-                op.transition("edid_recovery_store", "deferred")
-                    .warning()
-                    .error(&exc)
-                    .with(Key::Store, "display_settings")
-                    .with(Key::Stage, "clear")
-                    .with(Key::Pending, true)
-                    .log();
+                Self::log_unsaved(op, "clear", &exc);
                 false
             }
         }
+    }
+
+    /// What puts the EDID back could not be saved.
+    fn log_unsaved(op: &Op, stage: &str, exc: &Error) {
+        op.transition("edid_recovery_store", "deferred")
+            .warning()
+            .error(exc)
+            .with(Key::Store, "display_settings")
+            .with(Key::Stage, stage)
+            .with(Key::Pending, true)
+            .log();
+    }
+
+    fn log_unwritten(op: &Op, stage: &str, exc: &Error) {
+        op.event("edid_write_failed")
+            .failure()
+            .error(exc)
+            .with(Key::Stage, stage)
+            .repeat()
+            .log();
     }
 
     fn pick_display(&self, env: &Env) -> bool {
@@ -1082,7 +1096,8 @@ impl Worker {
         });
         let mut map = Map::new();
         map.insert("edid_write_pending".into(), pending_val.clone());
-        if self.store_settings(&op.env, map, true).is_err() {
+        if let Err(exc) = self.store_settings(&op.env, map, true) {
+            Self::log_unsaved(op, "intent", &exc);
             return RewriteStatusOrFail::Failed;
         }
         match self
@@ -1097,19 +1112,23 @@ impl Worker {
                 self.clear_pending(op);
                 RewriteStatusOrFail::Changed
             }
-            Err(_) => {
+            Err(exc) => {
+                Self::log_unwritten(op, "write", &exc);
                 // Attempt rollback to expected bytes on the same inode.
                 if let Ok((cur, cur_id)) = self.hw.read_edid_file(path)
                     && cur_id == id
                 {
-                    if matches!(
-                        self.hw.overwrite_in_place(path, &cur, expected, Some(id)),
-                        Ok(RewriteStatus::Written)
-                    ) {
+                    let undone = self.hw.overwrite_in_place(path, &cur, expected, Some(id));
+                    if let Err(exc) = &undone {
+                        Self::log_unwritten(op, "rollback", exc);
+                    }
+                    if undone == Ok(RewriteStatus::Written) {
                         if let Some(prev) = prev_pending {
                             let mut map = Map::new();
                             map.insert("edid_write_pending".into(), prev);
-                            let _ = self.store_settings(&op.env, map, true);
+                            if let Err(exc) = self.store_settings(&op.env, map, true) {
+                                Self::log_unsaved(op, "previous", &exc);
+                            }
                         } else {
                             self.clear_pending(op);
                         }
@@ -1122,7 +1141,9 @@ impl Worker {
                         let mut p = pending_val;
                         p["partial_sha256"] = json!(dk::fs::sha256(&left));
                         let map = Map::from_iter([("edid_write_pending".to_owned(), p)]);
-                        let _ = self.store_settings(&op.env, map, true);
+                        if let Err(exc) = self.store_settings(&op.env, map, true) {
+                            Self::log_unsaved(op, "partial", &exc);
+                        }
                     }
                 }
                 RewriteStatusOrFail::Failed
@@ -1466,13 +1487,7 @@ impl Worker {
         if let Err(exc) = self.own(&op.env, id) {
             self.lock()
                 .reset_edid_applied("could not save the original EDID");
-            op.transition("edid_recovery_store", "deferred")
-                .warning()
-                .error(&exc)
-                .with(Key::Store, "display_settings")
-                .with(Key::Stage, "identity")
-                .with(Key::Pending, true)
-                .log();
+            Self::log_unsaved(op, "identity", &exc);
             return;
         }
 
