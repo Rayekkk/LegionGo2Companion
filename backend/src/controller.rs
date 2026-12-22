@@ -878,15 +878,7 @@ impl Worker {
         held: &[&'static str],
     ) -> Vec<String> {
         let mut failures = Vec::new();
-        if owner.filters_changed() {
-            match self.give_back_filters(op, console, physical, owner) {
-                Ok(()) => {
-                    owner.applied = owner.baseline.clone();
-                    owner.previous = owner.baseline.clone();
-                }
-                Err(error) => failures.push(shown(&error)),
-            }
-        }
+        // the pads first: they answer at once, an InputPlumber that hangs uses up the time of a stop
         if !held.is_empty() {
             match Pads::open(&*self.hw, op, console) {
                 Err(error) => failures.push(shown(&error)),
@@ -899,6 +891,15 @@ impl Worker {
                         }
                     }
                 }
+            }
+        }
+        if owner.filters_changed() {
+            match self.give_back_filters(op, console, physical, owner) {
+                Ok(()) => {
+                    owner.applied = owner.baseline.clone();
+                    owner.previous = owner.baseline.clone();
+                }
+                Err(error) => failures.push(shown(&error)),
             }
         }
         if !failures.is_empty() {

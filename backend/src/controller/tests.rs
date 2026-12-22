@@ -283,6 +283,26 @@ mod a_pad_that_does_not_answer {
         });
     }
 
+    /// An InputPlumber that hangs uses up the time of a stop.
+    #[test]
+    fn is_given_back_before_inputplumber_is_asked() {
+        run(async {
+            let rig = Rig::new();
+            let before = rig.hw();
+            rig.start().await;
+            rig.choose("left").await.unwrap();
+            rig.writes();
+            rig.withdraw().await.unwrap();
+            let writes = rig.writes();
+            let at = |what: &str| writes.iter().position(|write| write.starts_with(what));
+            assert!(
+                at("left=false") < at("filters") && at("left=false").is_some(),
+                "{writes:?}"
+            );
+            assert_eq!(rig.hw(), before);
+        });
+    }
+
     #[test]
     fn is_no_obstacle_to_the_other_one() {
         run(async {
@@ -307,7 +327,7 @@ mod a_pad_that_does_not_answer {
             assert!(owner.get("imu_unread").is_none());
             rig.writes();
             rig.choose("system").await.unwrap();
-            assert_eq!(rig.writes(), ["filters=1", "right=false"]);
+            assert_eq!(rig.writes(), ["right=false", "filters=1"]);
             assert_eq!(rig.hw(), before);
             rig.unload().await;
         });
@@ -600,7 +620,7 @@ mod a_failed_change {
             rig.state().mute = true;
             let status = rig.choose("system").await.unwrap();
             assert_eq!(status["error"], "");
-            assert_eq!(rig.writes(), ["filters=1", "left=false"]);
+            assert_eq!(rig.writes(), ["left=false", "filters=1"]);
             assert_eq!(rig.hw(), before);
             rig.unload().await;
         });

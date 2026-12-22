@@ -57,6 +57,7 @@ All notable changes to Legion Go 2 Companion, newest first.
 **Gyro**
 - It returns at once after a controller is detached and attached, and **System default** works without one.
 - It returns after the console was off, instead of reporting that the motion controls were changed outside Companion.
+- The controllers get their motion settings back also when InputPlumber hangs while the plugin stops.
 
 **Button mapping**
 - It returns within seconds after a controller is attached again.
