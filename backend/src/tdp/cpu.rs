@@ -423,6 +423,8 @@ pub(crate) struct WriteOutcome {
     pub success: bool,
     pub error: String,
     pub restored: bool,
+    /// Whether any file was written: one that has the value already is left alone.
+    pub wrote: bool,
 }
 
 #[expect(
@@ -445,6 +447,7 @@ where
 {
     // amd-pstate also refuses a write with EBUSY on a CPU that runs: there the file can still be read
     let is_offline = |path: &Path| io.read_text(path).is_err_and(|err| is_offline_error(&err));
+    let mut wrote = false;
     let mut changed: Vec<PathBuf> = Vec::new();
     let mut active_paths: Vec<PathBuf> = Vec::new();
     let write_res: Result<(), String> = (|| {
@@ -457,7 +460,7 @@ where
             }
             changed.push(path.clone());
             match io.write_text(&path, &wanted) {
-                Ok(()) => {}
+                Ok(()) => wrote = true,
                 Err(err) if is_offline_error(&err) && is_offline(&path) => {
                     changed.pop();
                     continue;
@@ -500,6 +503,7 @@ where
             success: true,
             error: String::new(),
             restored: true,
+            wrote,
         },
         Err(exc) => {
             let mut external = Vec::new();
@@ -565,6 +569,7 @@ where
                 success: false,
                 error: format!("{label} write failed: {exc}{suffix}"),
                 restored,
+                wrote,
             }
         }
     }
@@ -587,6 +592,7 @@ pub(crate) fn apply_cpu_boost_hw(
                 cap.error
             },
             restored: true,
+            wrote: false,
         };
     }
     let requested: BTreeMap<PathBuf, String> = cap
@@ -632,6 +638,7 @@ pub(crate) fn apply_epp_hw(
                 cap.error
             },
             restored: true,
+            wrote: false,
         };
     }
     let Some(canonical) = compatible_saved_epp(&cap, value) else {
@@ -639,6 +646,7 @@ pub(crate) fn apply_epp_hw(
             success: false,
             error: "invalid or unsupported EPP value".into(),
             restored: true,
+            wrote: false,
         };
     };
     let requested: BTreeMap<PathBuf, String> = cap

@@ -740,6 +740,40 @@ fn a_change_that_failed_before_any_write_gives_only_the_reason() {
         assert_eq!(text, "verified ryzenadj is unavailable");
         assert_eq!(bench.wrote(), [""; 0]);
     });
+    // a CPU setting that is in place already is not written either
+    run(async {
+        let mut saved = values([16, 25, 30], "balanced");
+        saved["epp"] = json!("power");
+        let saved = json!({"settings": saved, "inactive_game_profiles": {"7": saved}});
+        let bench = Bench::new("83N0").saved_as(saved);
+        std::fs::remove_dir_all(bench.root.0.join("sys/class/firmware-attributes")).unwrap();
+        let bench = bench.started().await;
+        bench.play("7");
+        bench.pass_after(5).await;
+        assert_eq!(bench.cpu().1, "power");
+        bench.disk_full(true);
+        bench.wrote();
+        let args = json!(["7", true]);
+        let text = bench.refusal("set_game_profile_active", args).await;
+        bench.disk_full(false);
+        let why = "TDP operation failed: tdp_settings.json is not a regular file";
+        assert_eq!((text.as_str(), bench.wrote().len()), (why, 0));
+    });
+    run(async {
+        let mut saved = values([35, 50, 50], "custom");
+        saved["extras_unlocked"] = json!(true);
+        saved["epp"] = json!("power");
+        let bench = Bench::new("83N0").with_helper();
+        let bench = bench.saved_as(json!({"settings": saved})).started().await;
+        for file in bench.helper_files() {
+            std::fs::remove_file(bench.helper_folder().join(file)).unwrap();
+        }
+        bench.wrote();
+        let args = limits("", [35, 49, 50], "custom");
+        let text = bench.refusal("apply_tdp", args).await;
+        let why = "verified ryzenadj is unavailable";
+        assert_eq!((text.as_str(), bench.wrote().len()), (why, 0));
+    });
     // a program that could not be started set nothing
     run(async {
         let bench = Bench::new("83N0").with_extras([35, 50, 50]).started().await;

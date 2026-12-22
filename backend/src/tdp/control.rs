@@ -549,9 +549,8 @@ impl Control {
     ) -> Result<WriteOutcome, Error> {
         self.capture_baseline(op)?;
         drop(op.firmware()?); // a stopped start writes nothing more
-        self.writes.fetch_add(1, Ordering::SeqCst);
         let (root, supported) = (&op.env.root, self.supported());
-        Ok(match field {
+        let outcome = match field {
             FIELD_CPU_BOOST => {
                 let on = value.as_bool().unwrap_or(true);
                 apply_cpu_boost_hw(root, &*self.io, &op.diag, supported, on)
@@ -560,7 +559,11 @@ impl Control {
                 let epp = value.as_str().unwrap_or_default();
                 apply_epp_hw(root, &*self.io, &op.diag, supported, epp)
             }
-        })
+        };
+        if outcome.wrote {
+            self.writes.fetch_add(1, Ordering::SeqCst);
+        }
+        Ok(outcome)
     }
 
     /// CPU Boost and EPP of what runs now, from the saved choices.
