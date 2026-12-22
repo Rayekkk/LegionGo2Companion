@@ -133,7 +133,10 @@ fn a_killed_backup_ends_the_session() {
 
 /// A session whose two processes are killed without a release.
 fn killed_together(bench: &Bench, order: [&str; 2]) -> Client {
-    let client = bench.running_at(&flat(0, 4800));
+    let client = bench.started();
+    // a receipt from before the fan is taken, which proves nothing afterwards
+    assert!(until(2.0, || bench.json("last.json")["automatic"] == true));
+    client.configure(true, &flat(0, 4800)).unwrap();
     for process in order {
         bench.send(pid(&client, process), Signal::SIGSTOP).unwrap(); // neither sees the end of the other
     }
@@ -203,12 +206,7 @@ fn a_leftover_is_released_also_when_the_look_at_it_failed() {
         killed_together(&bench, ["guardian_pid", "backup_pid"]);
         let env = env(&bench.scratch);
         let fan = Fan::with(Arc::new(Local(bench.host())));
-        let ports = std::fs::File::open(bench.path("ec")).unwrap();
-        ports.lock().unwrap();
-        let busy = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(450));
-            drop(ports);
-        });
+        bench.hold_ports_until_a_session();
         run(async {
             match removed {
                 true => fan.uninstall(op(&env, Name::Fan, Kind::Cleanup).0).await,
@@ -216,7 +214,6 @@ fn a_leftover_is_released_also_when_the_look_at_it_failed() {
             }
             .unwrap();
         });
-        busy.join().unwrap();
         bench.released(0.5);
     }
 }

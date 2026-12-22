@@ -10,7 +10,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileExt, symlink};
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use dk::{Error, Value};
 use nix::sys::signal::{SigSet, Signal, kill};
@@ -74,6 +74,8 @@ struct Fake {
     folder: PathBuf,
     /// The guardian, not its backup or the plugin.
     owner: bool,
+    /// The ports, locked by somebody until the next process of a session is started.
+    held: Arc<Mutex<Option<File>>>,
 }
 
 impl Fake {
@@ -129,6 +131,7 @@ impl Host for Fake {
     }
 
     fn program(&self, role: &str, args: &[String]) -> Command {
+        drop(self.held.lock().unwrap().take());
         let mut command = match WORKER.get() {
             Some(()) => Command::new("/proc/self/exe"), // as the real one does
             None => Command::new(self.binary()),
@@ -321,6 +324,7 @@ fn worker() {
     let host = Fake {
         folder: folder.into(),
         owner: role == "fan-guardian",
+        held: Arc::default(),
     };
     let code = match role.as_str() {
         "fan-guardian" => guardian::run(&host, args),
@@ -370,10 +374,18 @@ impl Bench {
         let fake = Fake {
             folder: scratch.0.clone(),
             owner: false,
+            held: Arc::default(),
         };
         let bench = Self { scratch, fake };
         bench.heat(45, 44);
         bench
+    }
+
+    /// Somebody else is on the ports for longer than one look waits.
+    pub fn hold_ports_until_a_session(&self) {
+        let ports = File::open(self.path("ec")).unwrap();
+        ports.lock().unwrap();
+        *self.fake.held.lock().unwrap() = Some(ports);
     }
 
     pub fn host(&self) -> Arc<dyn Host> {

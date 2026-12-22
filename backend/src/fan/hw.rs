@@ -636,7 +636,8 @@ pub fn last_session(root: &Root) -> Map<String, Value> {
     }
 }
 
-/// Whether the files of a session of this boot still say that the override is ours.
+/// Whether the files of a session of this boot still say that the override is ours. Only the receipt of its end (it
+/// has an outcome) proves the opposite: the ones before may be from before the fan was taken.
 pub fn unproven(root: &Root) -> bool {
     let last = last_session(root);
     let sessions = std::fs::read_dir(root.path(RUNTIME));
@@ -644,6 +645,7 @@ pub fn unproven(root: &Root) -> bool {
     sessions.any(|entry| {
         let name = entry.file_name();
         let proven = last.get("automatic") == Some(&Value::Bool(true))
+            && last.contains_key("outcome")
             && last.get("session").and_then(Value::as_str) == name.to_str();
         name.to_string_lossy().starts_with("session-")
             && entry.path().join("armed").exists()
