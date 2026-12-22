@@ -210,6 +210,10 @@ export const FanPage: FC<{viewVisible?: boolean; isViewVisible?: () => boolean; 
       else {show(clone(next.settings.presets[scopeRef.current] ?? next.settings.global_curve));startFrom(next,scopeRef.current);}
     }
   };
+  const handOver = (curve: Curve) => {
+    drafts.current[scope]=draftNow(curve);
+    onEditorChange?.({scope,selected,drafts:JSON.parse(JSON.stringify(drafts.current)),rpmStep});
+  };
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; modal.current?.Close();modal.current=null; }; }, []);
   useEffect(() => {
     guardLeave?.(() => dirtyRef.current || Object.values(drafts.current).some(entry => entry.dirty)
@@ -217,9 +221,7 @@ export const FanPage: FC<{viewVisible?: boolean; isViewVisible?: () => boolean; 
     return () => guardLeave?.(null);
   }, []);
   useEffect(() => {
-    if (!draft) return;
-    drafts.current[scope]={...draftNow(draft),dirty};
-    onEditorChange?.({scope,selected,drafts:JSON.parse(JSON.stringify(drafts.current)),rpmStep});
+    if (draft) handOver(draft);
   }, [draft,dirty,scope,selected,rpmStep,status?.settings.revision]);
   useEffect(() => {
     if (!visible) return;
@@ -249,6 +251,8 @@ export const FanPage: FC<{viewVisible?: boolean; isViewVisible?: () => boolean; 
     busyRef.current = true; mutationEpoch.current += 1;
     setBusy(true); setFailed(null);
     const saved = sent !== undefined;
+    // It may be saved whatever comes back: the fan refused it, the answer was lost, or this editor was closed before it.
+    if (saved && draft) {bases.current = [...bases.current, sent ? JSON.stringify(sent) : ""];handOver(draft);}
     try {
       const next = await ordered(operation);
       if (mounted.current) {
@@ -259,8 +263,6 @@ export const FanPage: FC<{viewVisible?: boolean; isViewVisible?: () => boolean; 
         if (saved) notify("Curve saved.");
       }
     } catch (e) {
-      // It may be saved all the same: the fan refused it, or the answer was lost.
-      if (saved) bases.current = [...bases.current, sent ? JSON.stringify(sent) : ""];
       if (mounted.current) { setFailed({control, text: errorText(e)}); notify(errorText(e)); }
     }
     finally { busyRef.current = false; if (mounted.current) setBusy(false); }

@@ -47,7 +47,8 @@ All notable changes to Legion Go 2 Companion, newest first.
 - After both of its background processes were killed, the fan is given back also when a temperature cannot be read at
   that moment, when the next start fails, and when the plugin is removed. When the console refuses that at first, it is
   tried again for a minute.
-- Unsaved curve changes can still be saved after an error turned Fan Control off.
+- Unsaved curve changes can still be saved after an error turned Fan Control off, and after the full-screen editor was
+  closed while it was saving.
 
 **TDP**
 - One CPU core that is off no longer disables CPU Boost and EPP, and Extras notices when the firmware lowers the boost

@@ -466,7 +466,7 @@ TestCase {
         publish(initial);model.received={get_version:fake.clock,fan_get_state:fake.clock};
         const fan=createTemporaryObject(fanFactory,this,{backend:model});verify(fan!==null);
         const sent=fan.clone(curve);sent[1][1]=1600;fan.draft=sent;fan.dirty=true;fan.save();
-        const next=fan.clone(sent);next[1][1]=1700;fan.draft=next;
+        const next=fan.clone(sent);next[1][1]=1700;fan.draft=next;fan.save();  // refused: its revision is old
         publish(Object.assign({},initial,{revision:2,global_curve:sent}));
         compare(fan.revision,2,"Nobody else changed the curve");compare(fan.draft[1][1],1700);verify(fan.dirty);
         publish(Object.assign({},initial,{revision:3,global_curve:curve.map(p=>[p[0],4800])}));

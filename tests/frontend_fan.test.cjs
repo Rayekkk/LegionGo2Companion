@@ -380,6 +380,18 @@ run(async()=>{
   shown.Close();page.render();await flush();let pt=page.render();
   button(pt,'Save global curve').props.onClick();await flush();
   assert.equal(page.getState().settings.global_curve[0][0],52,'A draft from the editor is saved after a fault');page.unmount();dialog.unmount();
+  // The editor is closed before its save is answered, and the page goes on editing.
+  const left=harness();left.render();await flush();button(left.render(),'Full screen curve editor').props.onClick();left.render();
+  const closing=left.getModal(),quick=harness(left.getState());
+  const quickProps={fullscreen:true,initialEditor:closing.node.props.initial,onEditorChange:closing.node.props.onResult};
+  quick.render(undefined,quickProps);await flush();let qt=quick.render(undefined,quickProps);
+  find(qt,n=>n.type===quick.exports.CurveGraph).props.edit(0,51,0);qt=quick.render(undefined,quickProps);
+  find(qt,n=>n.type==='DialogButton'&&n.props.children==='Save global curve').props.onClick();
+  closing.Close();quick.unmount();left.render();await flush();
+  find(left.render(),n=>n.type===left.exports.CurveGraph).props.edit(0,52,0);left.render();
+  assert.equal(quick.getState().settings.global_curve[0][0],51);left.foreign(s=>Object.assign(s,quick.getState()));
+  left.poll();await flush();button(left.render(),'Save global curve').props.onClick();await flush();
+  assert.equal(left.getState().settings.global_curve[0][0],52,'The curve the editor saved is not a change elsewhere');left.unmount();
   // A reading that comes before an edit is drawn does not drop it.
   let early;
   for(const change of [
