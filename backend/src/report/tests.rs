@@ -603,13 +603,15 @@ fn empty_values_and_errors_without_a_text_are_named() {
     root.write("sys/class/power_supply/BAT0/status", "\n");
     let power = collect::power(&context(&root, facts(), &Arc::default())).unwrap();
     assert!(power.join("\n").contains(" status=(empty) "), "{power:?}");
-    for (name, text, reason) in [
-        ("ValueError", "", "ValueError"),
-        ("ValueError", "ValueError", "ValueError"),
-        ("ValueError", "odd", "ValueError: odd"),
-        ("TimeoutError", "command timed out", "timed out"),
+    for (error, reason) in [
+        (Error::new("Busy", ""), "Busy"),
+        (Error::new("Busy", "Busy"), "Busy"),
+        (Error::new("Busy", "odd"), "Busy: odd"),
+        (Error::other("odd"), "odd"),
+        (Error::os(Some(110), "/sys/x"), "timed out"),
+        (Error::os(Some(2), "/sys/x"), "not present"),
     ] {
-        assert_eq!(collect::reason(&Error::new(name, text)), reason);
+        assert_eq!(collect::reason(&error), reason);
     }
 }
 

@@ -140,7 +140,7 @@ def rgb_pure():
     import rgb_backend as r
 
     norm_cases = [
-        ("brightness", " 50 "), ("brightness", "1_00"), ("brightness", "bad"),
+        ("brightness", " 50 "), ("brightness", "bad"),
         ("profile", "3\n"), ("speed", " 0 "), ("effect", "  MonoColor  "),
         ("multi_intensity", " 10   20  30 "),
     ]

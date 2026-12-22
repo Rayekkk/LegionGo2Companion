@@ -16,7 +16,7 @@ use tokio::task::JoinHandle;
 
 use super::device::updater_busy;
 use super::{Env, Name};
-use crate::diag::{Diag, Event};
+use crate::diag::{Diag, Event, PANIC};
 
 /// The class of work a stop ended early; it is no failure.
 pub const STOPPED: &str = "StartStopped";
@@ -341,6 +341,7 @@ impl Op {
             result
         })
         .await
+        .map_err(worded)
     }
 
     /// In a thread: wait between two steps; `Err` as soon as a stop ends this work.
@@ -480,6 +481,14 @@ pub fn settled_read_past_errors<T: PartialEq>(
     }
 }
 
+/// A panic is an error like any other, with a text for the user; the log has its place.
+pub(super) fn worded(error: Error) -> Error {
+    match error == dk::panicked() {
+        true => Error::new(PANIC, "The module stopped unexpectedly."),
+        false => error,
+    }
+}
+
 /// A task of the core that nobody waits for; a panic in it is logged.
 pub(super) fn spawn(diag: &Diag, task: impl Future<Output = ()> + 'static) {
     let diag = diag.clone();
@@ -488,7 +497,7 @@ pub(super) fn spawn(diag: &Diag, task: impl Future<Output = ()> + 'static) {
         if watched.await.is_err() {
             diag.event("runtime", "background_task_failed")
                 .failure()
-                .error(&Error::new("PanicException", ""))
+                .error(&dk::panicked())
                 .repeat()
                 .log();
         }

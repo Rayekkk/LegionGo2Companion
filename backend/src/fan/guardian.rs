@@ -20,7 +20,7 @@ use nix::sys::signal::{SigSet, Signal};
 use nix::sys::signalfd::{SfdFlags, SignalFd};
 use nix::unistd::pipe2;
 
-use super::ec::{Ec, Status, fault, outcome_of, pause, platform_check, retry};
+use super::ec::{Ec, FAULT, Status, fault, outcome_of, pause, platform_check, retry};
 use super::hw::{
     Channel, Files, Host, SAMPLE_S, Sensors, Temperatures, check_owners, foreign_writers,
     monotonic, os, own_fan, readable, remember_firmware, sleep, validated_firmware,
@@ -468,7 +468,7 @@ impl Session<'_> {
         self.self_test_steps().map_err(|error| {
             // when the backup acted, its own reason is the cause
             let acted = self.files.has("stop") || self.files.has("hard-max");
-            if acted || error.name() != "RuntimeError" {
+            if acted || error.name() != FAULT {
                 return error;
             }
             self.diag
@@ -557,7 +557,7 @@ impl Session<'_> {
                     return Ok(());
                 };
                 let command: Value = serde_json::from_slice(&raw)
-                    .map_err(|e| Error::new("ValueError", e.to_string()))?;
+                    .map_err(|e| Error::new(dk::INVALID, e.to_string()))?;
                 if command["op"] != "configure" {
                     return Err(fault("Unknown fan command."));
                 }

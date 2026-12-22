@@ -992,12 +992,6 @@
    },
    {
     "attr": "brightness",
-    "value": "1_00",
-    "ok": true,
-    "out": "100"
-   },
-   {
-    "attr": "brightness",
     "value": "bad",
     "ok": false
    },

@@ -32,32 +32,48 @@ const WHITELIST: [u16; 10] = [
     0xC300, 0xC301, 0xC307, 0xC683, 0xC6C0, 0xC6C1, 0xC6C2, 0xC6C3, 0xC6C8, 0xC6C9,
 ];
 
+// the errnos of Linux, also where the tests run on Windows
+const EPIPE: i32 = 32;
+const ECONNABORTED: i32 = 103;
+const ECONNRESET: i32 = 104;
+const ESHUTDOWN: i32 = 108;
+const ETIMEDOUT: i32 = 110;
+const ECONNREFUSED: i32 = 111;
+
+const PAUSE: &str = "Pause";
+const RETRY: &str = "Retry";
+pub(super) const FAULT: &str = "Fault";
+/// The EC or the guardian did not answer in time.
+pub const TIMED_OUT: &str = "FanTimeout";
+
 /// Power or process lifecycle: release, keep the saved choice, go on later.
 pub fn pause(text: impl Into<String>) -> Error {
-    Error::new("Pause", text)
+    Error::new(PAUSE, text)
 }
 
 /// A passing software or timing failure: release, try again a few times.
 pub fn retry(text: impl Into<String>) -> Error {
-    Error::new("Retry", text)
+    Error::new(RETRY, text)
 }
 
 /// Anything else: release and stay off.
 pub fn fault(text: impl Into<String>) -> Error {
-    Error::new("RuntimeError", text)
+    Error::new(FAULT, text)
+}
+
+/// Whether the text was written for the user.
+pub fn for_user(error: &Error) -> bool {
+    [PAUSE, RETRY, FAULT, dk::INVALID].contains(&error.name())
 }
 
 /// The class of a session's end: "pause", "retry" or "fault".
 pub fn outcome_of(error: &Error) -> &'static str {
-    match error.name() {
+    match (error.name(), error.errno()) {
+        (PAUSE, _) => "pause",
+        (RETRY | TIMED_OUT, _) => "retry",
         // a dead or stopping plugin breaks the socket
-        "Pause"
-        | "BrokenPipeError"
-        | "ConnectionError"
-        | "ConnectionResetError"
-        | "ConnectionAbortedError"
-        | "ConnectionRefusedError" => "pause",
-        "Retry" | "TimeoutError" => "retry",
+        (_, Some(EPIPE | ESHUTDOWN | ECONNABORTED | ECONNRESET | ECONNREFUSED)) => "pause",
+        (_, Some(ETIMEDOUT)) => "retry",
         _ => "fault",
     }
 }
@@ -251,7 +267,7 @@ impl Ec {
 
     fn secondary(&mut self, value: u8) -> Result<(), Error> {
         if !(0x10..=0x12).contains(&value) {
-            return Err(Error::new("ValueError", "Unknown EC selector."));
+            return Err(Error::new(dk::INVALID, "Unknown EC selector."));
         }
         self.primary(0x2E)?;
         self.ports.write(DATA, value)?;
@@ -280,7 +296,7 @@ impl Ec {
     fn address(&mut self, address: u16) -> Result<(), Error> {
         if !WHITELIST.contains(&address) {
             let text = "EC address outside the fan whitelist.";
-            return Err(Error::new("ValueError", text));
+            return Err(Error::new(dk::INVALID, text));
         }
         self.selector_write(0x11, (address >> 8) as u8)?;
         self.selector_write(0x10, (address & 255) as u8)?;
@@ -318,7 +334,7 @@ impl Ec {
     ) -> Result<(), Error> {
         let high = address == OVERRIDE_HIGH && i64::from(value) <= MAX_RPM / 256;
         if !(high || address == OVERRIDE_LOW) {
-            return Err(Error::new("ValueError", "Unsafe EC data write."));
+            return Err(Error::new(dk::INVALID, "Unsafe EC data write."));
         }
         self.address(address)?;
         if stopped() {
@@ -380,7 +396,7 @@ impl Ec {
         while !self.ports.try_lock()? {
             if began.elapsed() >= Duration::from_millis(300) {
                 let text = "EC transaction ownership timeout.";
-                return Err(Error::new("TimeoutError", text));
+                return Err(Error::new(TIMED_OUT, text));
             }
             std::thread::sleep(Duration::from_millis(2));
         }

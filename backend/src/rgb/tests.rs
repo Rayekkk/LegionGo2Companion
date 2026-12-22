@@ -203,7 +203,7 @@ impl RgbHw for FakeHw {
             .unwrap()
             .dsdt
             .clone()
-            .ok_or_else(|| Error::os(Some(ENOENT), "No such file"))
+            .ok_or_else(|| Error::os(Some(dk::ENOENT), "No such file"))
     }
 
     fn dev_mem_ready(&self, _root: &Root) -> bool {
@@ -918,7 +918,11 @@ fn a_change_interrupted_by_a_bug_is_undone_by_the_monitor() {
                     rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
                     break;
                 }
-                assert_eq!(answer.unwrap_err().name(), "PanicException", "{rpc} {step}");
+                assert_eq!(
+                    answer.unwrap_err().name(),
+                    crate::diag::PANIC,
+                    "{rpc} {step}"
+                );
                 tokio::time::sleep(Duration::from_secs(60)).await;
                 assert_eq!(look(), before, "{rpc} {step}");
                 let status = rig.call("rgb_get_status", vec![]).await;
@@ -1136,17 +1140,17 @@ mod real_files {
         let held = std::fs::File::open(&lock).unwrap();
         let held = nix::fcntl::Flock::lock(held, nix::fcntl::FlockArg::LockExclusive).unwrap();
         let asked = std::time::Instant::now();
-        assert_eq!(refused().name(), "TimeoutError");
+        assert!(refused().message().contains("is busy"));
         assert!(asked.elapsed() >= POWER_LOCK_WAIT, "it gave up at once");
         drop(held);
         with_power_lock(&root, || Ok(())).unwrap();
 
         let open = std::fs::Permissions::from_mode(0o644);
         std::fs::set_permissions(&lock, open).unwrap();
-        assert_eq!(refused().name(), "ValueError");
+        assert!(refused().message().starts_with("Unsafe"));
         std::fs::remove_file(&lock).unwrap();
         nix::unistd::mkfifo(&lock, nix::sys::stat::Mode::from_bits_truncate(0o600)).unwrap();
-        assert_eq!(refused().name(), "ValueError");
+        assert!(refused().message().starts_with("Unsafe"));
         std::fs::remove_file(&lock).unwrap();
         // A file only its owner can open would pass as the lock, were it not under another name too.
         scratch.write("victim", "keep");
@@ -1156,7 +1160,7 @@ mod real_files {
         refused();
         std::fs::remove_file(&lock).unwrap();
         std::fs::hard_link(&victim, &lock).unwrap();
-        assert_eq!(refused().name(), "ValueError");
+        assert!(refused().message().starts_with("Unsafe"));
         assert_eq!(scratch.read("victim"), "keep");
     }
 }

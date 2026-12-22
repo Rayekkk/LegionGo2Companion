@@ -41,8 +41,9 @@ fn a_colour_taken_over_from_the_rings_comes_back_the_same() {
 #[test]
 fn only_a_whole_number_is_read() {
     for (text, number) in [
-        ("1_2", Some(12)),
-        ("-5", Some(-5)),
+        ("1_2", None),
+        (" -5\n", Some(-5)),
+        ("+5", Some(5)),
         ("1__2", None),
         ("--5", None),
         ("+-5", None),
@@ -155,7 +156,7 @@ fn a_driver_that_errs_or_has_impossible_limits_is_not_controlled() {
         };
         fail(Some(EIO));
         assert_eq!(reason(), UNREAD);
-        fail(Some(ENOENT));
+        fail(Some(dk::ENOENT));
         assert_eq!(reason(), "");
     });
 }

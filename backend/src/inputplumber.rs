@@ -182,7 +182,7 @@ pub(crate) fn run_cmd(bin: &str, args: &[&str], timeout: Duration) -> Result<Cmd
                 let _ = child.wait();
                 let _ = out_reader.join();
                 let _ = err_reader.join();
-                return Err(Error::new("TimeoutError", "command timed out"));
+                return Err(Error::new(dk::process::TIMED_OUT, "command timed out"));
             }
             None => std::thread::sleep(Duration::from_millis(15)),
         }

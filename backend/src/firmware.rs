@@ -401,9 +401,7 @@ impl Firmware {
                 }
                 let _ = me.read(&core, |_, root| Folder::remove(root)).await;
             }
-            if let Err(error) =
-                result.unwrap_or_else(|_| Err(Error::new("PanicException", "a bug")))
-            {
+            if let Err(error) = result.unwrap_or_else(|_| Err(dk::panicked())) {
                 me.failed(&core, phase, &error);
             }
             drop(paused);

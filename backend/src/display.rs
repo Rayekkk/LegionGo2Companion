@@ -1260,7 +1260,7 @@ impl Worker {
 
         let (current, id) = match self.hw.read_edid_file(&path) {
             Ok(pair) => pair,
-            Err(e) if e.errno() == Some(2) => {
+            Err(e) if e.errno() == Some(dk::ENOENT) => {
                 self.lock()
                     .reset_edid_applied("turned off, EDID path disappeared");
                 return self.clear_pending(op);

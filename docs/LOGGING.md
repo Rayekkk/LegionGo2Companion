@@ -123,8 +123,8 @@ An internal error (a bug) records `runtime.panicked` with its `place`, the file 
 library, from the library's folder on. Its message is not recorded.
 
 An error records its class and errno when available.
-Error classes defined by this plugin (for example `InputPlumberError`,
-`FirmwareError`, `CorruptSettings`) also record their message, at most 160
+Errors of this plugin (with a class such as `InputPlumberError`, `Fault` or
+`CorruptSettings`, or without one) also record their message, at most 160
 characters after path/address/credential redaction; their text is written by
 this code. It does not record commands, the
 text of library or system errors (which can carry SSIDs, names or packets)

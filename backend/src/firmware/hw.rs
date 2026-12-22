@@ -264,7 +264,7 @@ pub fn console_power(root: &Root) -> Result<(), Error> {
             .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
         if kind == "Battery" && (scope.as_deref() == Some("System") || (scope.is_none() && bat)) {
             let level = text("capacity")?.parse::<i64>();
-            batteries.push(level.map_err(|e| Error::new("ValueError", e.to_string()))?);
+            batteries.push(level.map_err(|e| Error::other(e.to_string()))?);
         }
     }
     if batteries.len() > 1 {

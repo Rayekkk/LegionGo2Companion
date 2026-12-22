@@ -360,7 +360,8 @@ fn a_journal_is_written_and_read_up_to_its_limit() {
     write(&largest).unwrap();
     assert!(load_object(&path).unwrap() == Some(largest));
     let refused = write(&journal(&"x".repeat(room + 1))).unwrap_err();
-    assert_eq!(refused.name(), "ValueError");
+    let text = format!("settings exceed {MAX_BYTES} bytes");
+    assert_eq!(refused.message(), text);
     assert_eq!(root.read("var/journal.json").len(), MAX_BYTES);
     root.write("var/journal.json", &" ".repeat(MAX_BYTES + 1));
     let error = load_object(&path).unwrap_err();

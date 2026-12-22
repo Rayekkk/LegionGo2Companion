@@ -221,14 +221,10 @@ fn the_owners_lock_is_ours_alone() {
     drop(held);
     let mode = |mode| std::fs::set_permissions(&folder, PermissionsExt::from_mode(mode)).unwrap();
     mode(0o755);
-    fails(
-        own_fan(&root),
-        "RuntimeError",
-        "Unsafe fan runtime directory.",
-    );
+    fails(own_fan(&root), "Fault", "Unsafe fan runtime directory.");
     mode(0o700);
     std::fs::hard_link(bench.run("owner.lock"), bench.path("other")).unwrap();
-    fails(own_fan(&root), "RuntimeError", "Unsafe fan ownership file.");
+    fails(own_fan(&root), "Fault", "Unsafe fan ownership file.");
     std::fs::remove_file(bench.run("owner.lock")).unwrap();
     symlink(bench.path("other"), bench.run("owner.lock")).unwrap();
     assert!(own_fan(&root).is_err());
@@ -236,7 +232,7 @@ fn the_owners_lock_is_ours_alone() {
     std::fs::remove_file(bench.run("owner.lock")).unwrap();
     let private = nix::sys::stat::Mode::S_IRWXU;
     nix::unistd::mkfifo(&bench.run("owner.lock"), private).unwrap();
-    fails(own_fan(&root), "RuntimeError", "Unsafe fan ownership file.");
+    fails(own_fan(&root), "Fault", "Unsafe fan ownership file.");
     std::fs::remove_dir_all(&folder).unwrap();
     std::fs::create_dir(bench.path("elsewhere")).unwrap();
     symlink(
@@ -244,11 +240,7 @@ fn the_owners_lock_is_ours_alone() {
         bench.path("run/legiongo2companion-fan"),
     )
     .unwrap();
-    fails(
-        own_fan(&root),
-        "RuntimeError",
-        "Unsafe fan runtime directory.",
-    );
+    fails(own_fan(&root), "Fault", "Unsafe fan runtime directory.");
 }
 
 #[test]
@@ -262,13 +254,13 @@ fn something_else_in_the_place_of_the_runtime_folder_is_refused() {
     std::fs::write(&folder, "").unwrap();
     mode(&folder, 0o700);
     let text = "Unsafe fan runtime directory.";
-    fails(own_fan(&root), "RuntimeError", text);
+    fails(own_fan(&root), "Fault", text);
     std::fs::remove_file(&folder).unwrap();
     if !nix::unistd::geteuid().is_root() {
         mode(&run, 0o500);
         let error = own_fan(&root).unwrap_err();
         mode(&run, 0o700);
-        assert_eq!(error.name(), "PermissionError"); // why there is none, not that there is none
+        assert_eq!(error.errno(), Some(13)); // why there is none, not that there is none
     }
 }
 
@@ -290,7 +282,7 @@ fn owners_files_of_someone_else_are_not_trusted() {
     drop(own_fan(&root).unwrap());
     for name in ["owner.lock", ""] {
         give(&bench.run(name), 1000);
-        assert_eq!(own_fan(&root).unwrap_err().name(), "RuntimeError");
+        assert_eq!(own_fan(&root).unwrap_err().name(), "Fault");
         give(&bench.run(name), 0);
     }
     own_fan(&root).unwrap();
@@ -324,7 +316,7 @@ fn the_backup_sets_full_speed_only_over_the_speed_of_a_running_session() {
     assert_eq!(files.owned_target(), Ok(4800));
     model.lock().unwrap().memory.insert(0xC6C9, 0x09);
     let text = "Fan ownership changed before independent hard maximum.";
-    fails(hard_max(100.0), "RuntimeError", text);
+    fails(hard_max(100.0), "Fault", text);
     assert_eq!(speed(), 0x09C0);
 }
 
@@ -337,8 +329,8 @@ fn only_two_zeros_mean_that_the_firmware_took_the_fan_back() {
         (0, 1800, None),
         (2400, 1800, None),
         (0, 0, Some("Retry")),
-        (2400, 0, Some("RuntimeError")),
-        (0, 2400, Some("RuntimeError")),
+        (2400, 0, Some("Fault")),
+        (0, 2400, Some("Fault")),
     ] {
         let mut ec = Ec::new(Box::new(ModelPorts(model(now))), &diag, None);
         let seen = ec.transaction(|ec| confirm_change(ec, &mut None, first, 1800, &root, &diag));
@@ -362,7 +354,7 @@ fn a_release_that_never_works_says_why_once() {
     let mut ec = Ec::new(bench.host().ports().unwrap(), &diag, None);
     let released = stop_release(&mut ec, &files, "why", "pause", true);
     let text = "EC recovery is pending: Transient EC error";
-    fails(released, "RuntimeError", text);
+    fails(released, "Fault", text);
     assert!(files.has("stop"));
 }
 
@@ -519,7 +511,7 @@ fn both_sensors_and_their_limits() {
     for (cpu, gpu) in [(9, 50), (50, 106), (106, 50)] {
         bench.heat(cpu, gpu);
         let text = "Invalid APU temperature reading.";
-        fails(sensors.read(), "RuntimeError", text);
+        fails(sensors.read(), "Fault", text);
         assert_eq!(sensors.last["code"], "sensor_range");
     }
     bench
@@ -559,13 +551,13 @@ fn an_external_card_is_not_the_apu() {
     );
     card(7, "", 90);
     let ambiguous = "Ambiguous APU temperature sensors.";
-    fails(Sensors::open(&root), "RuntimeError", ambiguous); // neither shows an APU's rail
+    fails(Sensors::open(&root), "Fault", ambiguous); // neither shows an APU's rail
     let label = format!("{HWMON}/hwmon1/in1_label");
     bench.scratch.write(&label, "vddnb\n");
     let mut sensors = Sensors::open(&root).unwrap();
     assert_eq!(sensors.read().unwrap().to_json()["amdgpu"], 44.0);
     card(8, "vddnb\n", 50);
-    fails(Sensors::open(&root), "RuntimeError", ambiguous);
+    fails(Sensors::open(&root), "Fault", ambiguous);
 }
 
 #[test]
@@ -585,7 +577,7 @@ fn packets_never_wait_for_the_other_side() {
     theirs.send(&json!({"b": 2})).unwrap();
     assert_eq!(ours.receive().unwrap().unwrap(), b"{\"a\":1}");
     let full = (0..100_000).find_map(|_| theirs.send(&json!("x".repeat(4000))).err());
-    assert_eq!(full.unwrap().name(), "BlockingIOError");
+    assert_eq!(full.unwrap().errno(), Some(11));
     ours.receive().unwrap();
     theirs.finish().unwrap();
     while ours.receive().unwrap().is_some() {}
@@ -872,7 +864,7 @@ fn no_protection_no_fan() {
     let denied = "org.freedesktop.DBus.Error.AccessDenied";
     for odd in [Odd::NoAuth, Odd::Refuses("Inhibit", denied)] {
         let error = FakeBus::new(odd).open().err().unwrap();
-        assert_eq!(error.name(), "PermissionError", "{error}");
+        assert_eq!(outcome_of(&error), "fault", "{error}");
     }
     assert!(Login::open(Path::new("/nowhere/bus")).is_err());
 }
@@ -916,13 +908,9 @@ fn every_sign_of_a_sleep_ends_the_session() {
     let restarted = "login1 restarted; fan sleep protection must be renewed.";
     fails(check(&[owner_changed(LOGIN1)]), "Pause", restarted);
     let foreign = "Unexpected sleep signal owner; fan control withdrawn.";
-    fails(
-        check(&[sleep_signal(":1.6", true)]),
-        "RuntimeError",
-        foreign,
-    );
+    fails(check(&[sleep_signal(":1.6", true)]), "Fault", foreign);
     let flood = "Fan sleep event queue exceeded its bounded budget.";
-    fails(check(&vec![awake; 40]), "RuntimeError", flood);
+    fails(check(&vec![awake; 40]), "Fault", flood);
     // the bus goes away
     let bus = FakeBus::new(Odd::Nothing);
     let mut login = bus.open().unwrap();

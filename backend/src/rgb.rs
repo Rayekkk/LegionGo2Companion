@@ -52,7 +52,8 @@ const REAPPLY_WAIT: Duration = Duration::from_secs(12);
 const REAPPLY_STEP: Duration = Duration::from_millis(500);
 const POWER_CAPABILITY_RETRY: Duration = Duration::from_secs(5);
 const EINVAL: i32 = 22;
-const ENOENT: i32 = 2;
+/// The name of the error for a driver with another layout: its text is the reason.
+const ABI: &str = "AbiError";
 
 const REQUIRED_RW: [&str; 7] = [
     "enabled",
@@ -91,28 +92,7 @@ pub(crate) fn bounded_int(value: Option<&Value>, default: i64, low: i64, high: i
 }
 
 fn parse_int(s: &str) -> Option<i64> {
-    let trimmed = s.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    // Single underscores may separate digits (not leading, trailing or doubled), as 2.5.0 accepted them.
-    let bytes = trimmed.as_bytes();
-    let (neg, rest) = match bytes[0] {
-        b'-' => (true, &trimmed[1..]),
-        b'+' => (false, &trimmed[1..]),
-        _ => (false, trimmed),
-    };
-    if rest.is_empty()
-        || rest.starts_with('_')
-        || rest.ends_with('_')
-        || rest.contains("__")
-        || !rest.bytes().all(|b| b.is_ascii_digit() || b == b'_')
-    {
-        return None;
-    }
-    let clean: String = rest.chars().filter(|&c| c != '_').collect();
-    let val = clean.parse::<i64>().ok()?;
-    Some(if neg { -val } else { val })
+    s.trim().parse().ok()
 }
 
 pub(crate) fn strict_bool(value: Option<&Value>, default: bool) -> bool {
@@ -126,7 +106,7 @@ pub(crate) fn normalise_attr(attr: &str, value: &str) -> Result<String, Error> {
     let collapsed = value.split_whitespace().collect::<Vec<_>>().join(" ");
     if matches!(attr, "brightness" | "profile" | "speed") {
         let n = parse_int(&collapsed)
-            .ok_or_else(|| Error::new("ValueError", format!("invalid integer for {attr}")))?;
+            .ok_or_else(|| Error::other(format!("invalid integer for {attr}")))?;
         return Ok(n.to_string());
     }
     Ok(collapsed.to_ascii_lowercase())
@@ -135,10 +115,10 @@ pub(crate) fn normalise_attr(attr: &str, value: &str) -> Result<String, Error> {
 pub(crate) fn parse_triplet(value: &str) -> Result<[i64; 3], Error> {
     let parts: Vec<i64> = value
         .split_whitespace()
-        .map(|s| parse_int(s).ok_or_else(|| Error::new("ValueError", "invalid RGB channel")))
+        .map(|s| parse_int(s).ok_or_else(|| Error::other("invalid RGB channel")))
         .collect::<Result<_, _>>()?;
     if parts.len() != 3 {
-        return Err(Error::new("ValueError", "expected three RGB channels"));
+        return Err(Error::other("expected three RGB channels"));
     }
     Ok([parts[0], parts[1], parts[2]])
 }
@@ -737,7 +717,7 @@ fn with_power_lock<T>(root: &Root, op: impl FnOnce() -> Result<T, Error>) -> Res
     let info = file.metadata()?;
     let uid = nix::unistd::geteuid().as_raw();
     if !info.is_file() || info.uid() != uid || info.nlink() != 1 || (info.mode() & 0o077) != 0 {
-        return Err(Error::new("ValueError", "Unsafe power-button LED lock."));
+        return Err(Error::other("Unsafe power-button LED lock."));
     }
     let deadline = std::time::Instant::now() + POWER_LOCK_WAIT;
     let _locked = loop {
@@ -746,10 +726,7 @@ fn with_power_lock<T>(root: &Root, op: impl FnOnce() -> Result<T, Error>) -> Res
             Err((f, nix::errno::Errno::EWOULDBLOCK)) => {
                 file = f;
                 if std::time::Instant::now() >= deadline {
-                    return Err(Error::new(
-                        "TimeoutError",
-                        "Power-button LED is busy; retry shortly.",
-                    ));
+                    return Err(Error::other("Power-button LED is busy; retry shortly."));
                 }
                 std::thread::sleep(Duration::from_millis(10));
             }
@@ -892,25 +869,22 @@ impl Worker {
             .map(ToOwned::to_owned)
             .collect();
         if order != ["red", "green", "blue"] {
-            return Err(Error::new("ValueError", "unexpected RGB channel order"));
+            return Err(Error::other("unexpected RGB channel order"));
         }
         let maxima = match self.hw.read_attr(&path.join("multi_max_intensity")) {
             Ok(raw) => parse_triplet(&raw)?,
-            Err(err) if err.errno() == Some(ENOENT) => {
+            Err(err) if err.errno() == Some(dk::ENOENT) => {
                 let max_b = parse_int(&self.hw.read_attr(&path.join("max_brightness"))?)
-                    .ok_or_else(|| Error::new("ValueError", "invalid max_brightness"))?;
+                    .ok_or_else(|| Error::other("invalid max_brightness"))?;
                 if max_b != 100 {
-                    return Err(Error::new(
-                        "ValueError",
-                        "unexpected legacy brightness range",
-                    ));
+                    return Err(Error::other("unexpected legacy brightness range"));
                 }
                 [255, 255, 255]
             }
             Err(err) => return Err(err),
         };
         if maxima.iter().any(|&v| v <= 0 || v > 255) {
-            return Err(Error::new("ValueError", "invalid RGB channel limits"));
+            return Err(Error::other("invalid RGB channel limits"));
         }
         Ok(maxima)
     }
@@ -972,7 +946,7 @@ impl Worker {
             let speed_range = self.hw.read_attr(&real.join("speed_range"))?;
             let maxima = self.channel_maxima(&real)?;
             let max_brightness = parse_int(&self.hw.read_attr(&real.join("max_brightness"))?)
-                .ok_or_else(|| Error::new("ValueError", "invalid max_brightness"))?;
+                .ok_or_else(|| Error::other("invalid max_brightness"))?;
             if !enabled.contains("true")
                 || !enabled.contains("false")
                 || profiles != "1-3"
@@ -983,7 +957,7 @@ impl Worker {
                 || !(1..=255).contains(&max_brightness)
             {
                 return Err(Error::new(
-                    "AbiError",
+                    ABI,
                     "The joystick-ring driver ABI is not a supported layout.",
                 ));
             }
@@ -991,7 +965,7 @@ impl Worker {
         })();
         match cap {
             Ok(()) => (Some(real), String::new()),
-            Err(err) if err.name() == "AbiError" => (None, err.message().to_owned()),
+            Err(err) if err.name() == ABI => (None, err.message().to_owned()),
             Err(_) => (
                 None,
                 "The joystick-ring capability data could not be read.".into(),
@@ -1402,7 +1376,7 @@ impl Worker {
         let restored = match self.restore_transaction(op, pending) {
             Ok(r) => r,
             Err(exc) => {
-                op.transition("transaction_recovery", "False")
+                op.transition("transaction_recovery", "failed")
                     .warning()
                     .error(&exc)
                     .with(Key::Pending, true)
@@ -1413,7 +1387,7 @@ impl Worker {
         let ev = op
             .transition(
                 "transaction_recovery",
-                if restored { "True" } else { "False" },
+                if restored { "confirmed" } else { "failed" },
             )
             .with(Key::Restored, restored)
             .with(Key::Pending, !restored);

@@ -130,7 +130,7 @@ mod tests {
         assert!(!done.flooded && done.stdout.len() == 70_000);
         assert!(began.elapsed() < Duration::from_secs(10));
         let missing = run(&["/nowhere/tool"], "C", long, [1, 1]).unwrap_err();
-        assert_eq!(missing.name(), "FileNotFoundError");
+        assert_eq!(missing.errno(), Some(dk::ENOENT));
     }
 
     #[test]

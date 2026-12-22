@@ -60,7 +60,7 @@ impl<T: Clone + 'static> Once<Result<T, Error>> {
         });
         let done = done.wait_for(Option::is_some).await;
         let done = done.ok().and_then(|done| done.clone());
-        done.unwrap_or_else(|| Err(Error::new("PanicException", "")))
+        done.unwrap_or_else(|| Err(dk::panicked()))
     }
 }
 

@@ -290,7 +290,7 @@ async fn detached<T: 'static>(
     work: impl Future<Output = Result<T, Error>> + 'static,
 ) -> Result<T, Error> {
     let done = tokio::task::spawn_local(work).await;
-    done.unwrap_or_else(|_| Err(Error::new("PanicException", "")))
+    done.unwrap_or_else(|_| Err(dk::panicked()))
 }
 
 /// What is logged about one call: a change when it starts and ends, a read only when it begins to fail or works again.

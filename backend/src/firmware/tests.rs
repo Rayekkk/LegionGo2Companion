@@ -1345,7 +1345,7 @@ mod steps {
             let error = page.step("firmware_check").await["error"].clone();
             let text = "Controller versions changed during the check. Check again.";
             assert_eq!(error, text);
-            page.world().reads = [Err(Error::new("OSError", "/sys/secret"))].into();
+            page.world().reads = [Err(Error::os(None, "/sys/secret"))].into();
             let error = page.step("firmware_check").await["error"].clone();
             assert_eq!(error, "The firmware step did not complete. Check again.");
             page.world().asked.clear();

@@ -86,6 +86,13 @@ Differences that are intended:
 - Errors in the log have no traceback locations; the runtime record has no `python` field.
 - Module choices that cannot be read (not only damaged ones) keep every module off until the next start.
 - The button remapping status has no `inputplumber_version`: no interface read it. The device report still names the version.
+- An error's text names no Python class any more: the event log's `type` of a fan error is `Fault` or `FanTimeout`
+  (2.5.0: `RuntimeError`, `TimeoutError`), and a plain error of the plugin has none. The device report shows only the text
+  of such an error.
+- The states in the log are words (`confirmed`, `deferred`, `failed`), not `True` and `False`.
+- A number in a settings file or a driver's attribute has no underscores: 2.5.0 read `1_00` as 100, now it is no number.
+- `updates_download` with something that is no text as the version ends with "Unexpected error", not with the refusal of an
+  unknown version. The panel sends only texts.
 - A module the console does not have is not reported as `ready`; both interfaces hide it either way.
 - A fan reading that fails because `/dev/port` is missing does not name the file: errors in the panel have no paths.
 - An empty `resume` of a module that is off is not saved; 2.5.0 reads a missing one as empty.

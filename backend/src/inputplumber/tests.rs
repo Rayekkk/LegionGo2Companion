@@ -972,7 +972,7 @@ fn a_killed_program_is_no_success_and_a_hanging_one_is_ended() {
     let killed = shell("kill -9 $$", Duration::from_secs(20)).unwrap();
     assert_eq!(killed.code, -1);
     let late = shell("exec sleep 30", Duration::from_millis(50));
-    assert_eq!(late.err().unwrap().name(), "TimeoutError");
+    assert_eq!(late.err().unwrap().name(), dk::process::TIMED_OUT);
 }
 
 #[test]

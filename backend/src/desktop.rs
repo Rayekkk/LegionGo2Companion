@@ -429,7 +429,7 @@ impl Bridge {
 
     /// Answer with the state; an error that is no refusal is the app's mistake.
     async fn dispatch(&self, method: Value, args: Value) -> Result<Value, Error> {
-        let wrong = |text: &str| Error::new("ValueError", text);
+        let wrong = |text: &str| Error::other(text);
         let (Value::String(method), Value::Array(args)) = (method, args) else {
             return Err(wrong("Invalid RPC request."));
         };

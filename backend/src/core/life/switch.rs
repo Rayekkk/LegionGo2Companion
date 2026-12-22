@@ -6,18 +6,15 @@
 //! The choice is saved before the hardware changes: a switch cut short is finished at the next start (`pending` gives
 //! the hardware back and never starts the module; `resume` is brought back after the start).
 
-use std::future::{Future, poll_fn};
-use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::pin::pin;
+use std::future::Future;
 use std::rc::Rc;
-use std::task::Poll;
 use std::time::Duration;
 
 use dk::{Error, Map, Value, json};
 use tokio::time::Instant;
 
 use super::{Choice, Core, Held, START_LIMIT};
-use crate::core::work::{Kind, PAUSED, STOPPED, Stop, spawn, stopped};
+use crate::core::work::{Kind, PAUSED, STOPPED, Stop, spawn, stopped, worded};
 use crate::core::{Name, refusal_code};
 use crate::diag::{Key, shown};
 
@@ -186,7 +183,7 @@ impl Core {
 
     /// A start that panicked: not ready, with a text.
     fn crashed(&self, name: Name) -> Error {
-        let error = panicked();
+        let error = worded(dk::panicked());
         self.note_failed_start(name, &error);
         error
     }
@@ -304,8 +301,8 @@ impl Core {
 
     async fn restore(&self, name: Name, resume: Map<String, Value>) -> Result<(), Error> {
         let module = &self.slot(name).module;
-        let restored = caught(module.restore(self.op(name, Kind::Work), resume)).await;
-        if let Some(result) = restored {
+        let restored = async { Ok(module.restore(self.op(name, Kind::Work), resume).await) };
+        if let Ok(result) = dk::caught_async(restored).await {
             return result;
         }
         let error = self.crashed(name);
@@ -575,23 +572,9 @@ impl Core {
     }
 }
 
-fn panicked() -> Error {
-    Error::new("PanicException", "The module stopped unexpectedly.")
-}
-
-/// `None`: the work panicked.
-async fn caught<T>(work: impl Future<Output = T>) -> Option<T> {
-    let mut work = pin!(work);
-    poll_fn(|cx| {
-        let polled = catch_unwind(AssertUnwindSafe(|| work.as_mut().poll(cx)));
-        polled.map_or(Poll::Ready(None), |done| done.map(Some))
-    })
-    .await
-}
-
-/// A panic is an error like any other: what comes after the work is still done.
+/// What comes after the work is done also when it panicked.
 pub(super) async fn no_panic<T>(work: impl Future<Output = Result<T, Error>>) -> Result<T, Error> {
-    caught(work).await.unwrap_or_else(|| Err(panicked()))
+    dk::caught_async(work).await.map_err(worded)
 }
 
 fn seconds(since: Instant) -> f64 {

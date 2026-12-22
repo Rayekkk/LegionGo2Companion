@@ -18,7 +18,7 @@ use crate::core::testing::{env, op, run};
 use crate::core::work::Kind;
 use crate::core::{Module, Name, Root};
 use crate::fan::client::{Client, Local};
-use crate::fan::ec::{Ports, fault};
+use crate::fan::ec::{Ports, TIMED_OUT, fault};
 use crate::fan::hw::{Channel, Host, Times, fan_unowned, monotonic, sleep};
 use crate::fan::policy::{BALANCED, HARD_MAX_C, Settings};
 use crate::fan::{Fan, Hardware, Watchdog};
@@ -155,7 +155,7 @@ const NO_TEMPERATURE: [fn(&Bench); 2] = [
 fn the_next_session_frees_the_fan_also_without_a_temperature() {
     let errors = [
         ("Retry", "Both independent APU sensors are required."),
-        ("RuntimeError", "Invalid APU temperature reading."),
+        ("Fault", "Invalid APU temperature reading."),
     ];
     for (break_it, expected) in NO_TEMPERATURE.into_iter().zip(errors) {
         let bench = Bench::new();
@@ -929,7 +929,7 @@ fn a_guardian_that_does_not_answer_in_time_is_a_retry() {
     let client = bench.running();
     bench.mark("hang", "2.5"); // longer than the plugin waits, shorter than the backup does
     let error = client.configure(true, &flat(3000, 4800)).unwrap_err();
-    assert_eq!(error.name(), "TimeoutError");
+    assert_eq!(error.name(), TIMED_OUT);
     assert_eq!(client.timeout(), Some(error));
     client.close().unwrap();
     assert_eq!(client.snapshot()["automatic"], true);
@@ -980,7 +980,7 @@ fn an_owner_of_the_ports_keeps_them() {
     let refused = |text: &str| {
         let client = bench.client();
         let error = client.start().unwrap_err();
-        assert_eq!((error.name(), error.message()), ("RuntimeError", text));
+        assert_eq!((error.name(), error.message()), ("Fault", text));
         assert!(client.gone());
         let session = client.snapshot()["session"].as_str().unwrap().to_owned();
         assert!(!bench.run(&session).exists());
@@ -1133,7 +1133,7 @@ fn a_new_bios_that_works_otherwise_is_refused() {
         bench.mark("self-test", "2");
         bench.mark(marker, content);
         let error = bench.client().start().unwrap_err();
-        assert_eq!((error.name(), error.message()), ("RuntimeError", changed));
+        assert_eq!((error.name(), error.message()), ("Fault", changed));
         assert_eq!(bench.released(1.0)["outcome"], "fault");
         assert!(!bench.path(FIRMWARE).exists());
     }
@@ -1215,7 +1215,7 @@ fn an_unproven_interface_that_looks_wrong_gets_no_write() {
         bench.poke_override(found);
         let client = bench.client();
         let error = client.start().unwrap_err();
-        assert_eq!((error.name(), error.message()), ("RuntimeError", text));
+        assert_eq!((error.name(), error.message()), ("Fault", text));
         assert!(client.gone());
         assert_eq!(bench.override_(), i64::from(found));
         assert_eq!(bench.json("last-fault.json")["outcome"], "fault");
@@ -1321,7 +1321,7 @@ fn a_guardian_that_says_nothing_is_given_up() {
     let given_up = monotonic() - began;
     bench.mark("go", "");
     let (started, _) = start.join().unwrap();
-    assert_eq!(started.unwrap_err().name(), "TimeoutError");
+    assert_eq!(started.unwrap_err().name(), TIMED_OUT);
     assert!(given_up >= 3.0, "{given_up}");
 }
 
@@ -1375,12 +1375,12 @@ fn a_full_socket_is_no_lost_connection() {
     let channel = client.channel().unwrap();
     while channel.send(&json!("x".repeat(4000))).is_ok() {}
     let error = client.configure(true, &CURVE).unwrap_err();
-    assert_eq!(error.name(), "BlockingIOError");
+    assert_eq!(error.errno(), Some(11));
     assert!(client.connected());
     channel.finish().unwrap(); // nothing can be sent any more
     let error = client.configure(true, &CURVE).unwrap_err();
     let lost = "Fan watchdog connection lost; recovery is being checked.";
-    assert_eq!((error.name(), error.message()), ("RuntimeError", lost));
+    assert_eq!((error.name(), error.message()), ("Fault", lost));
     assert!(!client.connected());
     bench.mark("go", "");
     assert!(client.close().is_err());

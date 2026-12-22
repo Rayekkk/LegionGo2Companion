@@ -15,8 +15,8 @@ use super::super::{Fan, Hardware, Watchdog, applicable};
 use crate::core::testing::{Scratch, env, op, run};
 use crate::core::work::{Kind, Stop};
 use crate::core::{Device, Env, Module, Name, Op};
-use crate::diag::Diag;
-use crate::fan::ec::{fault, pause, retry};
+use crate::diag::{Diag, PANIC};
+use crate::fan::ec::{TIMED_OUT, fault, pause, retry};
 use crate::fan::policy::{BALANCED, Curve};
 
 const LOST: &str = "Fan watchdog connection lost; recovery is being checked.";
@@ -710,7 +710,7 @@ fn our_own_timeout_is_a_retry() {
         let text = "Timed out waiting for fan EC readback.";
         {
             let mut world = test.fake.world();
-            world.timeout = Some(Error::new("TimeoutError", text));
+            world.timeout = Some(Error::new(TIMED_OUT, text));
             // all the guardian saw was a lost connection
             world.ending = Some(json!({"kind": "closed", "outcome": "pause", "error": ""}));
         }
@@ -962,7 +962,7 @@ fn off_is_proven_by_whatever_it_takes() {
     run(async {
         // a guardian that answers no more
         let test = Test::running().await;
-        test.fake.world().configures = [Err(Error::new("TimeoutError", "too slow"))].into();
+        test.fake.world().configures = [Err(Error::new(TIMED_OUT, "too slow"))].into();
         let state = test.disable().await.unwrap();
         assert_eq!(state["settings"]["enabled"], false);
         assert_eq!(state["error"], "too slow");
@@ -1230,7 +1230,7 @@ fn a_bug_in_any_step_leaves_the_fan_with_the_firmware_and_usable() {
             let _ = test
                 .call("fan_set_enabled", json!([on]))
                 .await
-                .map_err(|e| assert_eq!(e.name(), "PanicException", "{on} {step}"));
+                .map_err(|e| assert_eq!(e.name(), PANIC, "{on} {step}"));
             assert!(test.fake.world().broken.is_none(), "{on} {step}: never");
             test.wait(60.0).await;
             let did = test.did();
@@ -1306,8 +1306,8 @@ fn only_texts_for_the_user_are_shown() {
             (fault("a"), true),
             (pause("b"), true),
             (retry("c"), true),
-            (Error::new("ValueError", "d"), true),
-            (Error::new("TimeoutError", "e"), false),
+            (Error::new(dk::INVALID, "d"), true),
+            (Error::new(TIMED_OUT, "e"), false),
             (Error::os(Some(5), "/dev/port"), false),
         ] {
             let test = Test::new();

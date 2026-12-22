@@ -10,7 +10,9 @@ use dk::{Error, Value, json};
 
 use crate::core::testing::{Scratch, env, vectors};
 use crate::diag::Diag;
-use crate::fan::ec::{Baseline, Ec, Ports, model_check, outcome_of, transition_bytes};
+use crate::fan::ec::{
+    Baseline, Ec, Ports, TIMED_OUT, fault, model_check, outcome_of, pause, retry, transition_bytes,
+};
 use crate::fan::measured_readings;
 use crate::fan::policy::*;
 
@@ -237,18 +239,24 @@ fn only_fresh_measurements_are_readings() {
 
 #[test]
 fn how_a_session_ended_decides_what_comes_next() {
-    for (name, outcome) in [
-        ("Pause", "pause"),
-        ("BrokenPipeError", "pause"),
-        ("ConnectionResetError", "pause"),
-        ("Retry", "retry"),
-        ("TimeoutError", "retry"),
-        ("RuntimeError", "fault"),
-        ("ValueError", "fault"),
-        ("OSError", "fault"),
-        ("PermissionError", "fault"),
+    let system = |errno| Error::os(Some(errno), "");
+    for (error, outcome) in [
+        (pause(""), "pause"),
+        (system(32), "pause"),
+        (system(103), "pause"),
+        (system(104), "pause"),
+        (system(108), "pause"),
+        (system(111), "pause"),
+        (retry(""), "retry"),
+        (Error::new(TIMED_OUT, ""), "retry"),
+        (system(110), "retry"),
+        (fault(""), "fault"),
+        (Error::new(dk::INVALID, ""), "fault"),
+        (system(5), "fault"),
+        (system(13), "fault"),
+        (Error::os(None, ""), "fault"),
     ] {
-        assert_eq!(outcome_of(&Error::new(name, "")), outcome, "{name}");
+        assert_eq!(outcome_of(&error), outcome, "{error:?}");
     }
 }
 
@@ -442,7 +450,11 @@ fn the_ec_is_accessed_byte_for_byte_as_before() {
                 _ => Ok(Value::Null),
             });
             if let Err(error) = &ours {
-                assert_eq!(result["type"], error.name(), "{step}");
+                let class = match error.name() {
+                    "Fault" => "RuntimeError", // its name in 2.5.0
+                    class => class,
+                };
+                assert_eq!(result["type"], class, "{step}");
             }
             same(result, ours);
         }
@@ -523,7 +535,7 @@ fn a_busy_ec_is_waited_for_and_then_given_up() {
     let error = ec.transaction(Ec::status).unwrap_err();
     assert_eq!(
         (error.name(), error.message()),
-        ("TimeoutError", "EC transaction ownership timeout.")
+        (TIMED_OUT, "EC transaction ownership timeout.")
     );
     assert_eq!(model.lock().unwrap().count, before); // not one access without the lock
 }

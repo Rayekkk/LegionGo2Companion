@@ -18,7 +18,7 @@ use dk::Error;
 use nix::errno::Errno;
 use nix::sys::socket::{ControlMessageOwned, MsgFlags, recvmsg, send};
 
-use super::ec::{fault, pause};
+use super::ec::{fault, outcome_of, pause, retry};
 use super::hw::{monotonic, readable};
 
 /// Looked at on every round of the guardian and its backup.
@@ -126,9 +126,12 @@ impl SleepGuard for Login {
 /// The class follows the errno: a bus that went away is a pause, a slow one worth a retry.
 fn unavailable(errno: Errno) -> Error {
     let number = errno as i32;
-    let class = Error::os(Some(number), "").name().to_owned();
     let text = format!("[Errno {number}] Fan suspend protection is unavailable.");
-    Error::new(class, text)
+    match outcome_of(&Error::os(Some(number), "")) {
+        "pause" => pause(text),
+        "retry" => retry(text),
+        _ => fault(text),
+    }
 }
 
 /// A refusal of the other side as an errno, as libsystemd translates the few that can come here.

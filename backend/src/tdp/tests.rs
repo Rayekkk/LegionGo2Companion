@@ -268,7 +268,10 @@ impl Io for Machine {
         let mut state = self.state.lock().unwrap();
         state.downloads += 1;
         let bytes = match &state.archive {
-            Archive::Offline => Err(Error::new("NetError", "The server could not be reached.")),
+            Archive::Offline => Err(Error::new(
+                dk::net::NET_ERROR,
+                "The server could not be reached.",
+            )),
             Archive::Bytes(bytes) => Ok(Some(bytes.clone())),
             Archive::Endless => Ok(None),
         };
@@ -277,7 +280,7 @@ impl Io for Machine {
                 while !cancel.is_cancelled() {
                     tokio::time::sleep(Duration::from_millis(100)).await;
                 }
-                return Err(Error::new("NetError", "cancelled"));
+                return Err(Error::new(dk::net::NET_ERROR, "cancelled"));
             };
             // outside the helper's folder, which has to stay empty after a failure
             let path = folder.with_extension("archive");

@@ -88,8 +88,10 @@ fn only_this_plugins_errors_add_their_text() {
     let (diag, ..) = log();
     let errors = [
         Error::os(Some(13), "/home/deck/secret"),
-        Error::new("ValueError", "a value"),
+        Error::new(dk::INVALID, "a value"),
         Error::new("ModeConflict", "Two modes at /home/deck/x."),
+        Error::other("no name at /home/deck/x"),
+        dk::panicked(),
     ];
     for error in &errors {
         diag.event("battery", "failed").error(error).log();
@@ -97,11 +99,14 @@ fn only_this_plugins_errors_add_their_text() {
     let records = diag.records();
     assert_eq!(records[0]["error"]["errno"], 13);
     assert!(records[0]["error"].get("message").is_none());
-    assert_eq!(records[1]["error"], json!({"type": "ValueError"}));
+    assert_eq!(records[1]["error"], json!({"type": dk::INVALID}));
     assert_eq!(
         records[2]["error"]["message"],
         "Two modes at [private-path]"
     );
+    let nameless = json!({"message": "no name at [private-path]"});
+    assert_eq!(records[3]["error"], nameless);
+    assert!(records[4]["error"].get("message").is_none());
 }
 
 #[test]

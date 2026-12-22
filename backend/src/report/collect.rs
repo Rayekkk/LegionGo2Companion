@@ -158,17 +158,20 @@ pub(super) struct Context {
     pub dsdt: OnceLock<Result<Vec<u8>, Error>>,
 }
 
+const ETIMEDOUT: i32 = 110;
+
 /// Why something could not be read, in a few words.
 pub(super) fn reason(error: &Error) -> String {
-    match error.name() {
-        "FileNotFoundError" => return "not present".into(),
-        "TimeoutError" => return "timed out".into(),
+    match error.errno() {
+        Some(dk::ENOENT) => return "not present".into(),
+        Some(ETIMEDOUT) => return "timed out".into(),
         _ => {}
     }
     let text = error.shown();
     let text = split_lines(&text).first().copied().unwrap_or_default();
     let text: String = text.chars().take(80).collect();
-    match error.is_refusal() || text.is_empty() || text == error.name() {
+    let named = !(error.name().is_empty() || text == error.name());
+    match error.is_refusal() || text.is_empty() || !named {
         true if text.is_empty() => error.name().to_owned(),
         true => text,
         false => format!("{}: {text}", error.name()),

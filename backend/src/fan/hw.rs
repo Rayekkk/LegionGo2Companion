@@ -300,7 +300,7 @@ impl Sensors {
             self.note("code", json!("sensor_value_format"));
             let text = String::from_utf8_lossy(&data[..count]);
             let raw: i64 = text.trim().parse().map_err(|_| {
-                Error::new("ValueError", "The APU temperature is not a whole number.")
+                Error::new(dk::INVALID, "The APU temperature is not a whole number.")
             })?;
             let temperature = raw as f64 / 1000.0;
             let channel = match name {
@@ -576,7 +576,7 @@ impl Files {
 
     pub fn read(&self, name: &str) -> Result<Value, Error> {
         let data = std::fs::read(self.folder.join(name))?;
-        serde_json::from_slice(&data).map_err(|e| Error::new("ValueError", e.to_string()))
+        serde_json::from_slice(&data).map_err(|e| Error::new(dk::INVALID, e.to_string()))
     }
 
     /// The target both processes agreed on last.

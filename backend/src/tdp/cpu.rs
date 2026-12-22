@@ -556,15 +556,14 @@ where
             } else {
                 format!("; rollback incomplete: {}", rollback.join("; "))
             };
-            let dk_err = dk::Error::new("RuntimeError", exc.clone());
             diag.event("tdp", "cpu_power_write_failed")
                 .warning()
-                .error(&dk_err)
+                .error(&dk::Error::other(exc.clone()))
                 .with(Key::Restored, restored)
                 .log();
             WriteOutcome {
                 success: false,
-                error: format!("{label} write failed: {}{suffix}", shown(&dk_err)),
+                error: format!("{label} write failed: {exc}{suffix}"),
                 restored,
             }
         }

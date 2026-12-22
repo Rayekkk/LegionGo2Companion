@@ -126,10 +126,7 @@ impl Ryzenadj {
             return Err(error.into());
         }
         if !ours(&self.folder, true) {
-            return Err(Error::new(
-                "RuntimeError",
-                format!("unsafe RyzenAdj directory /{FOLDER}"),
-            ));
+            return Err(Error::other(format!("unsafe RyzenAdj directory /{FOLDER}")));
         }
         match fs::remove_file(self.path()) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
@@ -147,7 +144,7 @@ impl Ryzenadj {
         let new = self.folder.join(".ryzenadj-new");
         let result = self.unpack(archive, &new).and_then(|()| {
             if cancel.is_cancelled() {
-                return Err(Error::new("InterruptedError", CANCELLED));
+                return Err(Error::other(CANCELLED));
             }
             Ok(fs::rename(&new, self.path())?)
         });
@@ -170,23 +167,17 @@ impl Ryzenadj {
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o700);
         let mut file = options.open(new)?;
         if !unpack(flate2::read::GzDecoder::new(archive), "ryzenadj", &mut file)? {
-            return Err(Error::new(
-                "RuntimeError",
-                "ryzenadj binary not found inside tarball",
-            ));
+            return Err(Error::other("ryzenadj binary not found inside tarball"));
         }
         drop(file); // Linux does not run a file that is open for writing
         #[cfg(unix)]
         fs::set_permissions(new, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
         let found = digest(new)?;
         if found != self.sha256 {
-            return Err(Error::new(
-                "RuntimeError",
-                format!(
-                    "ryzenadj binary checksum mismatch: got {found}, expected {}",
-                    self.sha256
-                ),
-            ));
+            return Err(Error::other(format!(
+                "ryzenadj binary checksum mismatch: got {found}, expected {}",
+                self.sha256
+            )));
         }
         Ok(())
     }

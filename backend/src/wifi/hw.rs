@@ -330,8 +330,8 @@ impl Net {
         match dk::fs::read_bytes(&self.root.path(path), MAX_BYTES, Some(true)) {
             Ok(data) => String::from_utf8(data)
                 .map(Some)
-                .map_err(|_| Error::new("UnicodeDecodeError", "file is not valid UTF-8")),
-            Err(e) if e.errno() == Some(2) => Ok(None),
+                .map_err(|_| Error::other("file is not valid UTF-8")),
+            Err(e) if e.errno() == Some(dk::ENOENT) => Ok(None),
             Err(e) => Err(e),
         }
     }

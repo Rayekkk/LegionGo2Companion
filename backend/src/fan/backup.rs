@@ -10,7 +10,7 @@ use std::os::fd::{AsFd, OwnedFd};
 
 use dk::{Error, json};
 
-use super::ec::{Baseline, Ec, fault, outcome_of};
+use super::ec::{Baseline, Ec, TIMED_OUT, fault, outcome_of};
 use super::guardian::{Term, stop_release};
 use super::hw::{Files, Host, Sensors, monotonic, readable};
 use super::policy::{HARD_MAX_C, MAX_RPM, encode_target};
@@ -102,7 +102,7 @@ impl Backup<'_> {
                 let temperature = sensors.read()?.highest();
                 match independent_hard_max(ec, &self.files, temperature) {
                     // the guardian holds the fan and is alive: look again, the lease still ends a hang
-                    Err(error) if error.name() == "TimeoutError" => {}
+                    Err(error) if error.name() == TIMED_OUT => {}
                     result => result?,
                 }
                 next_temperature = now + 0.5;

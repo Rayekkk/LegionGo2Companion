@@ -73,9 +73,7 @@ impl Store {
             lost: String::new(),
         };
         match leaf.and_then(|_| plain_folder(folder)) {
-            Err(error) if error.name() == UNSAFE || error.name() == "ValueError" => {
-                inner.block(&error)
-            }
+            Err(error) if error.name() == UNSAFE => inner.block(&error),
             // a folder that cannot be made fails the read too, which reports it
             _ => drop(inner.ready()),
         }
@@ -295,10 +293,9 @@ impl Inner {
         self.lost.clear();
         // the change is saved either way: a copy that could not be written is not a failed change
         let outcome = if refreshed { "confirmed" } else { "failed" };
-        let state = if refreshed { "True" } else { "False" };
         let event = self
             .diag
-            .transition("settings", "backup_refresh", state)
+            .transition("settings", "backup_refresh", outcome)
             .with(Key::Store, self.name.as_str())
             .with(Key::Outcome, outcome)
             .baseline();
@@ -328,7 +325,7 @@ fn leaf(name: &str) -> Result<(), Error> {
     match plain {
         true => Ok(()),
         false => Err(Error::new(
-            "ValueError",
+            UNSAFE,
             "settings name must be one safe path component",
         )),
     }
@@ -355,7 +352,7 @@ fn plain_folder(folder: &Path) -> Result<(), Error> {
 pub fn load_object(path: &Path) -> Result<Option<Object>, Error> {
     let data = match dk::fs::read_bytes(path, MAX_BYTES, Some(true)) {
         Ok(data) => data,
-        Err(e) if e.errno() == Some(2) => return Ok(None),
+        Err(e) if e.errno() == Some(dk::ENOENT) => return Ok(None),
         Err(e) if e.name() == dk::fs::UNSAFE_PATH => return Err(refused(e)),
         Err(e) if e.name() == dk::json::DAMAGED => return Err(corrupt(&e)),
         Err(e) => return Err(e),
@@ -414,18 +411,10 @@ pub fn write_file(diag: &Diag, path: &Path, data: &[u8], how: Replace) -> Result
 pub fn write_object(diag: &Diag, path: &Path, values: &Object, how: Replace) -> Result<(), Error> {
     let value = Value::Object(values.clone());
     let stored = dk::json::check_depth(&value);
-    stored.map_err(|e| {
-        Error::new(
-            "ValueError",
-            format!("settings cannot be stored: {}", shown(&e)),
-        )
-    })?;
+    stored.map_err(|e| Error::other(format!("settings cannot be stored: {}", shown(&e))))?;
     let data = dk::json::dumps(&value, Some(4)) + "\n";
     if data.len() > MAX_BYTES {
-        return Err(Error::new(
-            "ValueError",
-            format!("settings exceed {MAX_BYTES} bytes"),
-        ));
+        return Err(Error::other(format!("settings exceed {MAX_BYTES} bytes")));
     }
     write_file(diag, path, data.as_bytes(), how)
 }

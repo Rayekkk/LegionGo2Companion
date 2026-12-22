@@ -183,7 +183,7 @@ fn watch_charger(_op: &Op, _control: &Control) -> Option<Monitor> {
 
 /// Have the verified RyzenAdj ready, downloaded if it must be.
 async fn ensure_helper(op: &Op, control: &Control, cancel: &Cancel) -> Result<(), Error> {
-    let stopped = || Error::new("InterruptedError", CANCELLED);
+    let stopped = || Error::other(CANCELLED);
     if cancel.is_cancelled() {
         return Err(stopped());
     }
@@ -231,7 +231,7 @@ async fn retry_extras(op: &Op, control: &Control, cancel: &Cancel, unload: &Canc
     }
     match ensure_helper(op, control, cancel).await {
         Ok(()) => {
-            op.transition("helper_ready", "True")
+            op.transition("helper_ready", "verified")
                 .with(Key::Outcome, "verified")
                 .log();
             ok(None)
@@ -260,7 +260,7 @@ async fn retry_extras(op: &Op, control: &Control, cancel: &Cancel, unload: &Canc
 
 fn helper_failed(op: &Op, control: &Control, error: &Error) {
     control.inner().helper_error = shown(error);
-    op.transition("helper_ready", "False")
+    op.transition("helper_ready", "deferred")
         .warning()
         .error(error)
         .with(Key::Outcome, "deferred")

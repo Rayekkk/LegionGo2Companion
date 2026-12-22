@@ -64,10 +64,7 @@ pub fn read_text(path: &Path, limit: u64) -> Result<String, Error> {
     }
     match String::from_utf8(data) {
         Ok(text) if text.is_ascii() => Ok(text.trim().to_owned()),
-        _ => Err(Error::new(
-            "UnicodeDecodeError",
-            format!("{} is not ASCII.", subject()),
-        )),
+        _ => Err(Error::other(format!("{} is not ASCII.", subject()))),
     }
 }
 
@@ -88,6 +85,7 @@ mod tests {
             assert!(error.message().contains("oversized"), "{limit}: {error}");
         }
         root.write("attribute", "83N0\u{e9}\n");
-        assert_eq!(read(512).unwrap_err().name(), "UnicodeDecodeError");
+        let error = read(512).unwrap_err();
+        assert!(error.message().ends_with("is not ASCII."), "{error}");
     }
 }

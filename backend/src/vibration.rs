@@ -289,10 +289,9 @@ pub(crate) fn go_s_frame(setting: &str, value: i64) -> Result<[u8; GO_S_FRAME_SI
         "strength" if (0..=3).contains(&value) => 0x01u8,
         "touchpad" if (0..=1).contains(&value) => 0x03u8,
         _ => {
-            return Err(Error::new(
-                "ValueError",
-                format!("Not a Go S vibration frame: {setting}={value}"),
-            ));
+            return Err(Error::other(format!(
+                "Not a Go S vibration frame: {setting}={value}"
+            )));
         }
     };
     let mut frame = [0u8; GO_S_FRAME_SIZE];
@@ -1521,7 +1520,10 @@ async fn run_reapply(op: &Op, worker: &Worker) -> Result<Value, Error> {
         let state = json!({"settings": values.to_json()});
         if applied || Instant::now() >= deadline {
             let ev = op
-                .transition("profile_apply", if applied { "True" } else { "False" })
+                .transition(
+                    "profile_apply",
+                    if applied { "confirmed" } else { "deferred" },
+                )
                 .with(Key::Stage, "resume")
                 .with(Key::Outcome, if applied { "confirmed" } else { "deferred" })
                 .baseline();
@@ -1595,7 +1597,10 @@ async fn drift_loop(op: Op, worker: Worker) -> Result<(), Error> {
             }
         };
         let ev = op
-            .transition("profile_apply", if applied { "True" } else { "False" })
+            .transition(
+                "profile_apply",
+                if applied { "confirmed" } else { "deferred" },
+            )
             .with(Key::Stage, "periodic")
             .with(Key::Outcome, if applied { "confirmed" } else { "deferred" })
             .baseline();
@@ -1762,7 +1767,10 @@ async fn device_added(
         .blocking(move |op| w.apply_active(op, Some(&sys_path)))
         .await?;
     let ev = op
-        .transition("profile_apply", if applied { "True" } else { "False" })
+        .transition(
+            "profile_apply",
+            if applied { "confirmed" } else { "deferred" },
+        )
         .with(Key::Source, action)
         .with(Key::Outcome, if applied { "confirmed" } else { "deferred" })
         .baseline();
@@ -1828,7 +1836,10 @@ impl Module for Vibration {
                 }
             };
             let ev = op
-                .transition("profile_apply", if confirmed { "True" } else { "False" })
+                .transition(
+                    "profile_apply",
+                    if confirmed { "confirmed" } else { "deferred" },
+                )
                 .with(Key::Stage, "startup")
                 .with(
                     Key::Outcome,

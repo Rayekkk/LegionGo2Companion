@@ -1241,7 +1241,7 @@ impl Control {
     pub(crate) fn use_helper(&self, cancel: &Cancel) -> Result<(), Error> {
         let _changes = self.changes();
         if cancel.is_cancelled() {
-            return Err(Error::new("InterruptedError", CANCELLED));
+            return Err(Error::other(CANCELLED));
         }
         let mut inner = self.inner();
         inner.limits.helper = true;

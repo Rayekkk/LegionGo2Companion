@@ -30,7 +30,6 @@ const ALLOWED_MODES: [&str; 3] = ["Standard", "Fast", "Long_Life"];
 const MODE_CONFLICT: &str = "The firmware reports fast charging and battery protection as both on, \
 so the charging mode cannot be read.";
 const EINVAL: i32 = 22;
-const ENOENT: i32 = 2;
 
 fn battery_err(message: impl Into<String>) -> Error {
     Error::new("BatteryError", message).into_refusal()
@@ -290,7 +289,7 @@ fn optional_attr(
 ) -> Result<Option<String>, Error> {
     match sysfs.read_attr(env, op, path) {
         Ok(val) => Ok(Some(val)),
-        Err(err) if err.errno() == Some(ENOENT) => Ok(None),
+        Err(err) if err.errno() == Some(dk::ENOENT) => Ok(None),
         Err(err) => Err(err),
     }
 }
@@ -924,7 +923,7 @@ impl Worker {
             let mut state = self.load(&op.env)?;
             if !state.managed {
                 self.lock().error.clear();
-                op.transition("managed_profile", "True")
+                op.transition("managed_profile", "unmanaged")
                     .with(Key::Outcome, "unmanaged")
                     .baseline()
                     .log();
@@ -945,7 +944,7 @@ impl Worker {
                 self.transact(op, &device, Some(&target), &state)?;
             }
             self.lock().error.clear();
-            op.transition("managed_profile", "True")
+            op.transition("managed_profile", "confirmed")
                 .with(Key::Outcome, "confirmed")
                 .baseline()
                 .log();
@@ -956,7 +955,7 @@ impl Worker {
             Err(exc) if exc.name() == STOPPED => Err(exc),
             Err(exc) => {
                 let message = shown(&exc);
-                op.transition("managed_profile", "False")
+                op.transition("managed_profile", "deferred")
                     .warning()
                     .error(&exc)
                     .with(Key::Outcome, "deferred")

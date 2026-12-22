@@ -227,27 +227,21 @@ pub(crate) fn quoted(text: &str) -> String {
     out
 }
 
-/// Whether an error's class is this plugin's (or DeckyKit's) own, so its text was written there.
+/// The name of `dk::panicked`: its text only points to the log.
+pub const PANIC: &str = "PanicException";
+
+/// Whether an error's text may be in the log: written in this plugin or DeckyKit, not the system's and not what may
+/// quote a value.
 fn ours(error: &Error) -> bool {
-    const FOREIGN: [&str; 14] = [
-        "AttributeError",
+    const FOREIGN: [&str; 5] = [
         dk::args::BAD_ARGUMENTS,
-        "EOFError",
-        "Exception",
-        "IndexError",
-        "KeyError",
-        "MemoryError",
+        dk::INVALID,
         "NotConfirmed", // an answer's text, which can quote nmcli and so name a network
-        "OSError",
-        "OverflowError",
-        "PanicException",
-        "RuntimeError",
-        "TypeError",
-        "ValueError",
+        PANIC,
+        "RuntimeError", // Error::refusal: a text for the panel
     ];
     let name = error.name();
-    name == dk::fs::UNSAFE_PATH
-        || !(error.is_os() || FOREIGN.contains(&name) || name.starts_with("Unicode"))
+    name == dk::fs::UNSAFE_PATH || !(error.is_os() || FOREIGN.contains(&name))
 }
 
 fn name(value: &str) -> &str {
@@ -587,7 +581,9 @@ impl Event {
     /// The error that caused it.
     pub fn error(mut self, error: &Error) -> Self {
         let mut details = Map::new();
-        details.insert("type".into(), json!(error.name()));
+        if !error.name().is_empty() {
+            details.insert("type".into(), json!(error.name()));
+        }
         if let Some(errno) = error.errno() {
             details.insert("errno".into(), json!(errno));
         }

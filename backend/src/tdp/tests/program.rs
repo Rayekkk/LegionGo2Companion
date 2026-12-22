@@ -41,7 +41,7 @@ fn ryzenadj_gets_its_arguments_and_its_answer_comes_back_whole() {
         Duration::from_secs(20),
         &|| false,
     );
-    assert_eq!(missing.unwrap_err().name(), "FileNotFoundError");
+    assert_eq!(missing.unwrap_err().errno(), Some(dk::ENOENT));
 }
 
 #[test]
