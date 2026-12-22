@@ -336,6 +336,19 @@ run(async()=>{
   ];
   for(const [change,[headline,detail],startingFor] of cases){const r=status(change,startingFor);assert.deepEqual([r.headline,r.detail||undefined],[headline,detail],headline);}
   assert.equal(late.exports.fanSummary(undefined),'APU — · — RPM · Reading fan…');
+  // A fault turned the fan off by itself: that changed no curve, so the drafts of all scopes stay saveable.
+  const crashed=harness({...initial,settings:{...initial.settings,enabled:true}});crashed.render();await flush();let ct=crashed.render();
+  find(ct,n=>n.type===crashed.exports.CurveGraph).props.edit(0,51,0);ct=crashed.render();
+  label(ct,'Curve').props.onChange({data:'silent'});ct=crashed.render();
+  find(ct,n=>n.type===crashed.exports.CurveGraph).props.edit(0,52,0);ct=crashed.render();
+  crashed.foreign(s=>{s.settings.enabled=false;s.settings.revision++;s.error='Fan watchdog stopped.';});
+  crashed.poll();await flush();ct=crashed.render();
+  assert.equal(label(ct,'Enable fan control').props.checked,false);
+  button(ct,'Assign curve to Silent').props.onClick();await flush();ct=crashed.render();
+  assert.equal(crashed.getState().settings.presets.silent?.[0][0],52,'A draft is saved after a fault');
+  label(ct,'Curve').props.onChange({data:'global'});ct=crashed.render();
+  button(ct,'Save global curve').props.onClick();await flush();ct=crashed.render();
+  assert.equal(crashed.getState().settings.global_curve[0][0],51);crashed.unmount();
   // Own ON/OFF bumps the revision without CAS; unsaved drafts (current and other scopes) must stay saveable.
   const on=json(initial);on.settings.enabled=true;on.telemetry={active:true,automatic:false};
   const own=harness(on);own.render();await flush();let ot=own.render();

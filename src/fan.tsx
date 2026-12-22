@@ -173,12 +173,21 @@ export const FanPage: FC<{viewVisible?: boolean; isViewVisible?: () => boolean; 
   const [readingNow, setReadingNow] = useState(Date.now());
   const dirtyRef = useRef(false), mounted = useRef(false), baseRevision = useRef(0);
   const mutationEpoch = useRef(0), busyRef = useRef(false), acceptedRevision = useRef(-1);
-  const scopeRef = useRef(scope);
+  const scopeRef = useRef(scope), statusRef = useRef<FanState | null>(null);
   scopeRef.current = scope; dirtyRef.current = dirty;
+  const curvesOf = (state: FanState) => JSON.stringify([state.settings.global_curve,state.settings.presets]);
   const accept = (next: FanState) => {
     if (!mounted.current) return;
     if (next.settings.revision < acceptedRevision.current) return;
     acceptedRevision.current = next.settings.revision;
+    // A change that touched no curve (a switch here, a fault that turned the fan off) leaves the drafts saveable.
+    const before = statusRef.current;
+    if (before && curvesOf(before) === curvesOf(next)) {
+      if (baseRevision.current === before.settings.revision) baseRevision.current = next.settings.revision;
+      for (const entry of Object.values(drafts.current))
+        if (entry.revision === before.settings.revision) entry.revision = next.settings.revision;
+    }
+    statusRef.current = next;
     setReadError("");
     setStatus(next);
     if (!next.settings.assign_tdp_presets && scopeRef.current !== "global") {
@@ -277,27 +286,9 @@ export const FanPage: FC<{viewVisible?: boolean; isViewVisible?: () => boolean; 
     notify(`${title(name)} loaded. Save to use it.`);
   };
   const displayedStep = speedEditStep(rpmStep,status);
-  // Drafts based on `expected` stay saveable after this UI's own settings-only change.
-  const rebase = (expected: number, revision: number) => {
-    if(baseRevision.current===expected)baseRevision.current=revision;
-    for(const entry of Object.values(drafts.current))if(entry.revision===expected)entry.revision=revision;
-  };
-  const switchUnit = (percent: boolean) => {
-    const expected=status.settings.revision;
-    void mutate(async()=>{const next=await saveUnit(percent ? "percent" : "rpm",expected);rebase(expected,next.settings.revision);return next;},"unit");
-  };
-  const switchAssignments = (enabled: boolean) => {
-    const expected=status.settings.revision;
-    void mutate(async()=>{const next=await saveAssignments(enabled,expected);rebase(expected,next.settings.revision);return next;},"assign");
-  };
-  const curvesOf = (state: FanState) => JSON.stringify([state.settings.global_curve,state.settings.presets]);
-  const toggle = (enabled: boolean, takeOver = false) => {
-    const expected=status.settings.revision, curves=curvesOf(status);
-    void mutate(async()=>{const next=await setEnabled(enabled,takeOver);
-      // fan_set_enabled has no expected revision: rebase only when its own +1 is the sole change.
-      if(next.settings.revision===expected+1 && curvesOf(next)===curves)rebase(expected,next.settings.revision);
-      return next;},"enabled");
-  };
+  const switchUnit = (percent: boolean) => void mutate(() => saveUnit(percent ? "percent" : "rpm", status.settings.revision), "unit");
+  const switchAssignments = (enabled: boolean) => void mutate(() => saveAssignments(enabled, status.settings.revision), "assign");
+  const toggle = (enabled: boolean, takeOver = false) => void mutate(() => setEnabled(enabled, takeOver), "enabled");
   const openFull = () => {
     if (busyRef.current || fullscreen) return;
     drafts.current[scope]={curve:clone(draft),dirty:dirtyRef.current,revision:baseRevision.current};
