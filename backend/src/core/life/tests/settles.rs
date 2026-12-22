@@ -87,7 +87,7 @@ fn a_module_turned_off_as_its_start_ends_is_given_back() {
     run(async {
         let cases = [
             (Name::Rgb, "resume"),
-            (Name::Fan, "fan_set_enabled"), // the firmware has it before the choice is saved
+            (Name::Fan, "fan_give_back"), // the firmware has it before the choice is saved
         ];
         for (name, slow) in cases {
             // the second is longer than a start may hold back the next module
@@ -529,7 +529,7 @@ fn turned_on_again_while_off_is_being_saved_it_is_on() {
     run(async {
         let fakes = comes(Name::Fan, |fakes| {
             takes(fakes, Name::Fan, "start", 5);
-            takes(fakes, Name::Fan, "fan_set_enabled", 5);
+            takes(fakes, Name::Fan, "fan_give_back", 5);
         })
         .await;
         seconds(4).await;

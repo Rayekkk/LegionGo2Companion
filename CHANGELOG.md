@@ -16,6 +16,10 @@ All notable changes to Legion Go 2 Companion, newest first.
 - The backend is a native program instead of Python. The functions, settings and the panel stay as they were.
 - The message of an unexpected error no longer names an internal error type.
 
+**Fan Control**
+- Turned off and on again in **Manage modules**, it resumes your curve if it was on. After an error turned it off, it stays
+  off.
+
 **Device report**
 - An internal error of the plugin is listed with its place in the code.
 

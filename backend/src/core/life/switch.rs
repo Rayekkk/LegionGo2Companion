@@ -529,12 +529,8 @@ impl Core {
             return Ok(());
         }
         let op = self.op(name, Kind::Cleanup);
-        let off = vec![json!(false), json!(false)];
-        let answer = self
-            .slot(name)
-            .module
-            .call(op, "fan_set_enabled", off)
-            .await?;
+        let module = &self.slot(name).module;
+        let answer = module.call(op, crate::fan::GIVE_BACK, vec![]).await?;
         match answer.get("ok") == Some(&json!(false)) {
             true => crate::core::require_ok(&answer),
             false => Ok(()),

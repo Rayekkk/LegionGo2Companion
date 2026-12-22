@@ -146,7 +146,7 @@ fn a_module_turned_off_just_before_its_turn_does_not_start() {
         let cases = [
             (Name::Rgb, "resume"),
             (Name::Remap, "resume"), // shares its queue with the controller module
-            (Name::Fan, "fan_set_enabled"),
+            (Name::Fan, "fan_give_back"),
         ];
         for (name, slow) in cases {
             // the second is longer than a start may hold back the next module

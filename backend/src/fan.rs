@@ -69,6 +69,9 @@ fn no_console(_args: &[String]) -> i32 {
     1
 }
 
+/// The call with which the core gives the fan back before it saves that the module is off; no RPC.
+pub(crate) const GIVE_BACK: &str = "fan_give_back";
+
 /// The fan as the plugin sees it; a test brings its own. Everything blocks.
 trait Hardware: Send + Sync {
     /// CLOCK_MONOTONIC, which the guardian's times are in.
@@ -895,6 +898,26 @@ impl Control {
             self.may_enable(op, take_over).await?;
         }
         let wanted = self.revised(|settings| settings.enabled = enabled);
+        self.change(op, wanted, true).await
+    }
+
+    /// The module is being turned off: a fan that is on goes off, but the saved choice stays, for when the module is on
+    /// again. The panel ignores a state older than one it has seen, so the revision stays too.
+    async fn give_back(self: &Rc<Self>, op: &Op) -> Result<(), Error> {
+        let _changing = self.changing.lock().await;
+        self.ensure_loaded(op).await;
+        if !self.enabled() {
+            // off by the user or an error, and maybe not saved then
+            return self.change(op, self.revised(|_| {}), true).await;
+        }
+        let mut wanted = self.now.borrow().settings.clone();
+        wanted.enabled = false;
+        self.change(op, wanted, false).await
+    }
+
+    /// The caller holds `changing`. Only turning off can go without `save`.
+    async fn change(self: &Rc<Self>, op: &Op, wanted: Settings, save: bool) -> Result<(), Error> {
+        let enabled = wanted.enabled;
         let unproven = self.unproven_off();
         if !enabled {
             // already now, so that the monitor starts nothing again even when the disk is full
@@ -908,7 +931,7 @@ impl Control {
         }
         let switched = match enabled {
             true => self.turn_on(op, wanted).await,
-            false => self.turn_off(op, wanted).await,
+            false => self.turn_off(op, wanted, save).await,
         };
         let Err(error) = switched else {
             if !enabled && unproven && !self.closing.get() {
@@ -1013,7 +1036,7 @@ impl Control {
         Ok(())
     }
 
-    async fn turn_off(&self, op: &Op, wanted: Settings) -> Result<(), Error> {
+    async fn turn_off(&self, op: &Op, wanted: Settings, save: bool) -> Result<(), Error> {
         let readable = !self.now.borrow().unreadable;
         if let Some(client) = self.client() {
             let curve = wanted.global;
@@ -1040,7 +1063,7 @@ impl Control {
                 self.set_error(note.unwrap_or(reason));
             }
         }
-        if readable {
+        if save && readable {
             self.persist(op, wanted).await?;
         }
         // nothing owns the EC, reads sensors or waits while the fan is off
@@ -1152,6 +1175,7 @@ impl Control {
                 };
                 self.set_enabled(op, enabled, take_over).await?;
             }
+            GIVE_BACK => self.give_back(op).await?,
             "fan_save_unit" => self.save_unit(op, arg(0), arg(1)).await?,
             "fan_save_curve" => self.save_curve(op, arg(0), arg(1), arg(2)).await?,
             "fan_save_assignment_mode" => self.save_assignment(op, arg(0), arg(1)).await?,
@@ -1223,14 +1247,11 @@ impl Module for Fan {
         Box::pin(async move { self.0.release_now(&op, "uninstall").await })
     }
 
-    /// Turned on again, the module never starts the fan by itself.
+    /// The saved choice stays: turned on again, the module goes on as after a start of the console.
     fn withdraw(&self, op: Op) -> Fut<'_, ()> {
         Box::pin(async move {
             self.0.unload(&op).await?;
-            self.0.load(&op).await;
-            let unproven = self.0.unproven_off();
-            self.0.set_enabled(&op, false, false).await?;
-            match unproven {
+            match self.0.unproven_off() {
                 true => self.0.release_now(&op, "module_off").await,
                 false => Ok(()),
             }

@@ -56,7 +56,7 @@ while lighting control stays active to keep them off after wake.
 | Module | When turned off |
 |---|---|
 | TDP | Restores the platform profile, CPU Boost and EPP found before Companion first changed them; without them, Balanced, Boost on and `balance_performance` |
-| Fan Control | Returns the fan to firmware automatic. Curves, assignments and units are kept; turning the module on again does not start the curve |
+| Fan Control | Returns the fan to firmware automatic. Curves, assignments and units are kept; turned on again, the module resumes Fan Control if it was on, but not after an error turned it off |
 | Vibration | Restores the vibration settings found before Companion first changed them, otherwise the driver defaults; on the Legion Go S the values Companion set stay, as they cannot be read |
 | Lighting, Button mapping, Gyro & touchpad, Battery | Restores the previous state for controls Companion still manages |
 | Wi-Fi | Restores the configuration Companion changed; Wi-Fi may briefly reconnect |

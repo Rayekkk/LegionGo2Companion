@@ -16,6 +16,7 @@ use crate::core::testing::{Scratch, env, op, run};
 use crate::core::work::{Kind, Stop};
 use crate::core::{Device, Env, Module, Name, Op};
 use crate::diag::{Diag, PANIC};
+use crate::fan::GIVE_BACK;
 use crate::fan::ec::{TIMED_OUT, fault, pause, retry};
 use crate::fan::policy::{BALANCED, Curve};
 
@@ -1200,23 +1201,100 @@ fn a_stop_without_a_proof_is_quick_and_changes_no_choice() {
     });
 }
 
+/// As the core does it: the fan goes back first, then the module ends.
+async fn module_off(test: &Test) {
+    test.call(GIVE_BACK, json!([])).await.unwrap();
+    test.unload().await;
+    test.fan.withdraw(test.op(Kind::Cleanup)).await.unwrap();
+}
+
 #[test]
-fn turned_off_in_the_list_of_modules_the_fan_stays_off_and_the_curves_stay() {
+fn a_module_turned_on_again_goes_on_with_the_fan_as_it_was() {
+    let starts = |did: Vec<String>| did.iter().filter(|what| *what == "start").count();
     run(async {
         let test = Test::running().await;
-        test.call("fan_save_curve", json!(["global", curve(1800), 0]))
-            .await
-            .unwrap();
+        let saved = test.call("fan_save_curve", json!(["global", curve(1800), 0]));
+        let before = saved.await.unwrap()["settings"].clone();
         test.did();
+        let given = test.call(GIVE_BACK, json!([])).await.unwrap();
+        assert_eq!(given["settings"]["enabled"], false);
+        // the panel would ignore an older one afterwards
+        assert_eq!(given["settings"]["revision"], before["revision"]);
+        assert_eq!(test.did()[..2], ["configure false 1800", "close"]);
+        test.wait(60.0).await;
+        assert_eq!(starts(test.did()), 0);
+        test.unload().await;
         test.fan.withdraw(test.op(Kind::Cleanup)).await.unwrap();
-        assert_eq!(test.did()[..2], ["withdraw", "close"]);
-        let saved = test.saved();
-        assert_eq!(saved["enabled"], false);
-        assert_eq!(saved["global_curve"], curve(1800));
-        let test = Test::over(test.scratch);
+        test.wait(60.0).await;
+        assert_eq!(starts(test.did()), 0);
+        assert_eq!(test.saved(), before);
+
+        test.start().await;
+        test.wait(1.5).await;
+        assert!(
+            test.did()
+                .ends_with(&["start".into(), "configure true 1800".into()])
+        );
+        assert_eq!(test.state().await["settings"], before);
+
+        // off by the user before that, it stays off
+        test.disable().await.unwrap();
+        module_off(&test).await;
+        test.did();
+        test.start().await;
+        test.wait(60.0).await;
+        assert_eq!(starts(test.did()), 0);
+        assert_eq!(test.saved()["enabled"], false);
+    });
+}
+
+#[test]
+fn a_module_turned_on_again_leaves_a_fan_whose_off_could_not_be_saved_at_first() {
+    run(async {
+        let test = Test::running().await;
+        test.fill_disk();
+        test.disable().await.unwrap_err();
+        let folder = test.env.settings.clone();
+        std::fs::remove_file(&folder).unwrap();
+        std::fs::rename(folder.with_extension("old"), &folder).unwrap();
+        assert_eq!(test.saved()["enabled"], true);
+        module_off(&test).await;
+        assert_eq!(test.saved()["enabled"], false);
+        test.did();
         test.start().await;
         test.wait(60.0).await;
         assert!(!test.did().contains(&"start".to_owned()));
+
+        // nor one that could not be given back
+        let test = Test::running().await;
+        {
+            let mut world = test.fake.world();
+            world.configures = [Err(fault(LOST))].into();
+            world.closes = [(); 9].map(|()| Err(fault(LOST))).into();
+            world.starts = [Err(retry("busy"))].into();
+        }
+        test.kill();
+        test.call(GIVE_BACK, json!([])).await.unwrap_err();
+        assert_eq!(test.saved()["enabled"], false);
+    });
+}
+
+#[test]
+fn a_module_turned_on_again_leaves_a_fan_that_an_error_turned_off() {
+    run(async {
+        let test = Test::running().await;
+        test.fake.world().ending = Some(
+            json!({"kind": "closed", "active": false, "automatic": true,
+                "error": "The sensor is gone.", "outcome": "fault", "reason": "The sensor is gone."}),
+        );
+        test.wait(2.0).await;
+        assert_eq!(test.saved()["enabled"], false);
+        module_off(&test).await;
+        test.did();
+        test.start().await;
+        test.wait(60.0).await;
+        assert!(!test.did().contains(&"start".to_owned()));
+        assert_eq!(test.saved()["enabled"], false);
     });
 }
 

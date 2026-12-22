@@ -539,7 +539,7 @@ mod switching {
             fakes.did();
             // the fan goes back to the firmware all the same
             fakes.switch("fan", false).await.unwrap_err();
-            assert_eq!(fakes.did(), ["fan.fan_set_enabled", "fan.resume"]);
+            assert_eq!(fakes.did(), ["fan.fan_give_back", "fan.resume"]);
         });
     }
 
@@ -593,7 +593,7 @@ mod switching {
             let began = Instant::now();
             fakes.switch("fan", false).await.unwrap();
             assert!(began.elapsed() < Duration::from_secs(1));
-            assert_eq!(fakes.did(), ["fan.fan_set_enabled", "fan.resume"]);
+            assert_eq!(fakes.did(), ["fan.fan_give_back", "fan.resume"]);
             assert_eq!(fakes.saved("fan")["pending"], true);
             seconds(60).await;
             assert_eq!(fakes.did(), ["fan.unload", "fan.withdraw"]);
