@@ -1316,12 +1316,16 @@ mod diagnostics {
     use super::*;
 
     async fn begin(rig: &Rig) -> Vec<Value> {
-        let test = rig
-            .call("controller_start_diagnostics", vec![])
-            .await
-            .unwrap();
-        assert_eq!(test["active"], true);
-        vec![test["token"].clone()]
+        let (token, active) = start(rig).await;
+        assert!(active);
+        token
+    }
+
+    /// The token, and whether the test still runs: one whose pad is gone at once may be over before the answer.
+    async fn start(rig: &Rig) -> (Vec<Value>, bool) {
+        let test = rig.call("controller_start_diagnostics", vec![]).await;
+        let test = test.unwrap();
+        (vec![test["token"].clone()], test["active"] == true)
     }
 
     /// The test reads in a thread of its own.
@@ -1403,7 +1407,7 @@ mod diagnostics {
             packet[..3].copy_from_slice(&[0x04, 0x3c, 0x74]);
             (packet[5], packet[7]) = (40, 41);
             rig.state().packets = [Ok(packet), Err(ctl_err("gone"))].into();
-            begin(&rig).await;
+            start(&rig).await;
             finished(&rig);
             let levels = || rig.call("battery_get_controller_levels", vec![]);
             let read = levels().await.unwrap();
@@ -1449,7 +1453,7 @@ mod diagnostics {
             good[..3].copy_from_slice(&[0x04, 0x3c, 0x74]);
             let gone = ctl_err("The controller disconnected.");
             rig.state().packets = [Ok(good), Ok(vec![1, 2]), Err(gone)].into();
-            let token = begin(&rig).await;
+            let (token, _) = start(&rig).await;
             finished(&rig);
             let test = rig.call("controller_get_diagnostics", token).await.unwrap();
             assert_eq!(test["reason"], "unavailable");
