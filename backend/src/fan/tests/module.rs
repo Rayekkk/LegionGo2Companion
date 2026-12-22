@@ -785,6 +785,32 @@ fn an_unproven_release_is_done_again_and_then_off() {
     });
 }
 
+/// The backup needed longer than the plugin waits, and its receipt came before the next question: nothing is owed any
+/// more, whoever has the fan by then.
+#[test]
+fn a_late_proof_ends_what_is_owed() {
+    run(async {
+        for off in [true, false] {
+            let test = Test::running().await;
+            test.fake.world().seen = seen("foreign_owner", true, "Another app");
+            test.kill();
+            test.fake.world().starts = [Err(retry("busy"))].into();
+            test.wait(1.5).await;
+            let text = format!("{LOST} Leftover fan override release failed: busy");
+            assert_eq!(test.state().await["error"], text);
+            test.did();
+            if off {
+                test.disable().await.unwrap();
+                assert_eq!(test.did()[0], "close");
+            }
+            test.unload().await;
+            test.did();
+            test.fan.uninstall(test.op(Kind::Cleanup)).await.unwrap();
+            assert_eq!(test.did(), ["look"]);
+        }
+    });
+}
+
 /// 2.5.0 asked the dead session for its proof before every start, so Enable failed until the plugin was restarted.
 #[test]
 fn a_dead_session_without_a_proof_never_blocks_the_next_one() {

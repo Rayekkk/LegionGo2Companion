@@ -444,10 +444,7 @@ impl Control {
     /// killed) the override may still be set, also over a warm reboot: a session that only releases frees it. `Some`:
     /// it had to, with the note about it.
     async fn close_client(&self, op: &Op) -> Result<Option<String>, Error> {
-        let Some(client) = self.client() else {
-            return Ok(None);
-        };
-        let Err(error) = op.blocking(move |_| client.close()).await else {
+        let Err(error) = self.prove(op, |client| client.close()).await else {
             return Ok(None);
         };
         if self.closing.get() {
@@ -544,9 +541,7 @@ impl Control {
 
     async fn start_session(&self, op: &Op) -> Result<(), Error> {
         self.check_open()?;
-        if let Some(client) = self.client() {
-            op.blocking(move |_| client.close()).await?;
-        }
+        self.prove(op, |client| client.close()).await?;
         self.check_open()?;
         self.owes(op).await;
         let client = self.hardware.watchdog();
@@ -590,10 +585,25 @@ impl Control {
     async fn shutdown(&self, op: &Op) -> Result<(), Error> {
         self.stop_monitor().await;
         self.forget_applied();
-        match self.client() {
-            Some(client) => op.blocking(move |_| client.close()).await,
-            None => Ok(()),
+        self.prove(op, |client| client.close()).await
+    }
+
+    /// End the session, if there is one, with `end`. A proof that comes only now, from a backup that needed longer
+    /// than the last question waited, ends what is owed too.
+    async fn prove(
+        &self,
+        op: &Op,
+        end: impl FnOnce(&dyn Watchdog) -> Result<(), Error> + Send + 'static,
+    ) -> Result<(), Error> {
+        let Some(client) = self.client() else {
+            return Ok(());
+        };
+        let (known, asked) = (gave_back(&*client), client.clone());
+        let ended = op.blocking(move |_| end(&*asked)).await;
+        if !known && gave_back(&*client) {
+            self.owed.set(false);
         }
+        ended
     }
 
     async fn begin(self: &Rc<Self>, op: &Op) {
@@ -754,10 +764,7 @@ impl Control {
         self.withdraw_lease();
         self.stop_monitor().await;
         let _changing = self.changing.lock().await;
-        match self.client() {
-            Some(client) => op.blocking(move |_| client.close()).await,
-            None => Ok(()),
-        }
+        self.prove(op, |client| client.close()).await
     }
 
     /// The guardian releases the fan when the connection ends, whatever else the plugin still waits for.
@@ -967,8 +974,8 @@ impl Control {
     async fn turn_off(&self, op: &Op, wanted: Settings) -> Result<(), Error> {
         let readable = !self.now.borrow().unreadable;
         if let Some(client) = self.client() {
-            let (asked, curve) = (client.clone(), wanted.global);
-            let released = op.blocking(move |_| match asked.connected() {
+            let curve = wanted.global;
+            let released = self.prove(op, move |asked| match asked.connected() {
                 true => asked.configure(false, &curve),
                 false if asked.snapshot().get("automatic") == Some(&json!(true)) => Ok(()),
                 false => asked.close(),
