@@ -8,6 +8,16 @@ git archive 2.5.0 | tar -x -C /tmp/companion-2.5.0
 python3.14 tests/vectors.py /tmp/companion-2.5.0
 ```
 
+Two builds of the Rust backend are compared by DeckyKit-RS's `tools/compare` on the cases of `tests/diff/fixtures.py`
+(WSL, Python 3.14). It writes stand-in consoles (`/sys`, `/run`, `/var/lib` and the programs the backend runs) and 26 cases
+into `tests/diff/fixture/`: every read, every setting that needs no hardware to answer, refusals, damaged and old settings
+files, an unload and an uninstall on Go 2, Go 1, Go S and another machine. They do not cover a running fan session, a Wi-Fi
+change, a firmware install, gyro and the EDID, which the unit tests do.
+
+```sh
+python3.14 tests/diff/fixtures.py
+```
+
 Errors of 2.5.0 that are fixed, each with the test that fails on its behaviour:
 
 | What 2.5.0 did | Now | Test |

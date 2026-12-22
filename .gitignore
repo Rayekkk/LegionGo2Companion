@@ -17,6 +17,9 @@ htmlcov/
 .venv/
 venv/
 
+# Stand-in /sys trees and cases built by tests/diff/fixtures.py
+/tests/diff/fixture/
+
 # Local configuration, credentials and runtime data
 .env
 .env.*
