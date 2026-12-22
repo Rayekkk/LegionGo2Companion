@@ -688,7 +688,6 @@ impl Recovery {
         }
         self.restarts.push(now);
         RESTARTS_REQUESTED.fetch_add(1, Ordering::Relaxed);
-        self.verify = true;
         let mut ev = diag
             .event("inputplumber", "restart_for_lost_controller")
             .warning()
@@ -700,7 +699,10 @@ impl Recovery {
         ev.log();
         let ops = self.ops.clone();
         match dk::blocking(move || ops.restart_service()).await {
-            Ok(0) => {}
+            Ok(0) => {
+                self.verify = true;
+                return CheckOutcome::Restarted;
+            }
             Ok(code) => diag
                 .event("inputplumber", "restart_failed")
                 .warning()
@@ -712,7 +714,7 @@ impl Recovery {
                 .error(&exc)
                 .log(),
         }
-        CheckOutcome::Restarted
+        CheckOutcome::Spaced(now + RESTART_SPACING) // nothing was restarted
     }
 }
 

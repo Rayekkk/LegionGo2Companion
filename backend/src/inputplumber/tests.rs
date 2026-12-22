@@ -60,6 +60,8 @@ struct FakeOps {
     busy: AtomicBool,
     /// Whether a restart brings the controller back.
     cures: AtomicBool,
+    /// Whether systemd refuses the restart.
+    fails: AtomicBool,
     checks: Mutex<Vec<Instant>>,
     restarts: Mutex<Vec<Instant>>,
     udevadm: Mutex<Vec<(Instant, String)>>,
@@ -82,6 +84,9 @@ impl RecoveryOps for FakeOps {
 
     fn restart_service(&self) -> Result<i32, Error> {
         self.restarts.lock().unwrap().push(Instant::now());
+        if self.fails.load(Ordering::SeqCst) {
+            return Ok(1);
+        }
         if self.cures.load(Ordering::SeqCst) {
             self.lost.store(false, Ordering::SeqCst);
         }
@@ -313,6 +318,28 @@ mod the_watch {
                 tokio::time::sleep(Duration::from_secs(600)).await;
                 assert!(w.restarts().is_empty());
             }
+        });
+    }
+
+    /// A command that failed says nothing about whether a restart helps.
+    #[test]
+    fn tries_again_after_ten_minutes_when_the_restart_itself_failed() {
+        run(async {
+            let w = Watched::new(true);
+            w.ops.fails.store(true, Ordering::SeqCst);
+            w.ops.cures.store(true, Ordering::SeqCst);
+            w.until(300).await;
+            assert_eq!(w.restarts(), [17]);
+            assert!(!w.logged("restart_did_not_recover_controller"));
+            w.ops.fails.store(false, Ordering::SeqCst);
+            w.until(3600).await;
+            assert_eq!(w.restarts(), [17, 622]);
+            assert!(w.logged("controller_recovered_after_restart"));
+
+            let w = Watched::new(true);
+            w.ops.fails.store(true, Ordering::SeqCst);
+            w.until(3 * 3600).await;
+            assert_eq!(w.restarts(), [17, 622, 1227], "three in all");
         });
     }
 
