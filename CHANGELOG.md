@@ -4,6 +4,11 @@ All notable changes to Legion Go 2 Companion, newest first.
 
 ## [3.0.0] - 2026-12-15
 
+### ✨ Added
+
+- **Updates:** a choice of the update channel in **About**. **Stable** offers finished releases only, as before; **Beta** also
+  offers test versions before a release.
+
 ### 🔧 Changed
 
 - **Plugin:** the license is GPL-3.0-or-later with additional terms instead of BSD 3-Clause; older versions keep theirs.

@@ -1631,7 +1631,9 @@ mod admission {
         run(async {
             let fakes = started().await;
             // refused before anything is asked of the network
-            let refused = fakes.call("updates_download", vec![json!("x")]).await;
+            let refused = fakes
+                .call("updates_download", vec![json!("x"), json!("stable")])
+                .await;
             let text = "The version must be a stable X.Y.Z number.";
             assert_eq!(refused.unwrap_err(), text);
         });

@@ -5,8 +5,9 @@
 
 use std::path::Path;
 
+use dk::args::Args;
 use dk::rpc::{fail, ok};
-use dk::update::Config;
+use dk::update::{Channel, Config};
 use dk::{Error, Map, Value};
 
 use crate::core::{Env, not_implemented};
@@ -41,21 +42,20 @@ impl Updates {
         }
     }
 
-    /// `updates_check` and `updates_download(expected_version)`.
+    /// `updates_check(channel)` and `updates_download(expected_version, channel)`.
     pub async fn call(&self, rpc: &str, args: &[Value]) -> Result<Value, Error> {
         match rpc {
-            "updates_check" => Ok(answer(self.updater.check(true).await)),
+            "updates_check" => {
+                let (channel,): (Channel,) = Args::read(args.to_vec())?;
+                Ok(answer(self.updater.check_in(channel, true).await))
+            }
             "updates_download" if !self.home => Ok(fail(
                 "The desktop user is unavailable; the file cannot be saved safely.",
                 None,
             )),
             "updates_download" => {
-                let version = args
-                    .first()
-                    .and_then(|value| value.as_str())
-                    .unwrap_or_default()
-                    .to_owned();
-                Ok(answer(self.updater.download(&version).await))
+                let (version, channel): (String, Channel) = Args::read(args.to_vec())?;
+                Ok(answer(self.updater.download_from(channel, &version).await))
             }
             _ => Err(not_implemented(rpc)),
         }
@@ -134,7 +134,8 @@ mod tests {
             let mut env = env(&Scratch::new());
             env.account = None;
             let updates = Updates::new(&env);
-            let answer = updates.call("updates_download", &[json!("3.0.1")]).await;
+            let args = [json!("3.0.1"), json!("stable")];
+            let answer = updates.call("updates_download", &args).await;
             assert_eq!(
                 answer.unwrap()["error"],
                 "The desktop user is unavailable; the file cannot be saved safely."
@@ -149,10 +150,15 @@ mod tests {
             let updates = Updates::new(&env(&Scratch::new()));
             updates.close().await;
             let stopping = json!({"ok": false, "error": dk::update::CANCELLED});
-            let check = updates.call("updates_check", &[]).await;
-            assert_eq!(check.unwrap(), stopping);
-            let download = updates.call("updates_download", &[json!("3.0.1")]).await;
-            assert_eq!(download.unwrap(), stopping);
+            for channel in ["stable", "beta"] {
+                let check = updates.call("updates_check", &[json!(channel)]).await;
+                assert_eq!(check.unwrap(), stopping);
+                let args = [json!("3.0.1"), json!(channel)];
+                let download = updates.call("updates_download", &args).await;
+                assert_eq!(download.unwrap(), stopping);
+            }
+            let unknown = updates.call("updates_check", &[json!("nightly")]).await;
+            assert_eq!(unknown.unwrap_err().name(), dk::args::BAD_ARGUMENTS);
         });
     }
 

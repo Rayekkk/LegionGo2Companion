@@ -22,7 +22,7 @@ import { RemapPage, remapSummary } from "./remap";
 import { BatteryPage, batterySummary } from "./battery";
 import { ControllerPage, controllerSummary } from "./controller";
 import { DeviceReportSection } from "./report";
-import { AboutPage, UpdateController, type UpdateCheck, type UpdateDownload, UpdateBanner } from "@rayek/deckykit/frontend/about";
+import { AboutPage, UpdateController, type UpdateChannel, type UpdateCheck, type UpdateDownload, UpdateBanner } from "@rayek/deckykit/frontend/about";
 import { FirmwarePanel } from "./firmware";
 import { errorText, rpc } from "./shared";
 import type { Result } from "@rayek/deckykit/frontend/result";
@@ -57,8 +57,8 @@ interface GuardStatus {
 const getVersion = rpc<[], GuardStatus>("get_version");
 // One updater per plugin load: a check or download keeps running while the QAM is closed or the page changes.
 type Fields<T> = Omit<T, "ok" | "error">;
-const checkUpdates = callable<[], Result<Fields<UpdateCheck>>>("updates_check");
-const downloadUpdate = callable<[string], Result<Fields<UpdateDownload>>>("updates_download");
+const checkUpdates = callable<[channel?: UpdateChannel], Result<Fields<UpdateCheck>>>("updates_check");
+const downloadUpdate = callable<[version: string, channel?: UpdateChannel], Result<Fields<UpdateDownload>>>("updates_download");
 let updates: UpdateController | null = null;
 let guardStatus: GuardStatus | null = null;
 const guardListeners = new Set<(status: GuardStatus) => void>();
@@ -352,7 +352,7 @@ const resetSession = (active: boolean) => {
 
 export default definePlugin(() => {
   updates?.dispose();
-  updates = new UpdateController({ check: checkUpdates, download: downloadUpdate }, "legiongo2companion");
+  updates = new UpdateController({ check: checkUpdates, download: downloadUpdate, channels: true }, "legiongo2companion");
   updates.watch();
   frontendActive = true;
   resetSession(true);

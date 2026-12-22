@@ -45,6 +45,9 @@ def main(argv):
     size = path.stat().st_size
     with zipfile.ZipFile(path) as archive:
         version = json.loads(archive.read("LegionGo2Companion/plugin.json"))["version"]
+    if "-pre." in version:  # they ask GitHub for the latest release, which never is a pre-release
+        print(f"SKIP {path.name}: earlier updaters never see a pre-release")
+        return 0
     failed = False
     for tag in TAGS:
         updater = legacy_updater(tag)

@@ -551,11 +551,15 @@ starts, and an open Desktop app restarts in the new version. An update from 2.3.
 removes Companion's old display script by itself (see [Display](#display)). The update from 2.2.x or older still loses the gyro source,
 battery protection, lighting control and Wi-Fi band policy once; set them again afterwards.
 
+**Update channel** chooses between **Stable** (finished releases, the default) and **Beta**, which also offers test
+versions such as `3.1.0-pre.1` before the release. Back on **Stable**, a test version stays installed until a newer
+finished release is out. The Desktop app checks finished releases only.
+
 <details>
 <summary><b>How updates are checked</b></summary>
 
 The plugin asks GitHub for a new release when Decky starts, then once a day, and shows a green
-banner and Decky's update badge when there is one. Only stable releases with a plugin ZIP are
+banner and Decky's update badge when there is one. Only releases with a plugin ZIP are
 offered. Companion verifies the ZIP's version, size, SHA-256 digest and contents before it
 offers the file; if checking or downloading fails, the page shows the reason and you can try
 again. A failed download never replaces an existing ZIP.
@@ -751,7 +755,7 @@ Conflict detection checks plugin folders and manifests, including renamed copies
 requests and stops workers when a conflict appears; a restart is required after removal. WiFi
 Optimizer and HueSync are not part of that check.
 
-The update downloader accepts stable release plugin ZIPs with a SHA-256 digest. It checks
+The update downloader accepts release plugin ZIPs with a SHA-256 digest, pre-releases only on the Beta channel. It checks
 version, size, digest and archive contents before completing the download. Source archives and
 development branches are not used as fallback downloads.
 

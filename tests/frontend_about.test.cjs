@@ -32,13 +32,21 @@ run(async () => {
   h.respond('updates_check', { ok: true, state: check() }); await settle();
   assert.ok(field(section(), 'Update available'));
   button(section(), 'Update to 0.6.3').props.onClick();
-  assert.deepEqual([...h.pending('updates_download').args], ['0.6.3'], 'the download names the version the button showed');
+  assert.deepEqual([...h.pending('updates_download').args], ['0.6.3', 'stable'], 'the download names the version the button showed');
   h.respond('updates_download', { ok: true, state: { version: '0.6.3', path: '/home/deck/Downloads/LegionGo2Companion-0.6.3.zip', sha256: 'ab', plugin: 'X' } }); await settle();
   assert.match(text(field(section(), '0.6.3 downloaded').props.description), /^Saved to ~\/Downloads\/LegionGo2Companion-0\.6\.3\.zip\./);
   button(section(), 'Check for updates').props.onClick();
   h.respond('updates_check', { ok: false, error: 'GitHub is unavailable.' }); await settle();
   assert.equal(text(field(section(), 'Could not complete').props.description), 'GitHub is unavailable.');
   assert.ok(field(section(), '0.6.3 downloaded'), 'a failed re-check keeps the saved ZIP on screen');
+
+  // The channel the user chooses goes with every call.
+  find(section(), n => n.type === 'DropdownItem' && n.props.label === 'Update channel').props.onChange({ data: 'beta' });
+  assert.deepEqual([...h.pending('updates_check').args], ['beta']);
+  h.respond('updates_check', { ok: true, state: check({ latest_version: '0.7.0-pre.1' }) }); await settle();
+  button(section(), 'Update to 0.7.0-pre.1').props.onClick();
+  assert.deepEqual([...h.pending('updates_download').args], ['0.7.0-pre.1', 'beta']);
+  h.respond('updates_download', { ok: false, error: 'GitHub is unavailable.' }); await settle();
 
   // A plugin unload ends its updater: an old About page starts nothing.
   const calls = h.calls.length;

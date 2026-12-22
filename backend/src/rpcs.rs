@@ -34,8 +34,13 @@ pub fn table(core: &Rc<Core>) -> Table {
     };
     table
         .rpc(&rpc, "modules_set_enabled", &["name", "enabled"], &[])
-        .rpc(&rpc, "updates_check", &[], &[])
-        .rpc(&rpc, "updates_download", &["expected_version"], &[])
+        .rpc(&rpc, "updates_check", &[], &[("channel", json!("stable"))])
+        .rpc(
+            &rpc,
+            "updates_download",
+            &["expected_version"],
+            &[("channel", json!("stable"))],
+        )
         .rpc(&rpc, "save_device_report", &[], &[])
         .rpc(&rpc, "firmware_get_status", &[], &[])
         .rpc(&rpc, "firmware_check", &[], &[])
