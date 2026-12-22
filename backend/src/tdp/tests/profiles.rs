@@ -256,6 +256,41 @@ fn a_profile_turned_off_is_kept_and_one_deleted_is_gone() {
     });
 }
 
+/// A change that raced the switch would make a second profile, and the tuned one would be lost.
+#[test]
+fn a_change_for_a_profile_that_was_just_turned_off_is_refused() {
+    run(async {
+        let bench = with_profile().await;
+        bench.play("7");
+        bench.pass_after(5).await;
+        bench
+            .call("set_game_profile_active", json!(["7", false]))
+            .await;
+        let before = bench.file();
+        bench.wrote();
+        for (rpc, args) in [
+            ("set_epp", json!(["power", "7", false, "7", false])),
+            ("set_cpu_boost", json!([false, "7", false, "7", false])),
+            ("apply_tdp", limits("7", PERFORMANCE, "performance")),
+            (
+                "set_game_ac_profile",
+                json!(["7", 20_000, 32_000, 35_000, true, "performance", false]),
+            ),
+        ] {
+            let why = "this game's profile is turned off; turn it on to change its settings";
+            let text = bench.refusal(rpc, args).await;
+            assert!(text.contains(why), "{rpc}: {text}");
+        }
+        assert_eq!(bench.file(), before);
+        assert_eq!(bench.wrote(), [""; 0]);
+        bench
+            .call("set_game_profile_active", json!(["7", true]))
+            .await;
+        assert_eq!(bench.firmware(), SILENT);
+        bench.unload().await;
+    });
+}
+
 #[test]
 fn only_a_new_profile_meets_the_limit_of_512() {
     run(async {

@@ -456,8 +456,17 @@ impl Control {
     ) -> Result<&'a mut Object, Error> {
         let existing = profile_of(profiles, app);
         let creating = existing.is_none();
-        if creating && !room_for_profile(profiles, &self.profiles(&op.env, INACTIVE)?) {
-            return Err(Error::refusal("maximum number of game profiles reached"));
+        if creating {
+            let inactive = self.profiles(&op.env, INACTIVE)?;
+            if inactive.contains_key(app) {
+                // a second, active copy would replace the tuned one when that is turned on again
+                return Err(Error::refusal(
+                    "this game's profile is turned off; turn it on to change its settings",
+                ));
+            }
+            if !room_for_profile(profiles, &inactive) {
+                return Err(Error::refusal("maximum number of game profiles reached"));
+            }
         }
         let overrides = Cpu::of(&Object::new(), existing, true);
         for field in CPU_FIELDS {
