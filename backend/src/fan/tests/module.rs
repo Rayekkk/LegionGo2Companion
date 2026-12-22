@@ -399,6 +399,18 @@ fn a_beta_console_says_so_and_another_one_has_no_fan() {
     });
 }
 
+/// Only a damaged file has it: the next save must not end the plugin or the settings.
+#[test]
+fn the_last_revision_there_is_can_be_saved_over() {
+    run(async {
+        let test = Test::saved_as(json!({"revision": i64::MAX}));
+        test.start().await;
+        let unit = test.call("fan_save_unit", json!(["percent", i64::MAX]));
+        assert_eq!(unit.await.unwrap()["settings"]["display_unit"], "percent");
+        assert_eq!(test.saved()["revision"], i64::MAX);
+    });
+}
+
 #[test]
 fn saves_follow_the_revision_and_survive_a_restart() {
     run(async {

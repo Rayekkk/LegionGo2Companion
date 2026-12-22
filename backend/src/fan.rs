@@ -237,7 +237,7 @@ impl Control {
     /// The settings with the next revision.
     fn revised(&self, change: impl FnOnce(&mut Settings)) -> Settings {
         let mut settings = self.now.borrow().settings.clone();
-        settings.revision += 1;
+        settings.revision = settings.revision.saturating_add(1);
         change(&mut settings);
         settings
     }
