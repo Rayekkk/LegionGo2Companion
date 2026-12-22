@@ -277,6 +277,8 @@ impl Client {
     fn wait_ready(&self, io: &mut Io) -> Result<(), Error> {
         let deadline = monotonic() + 3.0 + self.host.times().self_test;
         while monotonic() < deadline {
+            // looked at before its last packet, which says why
+            let gone = io.process.as_mut().is_none_or(|p| ended(p, 0.0));
             self.receive(0.1)?;
             match self.kind().as_str() {
                 // telemetry follows ready at once, so one look may see both
@@ -293,7 +295,7 @@ impl Client {
                 _ => {}
             }
             // its backup kills it when it fails first; the connection can be gone a moment before the process is
-            if self.over() || io.process.as_mut().is_none_or(|p| ended(p, 0.0)) {
+            if gone || self.over() {
                 return Err(retry("Fan watchdog exited before it was ready."));
             }
         }
