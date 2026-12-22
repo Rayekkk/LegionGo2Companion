@@ -740,6 +740,64 @@ fn a_change_that_failed_before_any_write_gives_only_the_reason() {
         assert_eq!(text, "verified ryzenadj is unavailable");
         assert_eq!(bench.wrote(), [""; 0]);
     });
+    // a program that could not be started set nothing
+    run(async {
+        let bench = Bench::new("83N0").with_extras([35, 50, 50]).started().await;
+        bench.wrote();
+        bench.state().unstartable = true;
+        let args = limits("", [35, 49, 50], "custom");
+        let text = bench.refusal("apply_tdp", args).await;
+        assert_eq!(bench.wrote(), [""; 0]);
+        assert!(!text.contains(';'), "{text}");
+        bench.state().unstartable = false;
+        bench.unload().await;
+    });
+}
+
+/// Where nothing sets limits, a change is undone when its CPU settings are back.
+#[test]
+fn a_failed_change_of_cpu_settings_alone_is_undone_without_limits() {
+    for enabled in [true, false] {
+        run(async {
+            let mut settings = values([16, 25, 30], "balanced");
+            settings["enabled"] = json!(enabled);
+            settings["epp"] = json!("balance_power");
+            let mut profile = values([8, 15, 20], "silent");
+            profile["epp"] = json!("power");
+            // off, TDP control does not use it either
+            let list = match enabled {
+                true => "inactive_game_profiles",
+                false => "game_profiles",
+            };
+            let saved = json!({"settings": settings, list: {"7": profile}});
+            let bench = Bench::new("83N0").saved_as(saved);
+            for class in ["firmware-attributes", "platform-profile"] {
+                std::fs::remove_dir_all(bench.root.0.join("sys/class").join(class)).unwrap();
+            }
+            let bench = bench.started().await;
+            bench.play("7");
+            bench.pass_after(5).await;
+            let before = bench.cpu();
+            bench.wrote();
+            bench.disk_full(true);
+            let text = match enabled {
+                true => {
+                    let args = json!(["7", true]);
+                    bench.refusal("set_game_profile_active", args).await
+                }
+                // TDP control cannot be turned on here either
+                false => bench.refusal("set_plugin_enabled", json!([true])).await,
+            };
+            bench.disk_full(false);
+            assert!(!bench.wrote().is_empty(), "{enabled}: {text}");
+            assert!(
+                text.ends_with("; previous target restored"),
+                "{enabled}: {text}"
+            );
+            assert_eq!(bench.cpu(), before);
+            bench.unload().await;
+        });
+    }
 }
 
 #[test]

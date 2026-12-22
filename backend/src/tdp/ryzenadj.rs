@@ -214,6 +214,9 @@ impl Ryzenadj {
                 }))
         };
         let ran = self.io.ryzenadj(&self.path(), args, limit, &stopped)?;
+        if args != ["--info"] {
+            self.writes.fetch_add(1, Ordering::SeqCst); // also one that was ended: it may have set some
+        }
         if ran.code == -1 && ran.stderr == "timeout" {
             op.check()?;
             op.event("helper_timeout")
@@ -276,7 +279,6 @@ impl Ryzenadj {
             });
         }
         drop(op.firmware()?); // a stopped start writes nothing more, also not here
-        self.writes.fetch_add(1, Ordering::SeqCst); // also one that is ended: it may have set some
         let ran = self.run(op, args, Duration::from_secs(5))?;
         Ok(Applied {
             success: ran.code == 0,

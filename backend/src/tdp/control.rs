@@ -1111,14 +1111,17 @@ impl Control {
 
     fn undo(&self, op: &Op, before: &Object, cpu: Cpu) -> bool {
         let restore = || -> Result<bool, Error> {
+            let limits = self.live(op)?;
+            // where nothing sets limits, only the CPU settings were changed
+            let without = !self.sets_limits(op, &limits);
             if flag(before, "enabled") {
-                let target = self.live(op)?.active(before);
+                let target = limits.active(before);
                 let applied = self.apply(op, before, target, Some(cpu), Some("rollback"))?;
-                return Ok(applied.success && applied.cpu_errors.is_empty());
+                return Ok((applied.success || without) && applied.cpu_errors.is_empty());
             }
             let given_back = self.give_back_limits(op)?;
             let errors = self.apply_cpu(op, before, Some(cpu))?;
-            Ok(given_back.success && errors.is_empty())
+            Ok((given_back.success || without) && errors.is_empty())
         };
         restore().unwrap_or_else(|error| {
             op.event("rollback")
