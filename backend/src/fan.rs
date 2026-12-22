@@ -744,13 +744,20 @@ impl Control {
 
     /// The same for a caller with no later try of its own: an error while the release is still owed.
     async fn release_now(&self, op: &Op, stage: &str) -> Result<(), Error> {
-        self.release_leftover(op, stage).await?;
-        match self.owed.get().is_some() {
-            true => Err(fault(
+        let freed = self.release_leftover(op, stage).await?;
+        if self.owed.get().is_some() {
+            return Err(fault(
                 "Another program is using the fan controller, so the fan is not back with the firmware yet.",
-            )),
-            false => Ok(()),
+            ));
         }
+        let hardware = self.hardware.clone();
+        // where the look can never succeed, nothing was ever written
+        if freed.is_none() && op.blocking(move |_| hardware.platform()).await.is_ok() {
+            return Err(fault(
+                "The fan controller could not be read, so it is not known whether the firmware has the fan.",
+            ));
+        }
+        Ok(())
     }
 
     fn begin_releasing(self: &Rc<Self>, op: &Op) {

@@ -87,26 +87,26 @@ fn read_automatic(host: &dyn Host, diag: &Diag) -> Result<Value, Error> {
         true => Err(fault("Passive fan reading exceeded its time budget.")),
         false => Ok(read),
     });
-    let temperatures = match temperatures {
-        // what a killed session left is to be released without a temperature too
-        Err(error) if status.override_ != 0 => {
-            let reason = error.message();
-            return Ok(
-                json!({"valid": false, "error": reason, "ownership": {"blocked": true,
-                "state": "external_override", "reason": reason, "checked_at": monotonic()}}),
-            );
-        }
-        read => read?,
-    };
-    let mut sample = status.to_map();
-    sample.insert("temperatures".into(), temperatures.to_json());
-    sample.insert("sampled_at".into(), started.into());
-    let mut result = measured_readings(&sample, "passive", monotonic());
     // nobody owns the fan, so an override is what a killed session left; the start of a session releases it
     let state = match status.override_ {
         0 => "firmware_auto",
         _ => "external_override",
     };
+    let temperatures = match temperatures {
+        // who has the fan is known without a temperature too
+        Err(error) => {
+            let reason = error.message();
+            return Ok(
+                json!({"valid": false, "error": reason, "ownership": {"blocked": true,
+                "state": state, "reason": reason, "checked_at": monotonic()}}),
+            );
+        }
+        Ok(read) => read,
+    };
+    let mut sample = status.to_map();
+    sample.insert("temperatures".into(), temperatures.to_json());
+    sample.insert("sampled_at".into(), started.into());
+    let mut result = measured_readings(&sample, "passive", monotonic());
     result["ownership"] = json!({"blocked": false, "state": state, "override": status.override_,
         "checked_at": monotonic(), "reason": ""});
     Ok(result)

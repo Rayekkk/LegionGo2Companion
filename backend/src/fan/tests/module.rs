@@ -837,6 +837,19 @@ fn a_receipt_from_after_the_debt_ends_it() {
     });
 }
 
+/// Where the fan can never be looked at, nothing was ever written, and the module can be turned off.
+#[test]
+fn an_unsupported_console_has_nothing_to_look_at() {
+    run(async {
+        let test = Test::new();
+        test.fake.world().platform = Err(fault("Unsupported fan platform."));
+        test.fake.world().seen = seen("unavailable", true, "Unsupported fan platform.");
+        test.start().await;
+        test.fan.withdraw(test.op(Kind::Cleanup)).await.unwrap();
+        test.fan.uninstall(test.op(Kind::Cleanup)).await.unwrap();
+    });
+}
+
 /// 2.5.0 asked the dead session for its proof before every start, so Enable failed until the plugin was restarted.
 #[test]
 fn a_dead_session_without_a_proof_never_blocks_the_next_one() {

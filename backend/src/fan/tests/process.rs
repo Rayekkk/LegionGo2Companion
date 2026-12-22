@@ -221,6 +221,34 @@ fn what_was_seen_with_the_firmware_is_owed_no_more() {
     });
 }
 
+/// An override that a crash of the console left has no record: a last look that fails is told, and asked again.
+#[test]
+fn a_module_that_could_not_look_at_the_fan_is_not_off() {
+    let bench = Bench::new();
+    bench.poke_override(256);
+    let ports = bench.lock_ports();
+    let (env, fan) = module(&bench, false);
+    let off = || fan.withdraw(op(&env, Name::Fan, Kind::Cleanup).0);
+    run(async {
+        fan.start(op(&env, Name::Fan, Kind::Start).0).await.unwrap();
+        off().await.unwrap_err();
+        drop(ports);
+        off().await.unwrap();
+        assert_eq!(bench.override_(), 0);
+    });
+    // a sensor that is missing for good hides nothing
+    for break_it in NO_TEMPERATURE {
+        let bench = Bench::new();
+        break_it(&bench);
+        let (env, fan) = module(&bench, false);
+        run(async {
+            fan.start(op(&env, Name::Fan, Kind::Start).0).await.unwrap();
+            let off = op(&env, Name::Fan, Kind::Cleanup).0;
+            fan.withdraw(off).await.unwrap();
+        });
+    }
+}
+
 /// Whoever holds the ports too long for a look: that says nothing about the fan, and our record says it is ours.
 #[test]
 fn a_leftover_is_released_also_when_the_look_at_it_failed() {
@@ -272,7 +300,7 @@ fn a_release_the_ec_refused_at_the_start_is_tried_again() {
 /// A look says why there is no temperature, whoever has the fan, and that an override is left.
 #[test]
 fn a_look_without_a_temperature_still_sees_an_override() {
-    for (left, state) in [(0, "unavailable"), (1800, "external_override")] {
+    for (left, state) in [(0, "firmware_auto"), (1800, "external_override")] {
         let bench = Bench::new();
         bench.poke_override(left);
         bench.heat(106, 44);
@@ -495,7 +523,10 @@ async fn an_order(taken: bool, trouble: Trouble, asked: Asked) {
         _ => None,
     };
     if let Some(answer) = &last_chance {
-        assert_eq!(answer.is_ok(), bench.override_() == 0, "{case}: {answer:?}");
+        // without a record a look that failed says nothing, also where the fan was never taken
+        let unseen = !taken && matches!(trouble, Trouble::Look | Trouble::Ports);
+        let done = bench.override_() == 0 && !unseen;
+        assert_eq!(answer.is_ok(), done, "{case}: {answer:?}");
     } else {
         fan.start(op(&env, Name::Fan, Kind::Start).0).await.unwrap();
         // on a busy computer it may take one more try
@@ -535,6 +566,9 @@ async fn an_order(taken: bool, trouble: Trouble, asked: Asked) {
 
     let fan = Fan::with(Arc::new(Local(bench.host())));
     if asked == Asked::ModuleOff && last_chance.is_some_and(|answer| answer.is_err()) {
+        if !taken {
+            bench.free_ports(); // no session of ours will
+        }
         fan.withdraw(cleanup()).await.unwrap(); // the core asks again
         assert_eq!(bench.override_(), 0, "{case}");
     } else if asked != Asked::ModuleOff {
