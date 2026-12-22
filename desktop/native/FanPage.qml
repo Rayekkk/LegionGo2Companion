@@ -18,6 +18,7 @@ ColumnLayout {
     property var draft:[]
     property int revision:-1
     property string baseCurve:""
+    property string sentCurve:""  // the last one sent: it may be saved although the fan refused it
     property bool dirty:false
     readonly property bool editing:dirty
     readonly property bool scopeAvailable:availableScope()
@@ -47,13 +48,13 @@ ColumnLayout {
             // The draft stays saveable while nothing changed its curve (a switch here, a fault that turned the fan off).
             // One that is what is saved now needs no saving: a curve can be saved although the fan refused it.
             const saved=savedCurve();
-            if(saved===baseCurve) revision=Number(settings.revision ?? -1);
+            if(saved===baseCurve || saved===sentCurve) revision=Number(settings.revision ?? -1);
             if(saved!==JSON.stringify(draft)) return;
             dirty=false;
         }
         if(!availableScope()) scope="global";
         draft=clone(scope==="global"?settings.global_curve:settings.presets?.[scope] || settings.global_curve);
-        revision=Number(settings.revision ?? -1); baseCurve=savedCurve();
+        revision=Number(settings.revision ?? -1); baseCurve=sentCurve=savedCurve();
     }
     function switchScope(value) {
         const go=()=>{ scope=value; load(); };
@@ -73,7 +74,7 @@ ColumnLayout {
     readonly property string draftNotice:!dirty?"":[
         Number(settings.revision)!==revision?"Settings changed in Decky or another window. Your draft is preserved; reload before saving.":"",
         !scopeAvailable?"TDP curve assignments changed. Your draft is preserved. Discard it to return to the global curve.":""].filter(Boolean).join("\n")
-    function save() { if(availableScope()) backend.mutate("fan_save_curve",[scope,clone(draft),revision]); }
+    function save() { if(availableScope()) { sentCurve=JSON.stringify(draft); backend.mutate("fan_save_curve",[scope,clone(draft),revision]); } }
     function changeUnit(value) { backend.mutate("fan_save_unit",[value,Number(settings.revision)]); }
     function savedCurve() { return JSON.stringify(scope==="global"?settings.global_curve:settings.presets?.[scope]) || ""; }
     function switchControl(value, takeOver) { backend.mutate("fan_set_enabled",[value,!!takeOver]); }

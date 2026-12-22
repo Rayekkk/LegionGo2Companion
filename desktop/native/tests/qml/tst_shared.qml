@@ -459,6 +459,19 @@ TestCase {
         compare(fan.revision,4,"An own unit-only change can rebase a draft with the same expected revision");
         compare(fan.draft[1][1],1600);verify(fan.dirty);
     }
+    function test_fanDraftStaysSaveableAfterACurveThatWasSavedAndRefusedByTheFan() {
+        const curve=[[0,1500],[35,1500],[45,1800],[55,2400],[65,3000],[75,3700],[85,4400],[100,4800]];
+        const initial={revision:1,global_curve:curve,presets:{},assign_tdp_presets:false,display_unit:"rpm"};
+        function publish(settings) { model.snapshots=Object.assign({},model.snapshots,{fan_get_state:{supported:true,ownership:{blocked:false},presets:[],settings:settings}}); }
+        publish(initial);model.received={get_version:fake.clock,fan_get_state:fake.clock};
+        const fan=createTemporaryObject(fanFactory,this,{backend:model});verify(fan!==null);
+        const sent=fan.clone(curve);sent[1][1]=1600;fan.draft=sent;fan.dirty=true;fan.save();
+        const next=fan.clone(sent);next[1][1]=1700;fan.draft=next;
+        publish(Object.assign({},initial,{revision:2,global_curve:sent}));
+        compare(fan.revision,2,"Nobody else changed the curve");compare(fan.draft[1][1],1700);verify(fan.dirty);
+        publish(Object.assign({},initial,{revision:3,global_curve:curve.map(p=>[p[0],4800])}));
+        compare(fan.revision,2,"Another change still needs a reload");
+    }
     function test_fanOwnDisableKeepsDirtyDraftSaveableButNotOverAForeignCurve() {
         const curve=[[0,1500],[35,1500],[45,1800],[55,2400],[65,3000],[75,3700],[85,4400],[100,4800]];
         const initial={revision:0,enabled:true,global_curve:curve,presets:{},assign_tdp_presets:false,display_unit:"rpm"};

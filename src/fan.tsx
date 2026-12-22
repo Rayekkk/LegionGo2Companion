@@ -129,7 +129,8 @@ export const CurveGraph: FC<{curve: Curve; selected: number; status: FanState; d
   </Graph>;
 };
 
-type EditorDraft = {curve: Curve; dirty: boolean; revision: number};
+// bases: the saved curves this draft may replace, the one it started from and any that was sent since ("" for none).
+type EditorDraft = {curve: Curve; dirty: boolean; revision: number; bases: string[]};
 type EditorSnapshot = {scope: string; selected: number; drafts: Record<string, EditorDraft>; rpmStep: number};
 // The dialog's body is the page's full-screen layout, with its own reads while the QAM page waits behind it.
 const FullEditor: FC<{initial: EditorSnapshot; onResult: (result: EditorSnapshot) => void; onClosed: () => void; closeModal?: () => void}> =
@@ -172,39 +173,41 @@ export const FanPage: FC<{viewVisible?: boolean; isViewVisible?: () => boolean; 
   const [readError, setReadError] = useState("");
   const startingSince = useRef<number | null>(null);
   const [readingNow, setReadingNow] = useState(Date.now());
-  const dirtyRef = useRef(false), mounted = useRef(false), baseRevision = useRef(0);
+  const dirtyRef = useRef(false), mounted = useRef(false), baseRevision = useRef(0), bases = useRef<string[]>([]);
   const mutationEpoch = useRef(0), busyRef = useRef(false), acceptedRevision = useRef(-1);
-  const scopeRef = useRef(scope), statusRef = useRef<FanState | null>(null);
+  const scopeRef = useRef(scope);
   scopeRef.current = scope; dirtyRef.current = dirty;
   const savedCurve = (state: FanState, of: string) =>
-    JSON.stringify(of === "global" ? state.settings.global_curve : state.settings.presets[of]);
+    JSON.stringify(of === "global" ? state.settings.global_curve : state.settings.presets[of]) ?? "";
+  // The current scope's draft, as it is kept while another one is shown.
+  const draftNow = (curve: Curve): EditorDraft => ({curve:clone(curve),dirty:dirtyRef.current,revision:baseRevision.current,bases:bases.current});
+  const startFrom = (state: FanState, of: string) => {baseRevision.current=state.settings.revision;bases.current=[savedCurve(state,of)];};
+  const startFromDraft = (entry: EditorDraft) => {baseRevision.current=entry.revision;bases.current=entry.bases;};
+  // The ref too: a reading or the next edit may come before this is drawn.
+  const show = (curve: Curve) => {draftRef.current=curve;setDraft(curve);};
+  const change = (curve: Curve) => {show(curve);dirtyRef.current=true;setDirty(true);};
   const accept = (next: FanState) => {
     if (!mounted.current) return;
     if (next.settings.revision < acceptedRevision.current) return;
     acceptedRevision.current = next.settings.revision;
     // A draft stays saveable while nothing changed the curve it belongs to (a switch here, a fault that turned the
     // fan off). One that is what is saved now needs no saving: a curve can be saved although the fan refused it.
-    const before = statusRef.current;
-    if (before) {
-      const same = (of: string) => savedCurve(before,of) === savedCurve(next,of);
-      if (baseRevision.current === before.settings.revision && same(scopeRef.current)) baseRevision.current = next.settings.revision;
-      for (const [of,entry] of Object.entries(drafts.current))
-        if (entry.revision === before.settings.revision && same(of)) entry.revision = next.settings.revision;
-    }
-    for (const [of,entry] of Object.entries(drafts.current))
+    if (bases.current.includes(savedCurve(next,scopeRef.current))) baseRevision.current = next.settings.revision;
+    for (const [of,entry] of Object.entries(drafts.current)) {
+      if (entry.bases.includes(savedCurve(next,of))) entry.revision = next.settings.revision;
       if (JSON.stringify(entry.curve) === savedCurve(next,of)) entry.dirty = false;
+    }
     if (dirtyRef.current && JSON.stringify(draftRef.current) === savedCurve(next,scopeRef.current)) {dirtyRef.current=false;setDirty(false);}
-    statusRef.current = next;
     setReadError("");
     setStatus(next);
     if (!next.settings.assign_tdp_presets && scopeRef.current !== "global") {
-      if (draftRef.current) drafts.current[scopeRef.current]={curve:clone(draftRef.current),dirty:dirtyRef.current,revision:baseRevision.current};
+      if (draftRef.current) drafts.current[scopeRef.current]=draftNow(draftRef.current);
       scopeRef.current="global";setScope("global");setSelected(0);dirtyRef.current=false;setDirty(false);
     }
     if (!dirtyRef.current) {
       const stored = drafts.current[scopeRef.current];
-      if (stored?.dirty) {setDraft(clone(stored.curve));baseRevision.current=stored.revision;dirtyRef.current=true;setDirty(true);}
-      else {setDraft(clone(next.settings.presets[scopeRef.current] ?? next.settings.global_curve));baseRevision.current=next.settings.revision;}
+      if (stored?.dirty) {startFromDraft(stored);change(clone(stored.curve));}
+      else {show(clone(next.settings.presets[scopeRef.current] ?? next.settings.global_curve));startFrom(next,scopeRef.current);}
     }
   };
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; modal.current?.Close();modal.current=null; }; }, []);
@@ -215,7 +218,7 @@ export const FanPage: FC<{viewVisible?: boolean; isViewVisible?: () => boolean; 
   }, []);
   useEffect(() => {
     if (!draft) return;
-    drafts.current[scope]={curve:clone(draft),dirty,revision:baseRevision.current};
+    drafts.current[scope]={...draftNow(draft),dirty};
     onEditorChange?.({scope,selected,drafts:JSON.parse(JSON.stringify(drafts.current)),rpmStep});
   }, [draft,dirty,scope,selected,rpmStep,status?.settings.revision]);
   useEffect(() => {
@@ -241,24 +244,23 @@ export const FanPage: FC<{viewVisible?: boolean; isViewVisible?: () => boolean; 
     void poll();
     return () => { cancelled = true; if (timer !== undefined) clearTimeout(timer); };
   }, [visible]);
-  const mutate = async (operation: () => Promise<FanState>, control: string, saved=false) => {
+  const mutate = async (operation: () => Promise<FanState>, control: string, sent?: Curve | null) => {
     if (busyRef.current) return;
     busyRef.current = true; mutationEpoch.current += 1;
     setBusy(true); setFailed(null);
-    const committedRevision = saved ? baseRevision.current : undefined;
+    const saved = sent !== undefined;
     try {
       const next = await ordered(operation);
       if (mounted.current) {
         if (saved) {
-          for (const entry of Object.values(drafts.current)) {
-            if (entry.revision === committedRevision) entry.revision = next.settings.revision;
-          }
           dirtyRef.current = false; setDirty(false); delete drafts.current[scopeRef.current];
         }
         accept(next);
         if (saved) notify("Curve saved.");
       }
     } catch (e) {
+      // It may be saved all the same: the fan refused it, or the answer was lost.
+      if (saved) bases.current = [...bases.current, sent ? JSON.stringify(sent) : ""];
       if (mounted.current) { setFailed({control, text: errorText(e)}); notify(errorText(e)); }
     }
     finally { busyRef.current = false; if (mounted.current) setBusy(false); }
@@ -270,26 +272,27 @@ export const FanPage: FC<{viewVisible?: boolean; isViewVisible?: () => boolean; 
   const limits = status.limits;
   const edit = (axis: 0 | 1, value: number, point=selected) => {
     if (busyRef.current || point===7 && axis===0) return;
-    setDraft(previous => previous && editPoint(previous,point,axis,value,limits));dirtyRef.current=true;setDirty(true);
+    if (draftRef.current) change(editPoint(draftRef.current,point,axis,value,limits));
   };
   const choose = (next: string) => {
     if (busyRef.current || next!=="global" && !status.settings.assign_tdp_presets) return;
-    drafts.current[scope]={curve:clone(draft),dirty:dirtyRef.current,revision:baseRevision.current};
+    drafts.current[scope]=draftNow(draft);
     setScope(next); scopeRef.current = next; setSelected(0);
     const stored=drafts.current[next];const changed=!!stored?.dirty;
     setDirty(changed);dirtyRef.current=changed;
-    setDraft(clone(changed ? stored.curve : status.settings.presets[next] ?? status.settings.global_curve));
-    baseRevision.current=changed ? stored.revision : status.settings.revision;setFailed(null);
+    show(clone(changed ? stored.curve : status.settings.presets[next] ?? status.settings.global_curve));
+    if(changed)startFromDraft(stored);else startFrom(status,next);
+    setFailed(null);
   };
   const discard = () => {delete drafts.current[scope];dirtyRef.current=false;setDirty(false);
-    setDraft(clone(status.settings.presets[scope] ?? status.settings.global_curve));baseRevision.current=status.settings.revision;};
+    show(clone(status.settings.presets[scope] ?? status.settings.global_curve));startFrom(status,scope);};
   const unit = status.settings.display_unit ?? "rpm";
   const assignmentMode = !!status.settings.assign_tdp_presets;
   const matchingTemplate=Object.entries(status.templates ?? {}).find(([,points])=>points.length===draft.length && points.every(([t,r],i)=>t===draft[i][0] && r===draft[i][1]))?.[0] ?? "";
   const templateOptions=[...(!matchingTemplate ? [{data:"",label:"Edited curve"}] : []),...Object.keys(status.templates ?? {}).map(name=>({data:name,label:title(name)}))];
   const applyTemplate = (name: string) => {
     const points=status.templates?.[name];if(busyRef.current || !points)return;
-    setDraft(clone(points));setSelected(0);dirtyRef.current=true;setDirty(true);
+    change(clone(points));setSelected(0);
     notify(`${title(name)} loaded. Save to use it.`);
   };
   const displayedStep = speedEditStep(rpmStep,status);
@@ -298,13 +301,13 @@ export const FanPage: FC<{viewVisible?: boolean; isViewVisible?: () => boolean; 
   const toggle = (enabled: boolean, takeOver = false) => void mutate(() => setEnabled(enabled, takeOver), "enabled");
   const openFull = () => {
     if (busyRef.current || fullscreen) return;
-    drafts.current[scope]={curve:clone(draft),dirty:dirtyRef.current,revision:baseRevision.current};
+    drafts.current[scope]=draftNow(draft);
     const initial={scope,selected,drafts:JSON.parse(JSON.stringify(drafts.current)),rpmStep};
     setModalOpen(true);
     modal.current=openWindow("Fan Control",close => <FullEditor initial={initial} closeModal={close} onClosed={() => setModalOpen(false)}
       onResult={result=>{if(!mounted.current)return;drafts.current=result.drafts;setScope(result.scope);scopeRef.current=result.scope;
         setSelected(result.selected);setRpmStep(result.rpmStep);const entry=result.drafts[result.scope];
-        if(entry){setDraft(clone(entry.curve));setDirty(entry.dirty);dirtyRef.current=entry.dirty;baseRevision.current=entry.revision;}}} />,
+        if(entry){show(clone(entry.curve));setDirty(entry.dirty);dirtyRef.current=entry.dirty;startFromDraft(entry);}}} />,
       {strTitle:"Fan curve editor",bNeverPopOut:true,fnOnClose:()=>{modal.current=null;if(mounted.current)setModalOpen(false);}});
   };
   const curveOptions=["global",...status.presets].map(p=>({data:p,label:`${title(p)}${p!=="global" && !status.settings.presets[p] ? " · inherits global" : ""}${drafts.current[p]?.dirty ? " · unsaved" : ""}`}));
@@ -312,8 +315,9 @@ export const FanPage: FC<{viewVisible?: boolean; isViewVisible?: () => boolean; 
   const graph=<CurveGraph curve={draft} selected={selected} status={status} disabled={busy} fullscreen={fullscreen}
     rpmStep={unit === "percent" ? displayedStep*limits.max_rpm/100 : displayedStep} select={setSelected} edit={edit} />;
   const saveDisabled=busy || (!dirty && !status.needs_curve_review && (scope==='global' || !!status.settings.presets[scope]));
-  const save=()=>void mutate(()=>saveCurve(scope,clone(draft),baseRevision.current),"save",true);
-  const useGlobal=()=>void mutate(()=>saveCurve(scope,null,baseRevision.current),"save",true);
+  const saveAs=(curve: Curve | null)=>void mutate(()=>saveCurve(scope,curve,baseRevision.current),"save",curve);
+  const save=()=>saveAs(clone(draft));
+  const useGlobal=()=>saveAs(null);
   const now=Math.max(readingNow,Date.now());
   // Time spent in "Starting your curve…", for the stuck hint after 30 s.
   const starting=status.supported && status.settings.enabled && !status.error && !status.telemetry?.active;

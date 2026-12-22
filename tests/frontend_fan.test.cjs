@@ -380,6 +380,40 @@ run(async()=>{
   shown.Close();page.render();await flush();let pt=page.render();
   button(pt,'Save global curve').props.onClick();await flush();
   assert.equal(page.getState().settings.global_curve[0][0],52,'A draft from the editor is saved after a fault');page.unmount();dialog.unmount();
+  // A reading that comes before an edit is drawn does not drop it.
+  let early;
+  for(const change of [
+    tree=>find(tree,n=>n.type===early.exports.CurveGraph).props.edit(0,51,0),
+    tree=>label(tree,'Starting curve').props.onChange({data:'aggressive'}),
+  ]){
+    early=harness();early.render();await flush();const drawn=early.render();
+    early.poll();change(drawn);await flush();const after=early.render();
+    const points=json(find(after,n=>n.type===early.exports.CurveGraph).props.curve);
+    assert.notDeepEqual(points,curve,'The edit stays');
+    assert.equal(button(after,'Save global curve').props.disabled,false);
+    button(after,'Save global curve').props.onClick();await flush();
+    assert.deepEqual(early.getState().settings.global_curve,points);early.unmount();
+  }
+  // The editor opens while the console is one change ahead that did not touch the curve.
+  const ahead=harness();ahead.render();await flush();let at=ahead.render();
+  find(at,n=>n.type===ahead.exports.CurveGraph).props.edit(0,51,0);at=ahead.render();
+  button(at,'Full screen curve editor').props.onClick();ahead.render();
+  const opened=ahead.getModal(),large=harness(ahead.getState());
+  large.foreign(s=>{s.settings.display_unit='percent';s.settings.revision++;});
+  const largeProps={fullscreen:true,initialEditor:opened.node.props.initial,onEditorChange:opened.node.props.onResult};
+  large.render(undefined,largeProps);await flush();at=large.render(undefined,largeProps);
+  find(at,n=>n.type==='DialogButton'&&n.props.children==='Save global curve').props.onClick();await flush();
+  assert.equal(large.getState().settings.global_curve[0][0],51,'The draft is saved');large.unmount();ahead.unmount();
+  // The fan refused a curve that was saved, and it is edited again before the next reading.
+  const again=harness();again.render();await flush();let gt=again.render();
+  find(gt,n=>n.type===again.exports.CurveGraph).props.edit(0,51,0);gt=again.render();
+  const sent=json(find(gt,n=>n.type===again.exports.CurveGraph).props.curve);
+  again.failSave(true);button(gt,'Save global curve').props.onClick();await flush();again.failSave(false);gt=again.render();
+  again.foreign(s=>{s.settings.global_curve=sent;s.settings.revision++;s.error='The fan refused the curve.';});
+  find(gt,n=>n.type===again.exports.CurveGraph).props.edit(0,52,0);again.render();
+  again.poll();await flush();gt=again.render();
+  button(gt,'Save global curve').props.onClick();await flush();
+  assert.equal(again.getState().settings.global_curve[0][0],52,'Nobody else changed the curve');again.unmount();
   // Own ON/OFF bumps the revision without CAS; unsaved drafts (current and other scopes) must stay saveable.
   const on=json(initial);on.settings.enabled=true;on.telemetry={active:true,automatic:false};
   const own=harness(on);own.render();await flush();let ot=own.render();
