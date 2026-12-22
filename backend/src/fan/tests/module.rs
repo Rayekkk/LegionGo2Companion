@@ -1206,6 +1206,131 @@ fn a_refused_release_is_tried_a_few_more_times() {
     });
 }
 
+/// A module whose first release the EC refused, and which goes on trying.
+async fn owing() -> Test {
+    let test = Test::new();
+    test.fake.world().seen = seen("external_override", false, "");
+    test.fake.world().unproven = true;
+    test.fake.world().starts = [Err(fault("EC busy"))].into();
+    test.start().await;
+    test.fake.world().unproven = false; // the new session removed that record
+    assert_eq!(test.did(), ["look", "start"]);
+    let error = "Leftover fan override release failed: EC busy";
+    assert_eq!(test.state().await["error"], error);
+    test.did();
+    test
+}
+
+/// It is written nothing while another program has the ports, and freed once that is gone.
+#[test]
+fn another_program_on_the_ports_does_not_end_the_tries() {
+    run(async {
+        let test = owing().await;
+        test.fake.world().seen = seen("foreign_owner", true, "Another app");
+        test.wait(1.5).await;
+        assert_eq!(test.did(), ["look"]);
+        assert_ne!(test.state().await["error"], "");
+        test.fake.world().seen = seen("external_override", false, "");
+        test.did();
+        test.wait(60.0).await;
+        assert_eq!(test.did(), ["look", "start", "close"]);
+        assert_eq!(test.state().await["error"], "");
+
+        // the firmware has it: nothing is left to do
+        let test = owing().await;
+        test.fake.world().seen = seen("firmware_auto", false, "");
+        test.wait(60.0).await;
+        assert_eq!(test.did(), ["look"]);
+        assert_eq!(test.state().await["error"], "");
+    });
+}
+
+#[test]
+fn turning_the_fan_off_frees_it_when_no_session_did() {
+    let starts = |did: Vec<String>| did.iter().filter(|what| *what == "start").count();
+    run(async {
+        for module_off in [false, true] {
+            // before the first session, which would have freed it
+            for refused in [0, 1] {
+                let test = Test::saved_as(json!({"enabled": true}));
+                test.fake.world().unproven = true;
+                test.fake.world().seen = seen("external_override", false, "");
+                test.start().await;
+                test.fake.world().starts = (0..refused).map(|_| Err(fault("EC busy"))).collect();
+                test.disable().await.unwrap();
+                test.fake.world().unproven = false;
+                assert_eq!(test.did()[..2], ["look", "start"]);
+                let error = test.state().await["error"].clone();
+                assert_eq!(error != "", refused > 0, "{error}");
+                if module_off && refused > 0 {
+                    // the core waits for this, and tries again after an error
+                    test.fake.world().starts = [Err(fault("EC busy"))].into();
+                    let off = test.fan.withdraw(test.op(Kind::Cleanup)).await;
+                    assert_eq!(off.unwrap_err().message(), "EC busy");
+                    test.fake.world().starts.clear();
+                    test.did();
+                    test.fan.withdraw(test.op(Kind::Cleanup)).await.unwrap();
+                    assert_eq!(starts(test.did()), 1);
+                    continue;
+                }
+                test.did();
+                test.wait(60.0).await;
+                assert_eq!(starts(test.did()), refused);
+                assert_eq!(test.state().await["error"], "");
+            }
+        }
+
+        // while the tries go on
+        let test = owing().await;
+        test.fake.world().starts = [Err(fault("EC busy"))].into();
+        test.disable().await.unwrap();
+        assert_eq!(starts(test.did()), 1);
+        test.wait(60.0).await;
+        assert_eq!(starts(test.did()), 1);
+        assert_eq!(test.state().await["error"], "");
+    });
+}
+
+#[test]
+fn a_failed_change_does_not_forget_a_release_that_is_owed() {
+    let starts = |did: Vec<String>| did.iter().filter(|what| *what == "start").count();
+    run(async {
+        // taken over during the tries
+        let test = owing().await;
+        test.fake.world().starts = [Err(fault("EC busy"))].into();
+        let taken = test.call("fan_set_enabled", json!([true, true])).await;
+        refused(taken, "EC busy");
+        assert_eq!(starts(test.did()), 1);
+        test.wait(60.0).await;
+        assert_eq!(starts(test.did()), 1);
+        assert_eq!(test.saved()["enabled"], false);
+        // and with a session that works nothing is owed any more
+        test.enable().await.unwrap();
+        test.disable().await.unwrap();
+        test.did();
+        test.wait(60.0).await;
+        assert!(test.did().is_empty());
+
+        // an assignment that did not arrive, and nobody is left who could prove the release
+        let test = Test::saved_as(json!({"enabled": true, "assign_tdp_presets": true}));
+        test.use_preset(Some("silent"));
+        test.start().await;
+        test.wait(1.5).await;
+        let save = json!(["silent", curve(1700), 0]);
+        test.call("fan_save_curve", save).await.unwrap();
+        test.fake.world().unproven = true;
+        test.fake.world().seen = seen("external_override", false, "");
+        test.fake.world().configures = [Err(fault(LOST))].into();
+        test.fake.world().closes = [Err(fault(LOST))].into();
+        let off = test.call("fan_save_assignment_mode", json!([false, 1]));
+        refused(off.await, LOST);
+        test.did();
+        test.wait(60.0).await;
+        assert_eq!(test.did(), ["look", "start", "close"]);
+        assert_eq!(test.saved()["enabled"], false);
+    });
+}
+
 /// The step that gives the fan back is done after a panic too, and nothing stays half done until a restart.
 #[test]
 fn a_bug_in_any_step_leaves_the_fan_with_the_firmware_and_usable() {

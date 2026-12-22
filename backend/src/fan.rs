@@ -181,6 +181,7 @@ impl Fan {
             client: RefCell::default(),
             monitor: RefCell::default(),
             monitoring: Cell::new(false),
+            owed: Cell::new(false),
             store: RefCell::default(),
             now: RefCell::default(),
         }))
@@ -196,6 +197,8 @@ struct Control {
     monitor: RefCell<Option<Monitor>>,
     /// False once the monitor gave up (or never ran).
     monitoring: Cell<bool>,
+    /// What a session of ours left is still to be released; a new session removes the record of it.
+    owed: Cell<bool>,
     store: RefCell<Option<Store>>,
     now: RefCell<Now>,
 }
@@ -404,7 +407,7 @@ impl Control {
                 };
                 self.save_off(&op, reason).await;
                 drop(_changing);
-                return match self.unproven(&op).await {
+                return match self.owes(&op).await {
                     true => self.keep_releasing(op).await,
                     false => Ok(()),
                 };
@@ -465,14 +468,13 @@ impl Control {
         let released = op
             .blocking(move |_| {
                 let started = client.start();
-                let state = client.snapshot();
-                let last = (state.get("kind"), state.get("automatic"));
-                match last == (Some(&json!("closed")), Some(&json!(true))) {
+                match gave_back(&*client) {
                     true => Ok(()), // it could not go on, but gave the fan back
                     false => started.and_then(|()| client.close()),
                 }
             })
             .await;
+        self.owed.set(released.is_err());
         if let Err(error) = &released {
             op.event("orphan_release_failed")
                 .failure()
@@ -544,6 +546,7 @@ impl Control {
             op.blocking(move |_| client.close()).await?;
         }
         self.check_open()?;
+        self.owes(op).await;
         let client = self.hardware.watchdog();
         *self.client.borrow_mut() = Some(client.clone());
         self.forget_applied();
@@ -557,8 +560,10 @@ impl Control {
                 .with(Key::Returncode, client.returncode())
                 .log();
             *self.client.borrow_mut() = None;
+            self.owed.set(self.owed.get() && !gave_back(&*client));
             return Err(error);
         }
+        self.owed.set(false);
         op.event("watchdog_ready")
             .with(Key::Stage, "readiness")
             .log();
@@ -646,24 +651,43 @@ impl Control {
         if self.closing.get() || self.enabled() {
             return Ok(());
         }
-        if let Err(error) = self.release_leftover(op, "startup", false).await {
-            let error = shown(&error);
-            self.set_error(format!("{LEFTOVER_FAILED}{error}"));
-            self.begin_releasing(op);
-        }
+        self.free_leftover(op, "startup").await;
         Ok(())
     }
 
-    async fn unproven(&self, op: &Op) -> bool {
+    /// Whether a release is still owed, also by the record of a session that ended without one.
+    async fn owes(&self, op: &Op) -> bool {
         let hardware = self.hardware.clone();
         let unproven = op.blocking(move |_| Ok(hardware.unproven())).await;
-        unproven.unwrap_or(false)
+        self.owed.set(self.owed.get() || unproven.unwrap_or(false));
+        self.owed.get()
     }
 
-    /// Free the fan from what a killed session left, or one whose release the EC refused. `ours`: known to be left by
-    /// us. `true`: it had to be freed.
-    async fn release_leftover(&self, op: &Op, stage: &str, ours: bool) -> Result<bool, Error> {
-        let ours = ours || self.unproven(op).await; // first: a new session removes that record
+    /// The fan was turned off without a session that could prove it: free it, if need be with a few more tries.
+    async fn free_leftover(self: &Rc<Self>, op: &Op, stage: &str) {
+        match self.release_leftover(op, stage).await {
+            Ok(freed) if !self.owed.get() => self.released(freed),
+            Ok(_) => self.begin_releasing(op),
+            Err(error) => {
+                self.set_error(format!("{LEFTOVER_FAILED}{}", shown(&error)));
+                self.begin_releasing(op);
+            }
+        }
+    }
+
+    /// Nothing is owed any more.
+    fn released(&self, freed: bool) {
+        let error = self.now.borrow().error.clone();
+        if error.starts_with(LEFTOVER_FAILED) {
+            self.set_error(""); // that was all there was to say
+        } else if freed && !error.is_empty() {
+            self.set_error(format!("{error} {RELEASED}"));
+        }
+    }
+
+    /// Free the fan from what a killed session left, or one whose release the EC refused. `true`: it had to be freed.
+    async fn release_leftover(&self, op: &Op, stage: &str) -> Result<bool, Error> {
+        let ours = self.owes(op).await; // first: a new session removes that record
         let Ok(seen) = self.read_automatic(op).await else {
             return Ok(false);
         };
@@ -673,6 +697,11 @@ impl Control {
             "external_override" => true,
             // one failed look says nothing about the fan
             "unavailable" => ours,
+            "firmware_auto" => {
+                self.owed.set(false);
+                false
+            }
+            // another program has the ports: nothing is written, and what is owed stays so
             _ => false,
         };
         if left {
@@ -682,6 +711,7 @@ impl Control {
     }
 
     fn begin_releasing(self: &Rc<Self>, op: &Op) {
+        self.owed.set(true);
         let me = self.clone();
         *self.monitor.borrow_mut() = Some(op.monitor(move |op| me.keep_releasing(op)));
     }
@@ -694,13 +724,10 @@ impl Control {
             if self.closing.get() || self.enabled() {
                 return Ok(());
             }
-            if let Ok(freed) = self.release_leftover(&op, "retry", true).await {
-                let error = self.now.borrow().error.clone();
-                if error.starts_with(LEFTOVER_FAILED) {
-                    self.set_error(""); // that was all there was to say
-                } else if freed {
-                    self.set_error(format!("{error} {RELEASED}"));
-                }
+            if let Ok(freed) = self.release_leftover(&op, "retry").await
+                && !self.owed.get()
+            {
+                self.released(freed);
                 return Ok(());
             }
         }
@@ -809,6 +836,7 @@ impl Control {
             self.may_enable(op, take_over).await?;
         }
         let wanted = self.revised(|settings| settings.enabled = enabled);
+        let unproven = self.unproven_off();
         if !enabled {
             // already now, so that the monitor starts nothing again even when the disk is full
             let mut now = self.now.borrow_mut();
@@ -824,15 +852,28 @@ impl Control {
             false => self.turn_off(op, wanted).await,
         };
         let Err(error) = switched else {
+            if !enabled && unproven && !self.closing.get() {
+                self.free_leftover(op, "switched_off").await;
+            }
             return Ok(());
         };
         self.set_error(shown(&error));
         let ended = self.end_failed(op, enabled).await;
-        if self.monitor.borrow().is_none() && self.unproven(op).await {
-            self.begin_releasing(op);
-        }
+        self.release_later(op).await;
         ended?;
         Err(error)
+    }
+
+    /// Turned off now, no session would show that the firmware has the fan.
+    fn unproven_off(&self) -> bool {
+        self.client().is_none() || self.owed.get()
+    }
+
+    /// After a change that failed: what is owed is not forgotten.
+    async fn release_later(self: &Rc<Self>, op: &Op) {
+        if self.monitor.borrow().is_none() && self.owes(op).await {
+            self.begin_releasing(op);
+        }
     }
 
     /// What is left of a change that failed: no session, and the fan off.
@@ -1006,7 +1047,7 @@ impl Control {
     }
 
     async fn save_assignment(
-        &self,
+        self: &Rc<Self>,
         op: &Op,
         assign: &Value,
         expected: &Value,
@@ -1035,8 +1076,9 @@ impl Control {
         let off = self.revised(|settings| settings.enabled = false);
         self.now.borrow_mut().settings = off.clone();
         let saved = self.persist(op, off).await;
-        self.shutdown(op).await?;
-        saved?;
+        let ended = self.shutdown(op).await;
+        self.release_later(op).await;
+        ended.and(saved)?;
         Err(error)
     }
 
@@ -1058,6 +1100,13 @@ impl Control {
         }
         self.state(op).await
     }
+}
+
+/// Whether the session has ended with the fan proven to be with the firmware.
+fn gave_back(client: &dyn Watchdog) -> bool {
+    let state = client.snapshot();
+    let last = (state.get("kind"), state.get("automatic"));
+    last == (Some(&json!("closed")), Some(&json!(true)))
 }
 
 fn settings_ready(op: &Op) {
@@ -1113,7 +1162,7 @@ impl Module for Fan {
     /// stays saved.
     fn uninstall(&self, op: Op) -> Fut<'_, ()> {
         Box::pin(async move {
-            self.0.release_leftover(&op, "uninstall", false).await?;
+            self.0.release_leftover(&op, "uninstall").await?;
             Ok(())
         })
     }
@@ -1123,7 +1172,12 @@ impl Module for Fan {
         Box::pin(async move {
             self.0.unload(&op).await?;
             self.0.load(&op).await;
-            self.0.set_enabled(&op, false, false).await
+            let unproven = self.0.unproven_off();
+            self.0.set_enabled(&op, false, false).await?;
+            if unproven {
+                self.0.release_leftover(&op, "module_off").await?;
+            }
+            Ok(())
         })
     }
 }
