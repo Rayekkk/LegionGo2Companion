@@ -536,6 +536,7 @@ impl Control {
         app: &str,
     ) -> Result<(), Halt> {
         if flag(state, "enabled") && self.game(&op.env) == app {
+            certain(&self.live(op)?)?;
             let target = self.wanted(op, state, profile_of(profiles, app))?;
             let cpu = self.cpu_for(op, state, profiles, app)?;
             self.apply_active(op, state, target, cpu)?;

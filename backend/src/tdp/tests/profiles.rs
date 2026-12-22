@@ -300,17 +300,24 @@ fn a_profile_is_turned_on_and_off_where_nothing_sets_limits() {
 #[test]
 fn a_switch_while_the_firmware_does_not_answer_is_refused() {
     let silent = |bench: &Bench| bench.state().unreadable = vec![("ppt_pl1_spl/max_value", 5)];
+    let why = "the firmware did not answer with its TDP limits; try again";
     run(async {
-        let bench = with_profile().await;
+        let mut profile = values(SILENT, "silent");
+        profile["epp"] = json!("power");
+        let mut global = values([16, 25, 30], "balanced");
+        global["epp"] = json!("balance_power");
+        let saved = json!({"settings": global, "game_profiles": {"7": profile}});
+        let bench = Bench::new("83N0").saved_as(saved).started().await;
         bench.play("7");
         bench.pass_after(5).await;
         for on in [false, true] {
             let (before, runs) = (bench.file(), bench.firmware());
             silent(&bench);
+            bench.wrote();
             let text = bench
                 .refusal("set_game_profile_active", json!(["7", on]))
                 .await;
-            assert!(!text.is_empty());
+            assert_eq!((text.as_str(), bench.wrote().len()), (why, 0));
             bench.state().unreadable.clear();
             assert_eq!((bench.file(), bench.firmware()), (before, runs), "{text}");
             bench
@@ -330,7 +337,6 @@ fn a_switch_while_the_firmware_does_not_answer_is_refused() {
             bench.pass_after(5).await;
             let before = bench.file();
             silent(&bench);
-            let why = "the firmware did not answer with its TDP limits; try again";
             let args = json!(["7", true]);
             let text = bench.refusal("set_game_profile_active", args.clone()).await;
             assert_eq!(text, why);
