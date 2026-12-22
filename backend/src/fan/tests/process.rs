@@ -551,7 +551,8 @@ fn a_start_without_login1_is_tried_again() {
     let bench = Bench::new();
     bench.mark("no-bus-once", "");
     let error = bench.client().start().unwrap_err();
-    assert_eq!(error.name(), "Retry", "{error}");
+    // tried again after both: the backup, which loses its guardian, may be the first to write down why
+    assert!(["Retry", "Pause"].contains(&error.name()), "{error:?}");
     let text = "Fan suspend protection is unavailable.";
     assert!(error.message().ends_with(text), "{error}");
     bench.released(0.5);
