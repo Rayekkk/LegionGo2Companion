@@ -80,6 +80,13 @@ struct FakeState {
     breaks_after: Option<usize>,
 }
 
+/// Whether the write asked for now is the one that meets the bug.
+fn breaks(state: &mut FakeState) -> bool {
+    let now = state.breaks_after == Some(0);
+    state.breaks_after = state.breaks_after.and_then(|left| left.checked_sub(1));
+    now
+}
+
 impl Default for FakeState {
     fn default() -> Self {
         let mut mmio_bytes = HashMap::new();
@@ -167,12 +174,10 @@ impl RgbHw for FakeHw {
         let text = String::from_utf8_lossy(payload).trim().to_owned();
         let payload = {
             let mut st = self.state.lock().unwrap();
-            if st.breaks_after == Some(0) {
-                st.breaks_after = None;
+            if breaks(&mut st) {
                 drop(st);
                 panic!("a bug");
             }
-            st.breaks_after = st.breaks_after.map(|left| left - 1);
             st.writes.push((attr.clone(), text.clone()));
             if st.ignore_write_attr.as_deref() == Some(attr.as_str()) {
                 return Ok(payload.len());
@@ -232,6 +237,11 @@ impl RgbHw for FakeHw {
             *byte &= !layout.mask();
         } else {
             *byte |= layout.mask();
+        }
+        // after the write: that is what has to be undone
+        if breaks(&mut st) {
+            drop(st);
+            panic!("a bug");
         }
         Ok(true)
     }
@@ -896,6 +906,7 @@ fn a_change_interrupted_by_a_bug_is_undone_by_the_monitor() {
     for (rpc, args) in [
         ("rgb_set_control_enabled", json!([true])),
         ("rgb_set_effect", json!(["breathe"])),
+        ("rgb_set_power_led", json!([true])),
         ("rgb_restore_original", json!([])),
     ] {
         run(async {
@@ -906,8 +917,11 @@ fn a_change_interrupted_by_a_bug_is_undone_by_the_monitor() {
                     let on = rig.call("rgb_set_control_enabled", vec![json!(true)]).await;
                     assert_eq!(on["ok"], true, "{on}");
                     rig.call("rgb_set_brightness", vec![json!(20)]).await;
+                    let off = rig.call("rgb_set_power_led", vec![json!(false)]).await;
+                    assert_eq!(off["ok"], true, "{off}");
                 }
-                let look = || attrs.map(|attr| rig.attr(attr));
+                let power = || rig.hw.lock().unwrap().mmio_bytes[&POWER_LED_GO2.address()];
+                let look = || (attrs.map(|attr| rig.attr(attr)), power());
                 let before = look();
                 rig.hw.lock().unwrap().breaks_after = Some(step);
                 let op = rig.op(Kind::Work).0;
