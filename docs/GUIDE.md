@@ -806,8 +806,8 @@ conflicting driver, a driver on the EC ports, another process with `/dev/port` o
 activation and are named; a foreign raw-port reader can also block telemetry without proving an
 active fan override. A passive reading that fails without an owner shows **Fan reading
 unavailable**; **Take over fan control** then starts a session, which still runs every check above. A leftover EC override with no live owner, for example
-after both fan processes were killed, is released to firmware automatic when the next session
-starts.
+after both fan processes were killed, is released to firmware automatic at the next start or when
+Companion is uninstalled; on known BIOS and EC versions also when no temperature can be read.
 
 Recovery requires a functioning kernel and EC transport. Recovery after a whole-system hang and
 a firmware-enforced lease have not been established. Userspace locks cannot exclude firmware/SMM
