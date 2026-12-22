@@ -176,18 +176,24 @@ export const FanPage: FC<{viewVisible?: boolean; isViewVisible?: () => boolean; 
   const mutationEpoch = useRef(0), busyRef = useRef(false), acceptedRevision = useRef(-1);
   const scopeRef = useRef(scope), statusRef = useRef<FanState | null>(null);
   scopeRef.current = scope; dirtyRef.current = dirty;
-  const curvesOf = (state: FanState) => JSON.stringify([state.settings.global_curve,state.settings.presets]);
+  const savedCurve = (state: FanState, of: string) =>
+    JSON.stringify(of === "global" ? state.settings.global_curve : state.settings.presets[of]);
   const accept = (next: FanState) => {
     if (!mounted.current) return;
     if (next.settings.revision < acceptedRevision.current) return;
     acceptedRevision.current = next.settings.revision;
-    // A change that touched no curve (a switch here, a fault that turned the fan off) leaves the drafts saveable.
+    // A draft stays saveable while nothing changed the curve it belongs to (a switch here, a fault that turned the
+    // fan off). One that is what is saved now needs no saving: a curve can be saved although the fan refused it.
     const before = statusRef.current;
-    if (before && curvesOf(before) === curvesOf(next)) {
-      if (baseRevision.current === before.settings.revision) baseRevision.current = next.settings.revision;
-      for (const entry of Object.values(drafts.current))
-        if (entry.revision === before.settings.revision) entry.revision = next.settings.revision;
+    if (before) {
+      const same = (of: string) => savedCurve(before,of) === savedCurve(next,of);
+      if (baseRevision.current === before.settings.revision && same(scopeRef.current)) baseRevision.current = next.settings.revision;
+      for (const [of,entry] of Object.entries(drafts.current))
+        if (entry.revision === before.settings.revision && same(of)) entry.revision = next.settings.revision;
     }
+    for (const [of,entry] of Object.entries(drafts.current))
+      if (JSON.stringify(entry.curve) === savedCurve(next,of)) entry.dirty = false;
+    if (dirtyRef.current && JSON.stringify(draftRef.current) === savedCurve(next,scopeRef.current)) {dirtyRef.current=false;setDirty(false);}
     statusRef.current = next;
     setReadError("");
     setStatus(next);
@@ -211,7 +217,7 @@ export const FanPage: FC<{viewVisible?: boolean; isViewVisible?: () => boolean; 
     if (!draft) return;
     drafts.current[scope]={curve:clone(draft),dirty,revision:baseRevision.current};
     onEditorChange?.({scope,selected,drafts:JSON.parse(JSON.stringify(drafts.current)),rpmStep});
-  }, [draft,dirty,scope,selected,rpmStep]);
+  }, [draft,dirty,scope,selected,rpmStep,status?.settings.revision]);
   useEffect(() => {
     if (!visible) return;
     setReadingNow(Date.now());

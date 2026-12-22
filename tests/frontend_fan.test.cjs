@@ -349,6 +349,37 @@ run(async()=>{
   label(ct,'Curve').props.onChange({data:'global'});ct=crashed.render();
   button(ct,'Save global curve').props.onClick();await flush();ct=crashed.render();
   assert.equal(crashed.getState().settings.global_curve[0][0],51);crashed.unmount();
+  // A curve can be saved although the fan refused it: it is no draft any more, and the other drafts stay saveable.
+  const kept=harness({...initial,settings:{...initial.settings,enabled:true}});kept.render();await flush();let kt=kept.render();
+  find(kt,n=>n.type===kept.exports.CurveGraph).props.edit(0,51,0);kt=kept.render();
+  label(kt,'Curve').props.onChange({data:'silent'});kt=kept.render();
+  find(kt,n=>n.type===kept.exports.CurveGraph).props.edit(0,52,0);kt=kept.render();
+  const refused=json(find(kt,n=>n.type===kept.exports.CurveGraph).props.curve);
+  kept.failSave(true);button(kt,'Assign curve to Silent').props.onClick();await flush();kept.failSave(false);
+  kept.foreign(s=>{s.settings.presets.silent=refused;s.settings.enabled=false;s.settings.revision++;s.error='The fan refused the curve.';});
+  kept.poll();await flush();kt=kept.render();
+  assert.equal(button(kt,'Assign curve to Silent').props.disabled,true,'what is saved is not a draft');
+  find(kt,n=>n.type===kept.exports.CurveGraph).props.edit(0,53,0);kt=kept.render();
+  button(kt,'Assign curve to Silent').props.onClick();await flush();kt=kept.render();
+  assert.equal(kept.getState().settings.presets.silent[0][0],53,'and can be edited and saved again');
+  label(kt,'Curve').props.onChange({data:'global'});kt=kept.render();
+  button(kt,'Save global curve').props.onClick();await flush();
+  assert.equal(kept.getState().settings.global_curve[0][0],51,'a change of another curve does not lock this draft');kept.unmount();
+  // The full screen editor hands back also the revision that moved on under its draft.
+  const page=harness({...initial,settings:{...initial.settings,enabled:true}});page.render();await flush();
+  button(page.render(),'Full screen curve editor').props.onClick();page.render();
+  const shown=page.getModal(),dialog=harness(page.getState());
+  const dialogProps={fullscreen:true,initialEditor:shown.node.props.initial,onEditorChange:shown.node.props.onResult};
+  dialog.render(undefined,dialogProps);await flush();let ft=dialog.render(undefined,dialogProps);
+  find(ft,n=>n.type===dialog.exports.CurveGraph).props.edit(0,51,0);ft=dialog.render(undefined,dialogProps);
+  find(ft,n=>n.type==='DialogButton'&&n.props.children==='Save global curve').props.onClick();await flush();ft=dialog.render(undefined,dialogProps);
+  find(ft,n=>n.type===dialog.exports.CurveGraph).props.edit(0,52,0);dialog.render(undefined,dialogProps);
+  dialog.foreign(s=>{s.settings.enabled=false;s.settings.revision++;s.error='Fan watchdog stopped.';});
+  dialog.poll();await flush();dialog.render(undefined,dialogProps);
+  page.foreign(s=>Object.assign(s,dialog.getState()));
+  shown.Close();page.render();await flush();let pt=page.render();
+  button(pt,'Save global curve').props.onClick();await flush();
+  assert.equal(page.getState().settings.global_curve[0][0],52,'A draft from the editor is saved after a fault');page.unmount();dialog.unmount();
   // Own ON/OFF bumps the revision without CAS; unsaved drafts (current and other scopes) must stay saveable.
   const on=json(initial);on.settings.enabled=true;on.telemetry={active:true,automatic:false};
   const own=harness(on);own.render();await flush();let ot=own.render();
