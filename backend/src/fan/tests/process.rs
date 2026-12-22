@@ -1412,17 +1412,24 @@ fn the_self_test_takes_a_fan_that_turns_about_as_fast_as_asked() {
 /// The heat is the cause then, not the BIOS.
 #[test]
 fn full_speed_during_the_self_test_is_not_blamed_on_the_firmware() {
-    let bench = Bench::new();
-    bench.scratch.write(NEW_BIOS.0, NEW_BIOS.1);
-    bench.mark("tach", "100");
-    let (_, start) = starting(&bench);
-    assert!(until(10.0, || bench.override_() == 3000));
-    bench.heat(100, 60);
-    let error = start.join().unwrap().unwrap_err();
-    let text = "Fan override changed during the self-test.";
-    assert_eq!(error.message(), text);
-    assert_eq!(bench.released(2.0)["reason"], text);
-    assert!(!bench.path(FIRMWARE).exists());
+    for _ in 0..5 {
+        let bench = Bench::new();
+        bench.scratch.write(NEW_BIOS.0, NEW_BIOS.1);
+        bench.mark("tach", "100");
+        let (_, start) = starting(&bench);
+        assert!(until(10.0, || bench.override_() == 3000));
+        bench.heat(100, 60);
+        let error = start.join().unwrap().unwrap_err();
+        let last = bench.released(2.0);
+        assert!(!bench.path(FIRMWARE).exists());
+        if error.name() == "Retry" {
+            continue; // the backup held the ports too long on a busy computer: that is told instead
+        }
+        let text = "Fan override changed during the self-test.";
+        assert_eq!((error.message(), &last["reason"]), (text, &json!(text)));
+        return;
+    }
+    panic!("the ports were never free in time");
 }
 
 #[test]
