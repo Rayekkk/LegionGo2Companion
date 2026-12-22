@@ -439,6 +439,75 @@ run(async () => {
     assert.deepEqual(Array.from(h.calls.filter(c => c.name === 'apply_tdp').at(-1).args), [16000, 25000, 30000, '', 'balanced', '111']);
     assert.equal(custom(), undefined); h.unmount();
   });
+  const customSettings = { enabled: true, spl: 18000, sppt: 24000, fppt: 31000, active_preset: 'custom', advanced_tdp_control: true };
+  const withAdvanced = (saved, more = {}) => ({ get_settings: () => ({ ...saved }),
+    set_advanced_tdp_control: on => { saved.advanced_tdp_control = on; return { ok: true }; }, ...more });
+  await test('Separate boost limits off shows the saved limits, not the unsaved draft', async () => {
+    const h = mount({ responses: withAdvanced({ ...customSettings }) }); await ready(h);
+    field(h.render(), 'Sustained power · 18 W').props.onChange(20);
+    let view = h.render(); assert.ok(field(view, 'Slow boost · +6 W'));
+    field(view, 'Separate boost limits').props.onChange(false); await settle(); view = h.render();
+    assert.equal(field(view, 'Separate boost limits').props.checked, false);
+    assert.equal(customSection(view).props.title, 'Custom limits');
+    assert.ok(field(view, 'Sustained power · 18 W'), 'a draft is never shown as applied');
+    assert.equal(field(view, 'Slow boost · +6 W'), undefined);
+    assert.equal(enableDescription(h), 'Global: Custom · 18 W');
+    field(view, 'Separate boost limits').props.onChange(true); await settle(); view = h.render();
+    assert.ok(field(view, 'Slow boost · +6 W'), 'the stored boosts return'); assert.ok(field(view, 'Fast boost · +13 W'));
+    assert.equal(count(h, 'apply_tdp'), 0); h.unmount();
+  });
+  await test('Separate boost limits off on a game charger shows the saved limits of both sources', async () => {
+    const h = mount({ game: 222, responses: withAdvanced({ ...customSettings }, { get_power_source: { ac: true },
+      get_game_profile: () => separateProfile([16, 22, 29], 'custom', [20, 26, 33], 'custom') }) }); await ready(h);
+    field(h.render(), 'Sustained power · 20 W').props.onChange(22);
+    field(h.render(), 'Separate boost limits').props.onChange(false); await settle(); let view = h.render();
+    assert.equal(customSection(view).props.title, 'Custom limits');
+    assert.ok(field(view, 'Sustained power · 20 W')); assert.equal(field(view, 'Slow boost · +6 W'), undefined);
+    field(view, 'Edit settings for').props.onChange({ data: 'battery' }); view = h.render();
+    assert.ok(field(view, 'Sustained power · 16 W')); h.unmount();
+  });
+  await test('a failed read after Separate boost limits keeps the draft unsaved', async () => {
+    const h = mount({ responses: withAdvanced({ ...customSettings }) }); await ready(h);
+    field(h.render(), 'Sustained power · 18 W').props.onChange(20);
+    h.responses.get_settings = () => { throw Error('settings offline'); };
+    field(h.render(), 'Separate boost limits').props.onChange(false); await settle(); const view = h.render();
+    assert.equal(field(view, 'Separate boost limits').props.checked, false);
+    assert.equal(field(view, 'Separate boost limits').props.description, 'settings offline');
+    assert.ok(field(view, 'Sustained power · 20 W'));
+    assert.equal(customSection(view).props.title, 'Custom limits · unsaved'); h.unmount();
+  });
+  await test('a refused preset keeps the draft unsaved on the battery and on the charger', async () => {
+    const battery = mount(); await ready(battery);
+    field(battery.render(), 'Sustained power · 15 W').props.onChange(20);
+    battery.defer('apply_tdp'); pickPreset(battery, 'performance'); await settle();
+    battery.reject(battery.pending('apply_tdp')); await settle(); let view = battery.render();
+    assert.equal(presetButton(view, 'custom').props.children, '> Custom');
+    assert.ok(field(view, 'Sustained power · 20 W'));
+    assert.equal(customSection(view).props.title, 'Custom limits · unsaved');
+    assert.equal(button(view, 'Apply').props.description, 'Unsaved changes'); battery.unmount();
+    const charger = mount({ game: 222, responses: { get_power_source: { ac: true },
+      get_game_profile: () => separateProfile(WATTS.balanced, 'balanced', [20, 26, 33], 'custom') } }); await ready(charger);
+    field(charger.render(), 'Sustained power · 20 W').props.onChange(22);
+    charger.defer('set_game_ac_profile'); pickPreset(charger, 'performance'); await settle();
+    charger.reject(charger.pending('set_game_ac_profile')); await settle(); view = charger.render();
+    assert.equal(customSection(view).props.title, 'Custom limits · unsaved');
+    field(view, 'Edit settings for').props.onChange({ data: 'battery' });
+    assert.equal(charger.modals.at(-1).props.strTitle, 'Discard unsaved changes?');
+    charger.modals.at(-1).props.onOK(); await settle();
+    field(charger.render(), 'Edit settings for').props.onChange({ data: 'charger' }); view = charger.render();
+    assert.ok(field(view, 'Sustained power · 20 W'), 'Discard brings the saved limits back');
+    assert.equal(customSection(view).props.title, 'Custom limits'); charger.unmount();
+  });
+  for (const failure of [false, true]) await test(`an old preset ${failure ? 'failure' : 'success'} leaves the draft of the new game alone`, async () => {
+    const h = mount({ game: 111 }); await ready(h);
+    field(h.render(), 'Sustained power · 11 W').props.onChange(13);
+    h.defer('apply_tdp'); pickPreset(h, 'performance'); await settle(); const old = h.pending('apply_tdp');
+    await h.game(222); assert.equal(customSection(h.render()).props.title, 'Custom limits');
+    field(h.render(), 'Sustained power · 22 W').props.onChange(24);
+    failure ? h.reject(old) : h.resolve(old, { ok: true }); await settle(); const view = h.render();
+    assert.ok(field(view, 'Sustained power · 24 W'));
+    assert.equal(customSection(view).props.title, 'Custom limits · unsaved'); h.unmount();
+  });
   await test('leaving the page asks first only while Custom limits are not applied', async () => {
     const h = mount(); let check; h.renderWith({ guardLeave: fn => { check = fn; } }); await ready(h);
     assert.equal(check(), null, 'nothing unsaved: leaving asks nothing');

@@ -40,6 +40,8 @@ All notable changes to Legion Go 2 Companion, newest first.
 - A RyzenAdj that hangs no longer keeps the limits and CPU settings from being given back when the plugin stops.
 - A change made just as a game's own profile is turned off no longer replaces that profile.
 - With separate limits on the charger, the page shows the preset and limits of the power source in use.
+- Unsaved Custom limits stay marked as unsaved when a preset is refused, and changing **Separate boost limits** no
+  longer shows them as applied.
 
 **WiFi**
 - Band settings work with network names that are not ASCII and with more than 32 saved networks, and undoing a change

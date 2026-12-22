@@ -15,7 +15,7 @@ import {
 import {
   GameProfile, applyTdp, deleteGameProfile, getGameProfile, getSettings, retryExtras, savedTuning,
   setAdvancedTdpControlCall, setExtrasUnlockedCall, setGameAcProfile, setGameProfileActive, setPluginEnabled,
-  setSeparateBatteryPresetsCall, toMw, toW,
+  setSeparateBatteryPresetsCall, toMw,
 } from "./tdp_api";
 import { type Scope, type TdpState } from "./tdp_state";
 
@@ -63,10 +63,9 @@ export const powerSection = (s: TdpState) => {
     const prevPreset = preset;
     const prevTuning = tuning, prevAcTuning = acTuning;
     const setSourcePreset = editingAc ? setAcPreset : setBatteryPreset;
-    // A preset replaces the Custom sliders, so their draft is dropped without asking.
-    clearDraft();
     setSourcePreset(key);
     if (key === "custom") {
+      clearDraft();
       if (!advancedTdpControl) setActive(simpleTuning(active.spl, caps, minW));
       finishOperation(scope);
       return;
@@ -92,6 +91,8 @@ export const powerSection = (s: TdpState) => {
         else setSavedPreset(key);
         done(appId ? `${PRESET_LABELS[key]} saved for ${game!.name}.` : `${PRESET_LABELS[key]} applied.`);
       }
+      // A preset replaces the Custom sliders, so their draft is dropped without asking.
+      clearDraft();
     } catch (e: unknown) {
       if (!operationCurrent(scope)) return;
       setSourcePreset(prevPreset);
@@ -425,47 +426,27 @@ export const moreSection = (s: TdpState) => {
       if (!operationCurrent(op)) return;
       setAdvancedTdpControl(checked);
       setFailure(null);
-      clearDraft();
     } catch (error) {
       if (operationCurrent(op)) showError("advanced", error);
       return;
     }
-    if (!checked) {
-      const battery = absolute(tuning), charging = absolute(acTuning);
-      if (resolvedPreset(battery.spl, battery.sppt, battery.fppt,
-          perGame ? savedPreset : globalProfile.preset, presets) === "custom")
-        setTuning(simpleTuning(tuning.spl, caps, minW));
-      if (resolvedPreset(charging.spl, charging.sppt, charging.fppt,
-          savedAcPreset, presets) === "custom")
-        setAcTuning(simpleTuning(acTuning.spl, caps, minW));
-      setGlobalProfile((current) => {
-        if (resolvedPreset(current.spl, current.sppt, current.fppt, current.preset, presets) !== "custom")
-          return current;
-        return { ...absolute(simpleTuning(current.spl,
-          caps, minW)), preset: current.preset };
-      });
-    } else {
-      try {
-        const settings = await getSettings();
-        if (!operationCurrent(op)) return;
-        const global = fromAbsolute(toW(settings.spl), toW(settings.sppt), toW(settings.fppt));
-        setGlobalProfile({ ...absolute(global), preset: settings.active_preset });
-        if (perGame && game) {
-          const appId = game.appId;
-          const profile = await getGameProfile(appId);
-          if (!operationCurrent(op)) return;
-          if (profile.exists) {
-            const p = profile.profile;
-            const ac = profile.ac_profile;
-            setTuning(fromAbsolute(toW(p.spl), toW(p.sppt), toW(p.fppt)));
-            setAcTuning(fromAbsolute(toW(ac.spl), toW(ac.sppt), toW(ac.fppt)));
-          }
-        } else {
-          setTuning(global);
-        }
-      } catch (error) {
-        if (operationCurrent(op)) showError("advanced", error);
+    try {
+      // The saved limits, as the backend applies them now: an unsaved draft is not among them.
+      const settings = await getSettings();
+      if (!operationCurrent(op)) return;
+      const global = savedTuning(settings, settings.active_preset, presets, checked, caps, minW).tuning;
+      const profile = perGame && game ? await getGameProfile(game.appId) : null;
+      if (!operationCurrent(op)) return;
+      setGlobalProfile({ ...absolute(global), preset: settings.active_preset });
+      if (!profile) setTuning(global);
+      else if (profile.exists) {
+        const { profile: p, ac_profile: ac } = profile;
+        setTuning(savedTuning(p, p.preset, presets, checked, caps, minW).tuning);
+        setAcTuning(savedTuning(ac, ac.ac_preset, presets, checked, caps, minW).tuning);
       }
+      clearDraft();
+    } catch (error) {
+      if (operationCurrent(op)) showError("advanced", error);
     }
     } finally { finishOperation(op); }
   };
