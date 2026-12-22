@@ -43,7 +43,8 @@ All notable changes to Legion Go 2 Companion, newest first.
   killed.
 - A short wait for the fan controller at 100 °C no longer hands the fan back to the firmware for a moment.
 - After both of its background processes were killed, the fan is given back also when a temperature cannot be read at
-  that moment, and when the plugin is removed. When the console refuses that at first, it is tried again for a minute.
+  that moment, when the next start fails, and when the plugin is removed. When the console refuses that at first, it is
+  tried again for a minute.
 - Unsaved curve changes can still be saved after an error turned Fan Control off.
 
 **TDP**
@@ -54,6 +55,7 @@ All notable changes to Legion Go 2 Companion, newest first.
 - A RyzenAdj that hangs no longer keeps the limits and CPU settings from being given back when the plugin stops.
 - **Retry helper download** fetches RyzenAdj again also when its file disappeared while the plugin ran.
 - A change made just as a game's own profile is turned off no longer replaces that profile.
+- Where nothing can set the limits, **This game** and **Global** turn the game's own CPU settings on and off.
 - With separate limits on the charger, the page shows the preset and limits of the power source in use.
 - Unsaved Custom limits stay marked as unsaved when a preset is refused, and changing **Separate boost limits** no
   longer shows them as applied.
