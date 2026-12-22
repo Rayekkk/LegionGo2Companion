@@ -348,6 +348,15 @@ run(async () => {
     assert.equal(scopeMenu(h.render()).props.selectedOption, 'global'); assert.equal(cpu(h.render()).props.appId, '');
     assert.equal(count(h, 'apply_tdp'), 0); h.unmount();
   });
+  await test('without a TDP provider Global turns off also a profile that a CPU change created', async () => {
+    const h = mount({ game: 111, responses: { get_caps: { ...noHelper, tdp_available: false, wmi: false },
+      get_game_profile: { exists: false } } });
+    await ready(h); chooseScope(h, 'game'); await settle();
+    assert.equal(cpu(h.render()).props.appId, '111'); // from here a CPU change makes the profile, and the page is not told
+    chooseScope(h, 'global'); await settle();
+    assert.equal(JSON.stringify(h.calls.filter(c => c.name === 'set_game_profile_active').map(c => c.args)), '[["111",false]]');
+    assert.equal(scopeMenu(h.render()).props.selectedOption, 'global'); h.unmount();
+  });
   await test('the power summary never presents draft limits before profile confirmation', async () => {
     const h = mount({ game: 111 }); h.defer('get_game_profile'); await ready(h);
     assert.equal(enableDescription(h), 'Reading profile…');
