@@ -41,7 +41,7 @@ export const powerSection = (s: TdpState) => {
   const { beginOperation, operationCurrent, finishOperation, done, showError, failureFor, clearDraft, dirtyRef,
     draftBaseRef, preset, setBatteryPreset, setAcPreset, tuning, setTuning, acTuning, setAcTuning, active, setActive,
     advancedTdpControl, caps, minW, presets, editingAc, setEditingAc, perGame, setPerGame, game,
-    acSeparate, setAcSeparate, acOnline, tdpAvailable, enabled, setEnabled, setSavedPreset, savedPreset, profileExists,
+    acSeparate, setAcSeparate, acOnline, tdpAvailable, enabled, setEnabled, setSavedPreset, savedPreset,
     setSavedAcPreset, savedAcPreset, globalProfile, setGlobalProfile, adoptGlobalSettings, showGameProfile,
     setProfileAttempt, profilePending, profileError, info, extrasUnlocked, stdCaps, cpuBusy, loading,
     cpuBusyOwnersRef, separateBattery, batteryPresets, running: backendRunning } = s;
@@ -108,10 +108,10 @@ export const powerSection = (s: TdpState) => {
     if (!op) return;
     const app = game;
     try {
-      // Without a TDP provider the choice only selects which CPU settings to edit; those of a profile that is off
-      // can be changed once it is on.
+      // Without a TDP provider a profile still has CPU settings: it is turned on and off, and nothing else is written.
       if (!tdpAvailable) {
-        const stored = next !== "global" && profileExists ? await getGameProfile(app.appId) : null;
+        const stored = next !== "global" ? await getGameProfile(app.appId) : null;
+        if (!stored) await setGameProfileActive(app.appId, false);
         if (!operationCurrent(op)) return;
         if (stored?.exists && stored.active === false) {
           await setGameProfileActive(app.appId, true);

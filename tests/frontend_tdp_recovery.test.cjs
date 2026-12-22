@@ -247,8 +247,8 @@ run(async () => {
     const applies = count(h, 'apply_tdp');
     assert.equal(scopeMenu(view).props.disabled, false);
     chooseScope(h, 'global'); await settle(); view = h.render();
-    assert.equal(cpu(view).props.appId, '', 'without TDP the choice only picks the CPU settings');
-    assert.equal(count(h, 'set_game_profile_active'), 0);
+    assert.equal(cpu(view).props.appId, '', 'without TDP the choice picks the CPU settings');
+    assert.equal(count(h, 'set_game_profile_active'), 1, 'and turns the profile off');
     chooseScope(h, 'game'); await settle(); view = h.render();
     assert.equal(cpu(view).props.appId, '111'); assert.equal(count(h, 'apply_tdp'), applies);
     h.defer('retry_extras'); const retry = button(view, 'Retry helper download'); retry.props.onClick(); retry.props.onClick();
@@ -339,6 +339,13 @@ run(async () => {
     assert.equal(JSON.stringify(h.calls.filter(c => c.name === 'set_game_profile_active').map(c => c.args)), '[["111",true]]');
     h.resolve(turnedOn, {}); await settle();
     assert.equal(scopeMenu(h.render()).props.selectedOption, 'game'); assert.equal(cpu(h.render()).props.appId, '111');
+    // And off again: until the console has done it, the game does not use Global.
+    h.defer('set_game_profile_active', 1); chooseScope(h, 'global'); await settle();
+    assert.equal(scopeMenu(h.render()).props.selectedOption, 'game');
+    const turnedOff = h.pending('set_game_profile_active');
+    assert.equal(JSON.stringify(h.calls.filter(c => c.name === 'set_game_profile_active').at(-1).args), '["111",false]');
+    h.resolve(turnedOff, {}); await settle();
+    assert.equal(scopeMenu(h.render()).props.selectedOption, 'global'); assert.equal(cpu(h.render()).props.appId, '');
     assert.equal(count(h, 'apply_tdp'), 0); h.unmount();
   });
   await test('the power summary never presents draft limits before profile confirmation', async () => {
