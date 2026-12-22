@@ -249,6 +249,70 @@ fn a_module_that_could_not_look_at_the_fan_is_not_off() {
     }
 }
 
+/// An EC that can never be read: no port file, or a tach that cannot be.
+const NO_LOOK: [fn(&Bench); 2] = [
+    |bench| std::fs::remove_file(bench.path("ec")).unwrap(),
+    |bench| bench.poke(0xC6C0, &[0xFF, 0xFF]),
+];
+
+#[test]
+fn a_fan_that_can_never_be_looked_at_is_told_once() {
+    for (case, break_it) in NO_LOOK.into_iter().enumerate() {
+        let bench = Bench::new();
+        break_it(&bench);
+        let (env, fan) = module(&bench, false);
+        let off = || fan.withdraw(op(&env, Name::Fan, Kind::Cleanup).0);
+        run(async {
+            fan.start(op(&env, Name::Fan, Kind::Start).0).await.unwrap();
+            let told = off().await.unwrap_err();
+            assert!(told.message().contains("Retry the cleanup"), "{told:?}");
+            assert!(env.diag.find("release_unconfirmed").is_none(), "{case}");
+            off().await.unwrap_or_else(|e| panic!("{case}: {e:?}"));
+            assert!(env.diag.find("release_unconfirmed").is_some(), "{case}");
+        });
+    }
+}
+
+/// What a killed session left is ours to release, by its record and then by what the module remembers.
+#[test]
+fn a_release_that_is_owed_is_told_every_time_without_a_look() {
+    for (case, break_it) in NO_LOOK.into_iter().enumerate() {
+        let bench = Bench::new();
+        killed_together(&bench, ["guardian_pid", "backup_pid"]);
+        break_it(&bench);
+        let (env, fan) = module(&bench, false);
+        let off = || fan.withdraw(op(&env, Name::Fan, Kind::Cleanup).0);
+        run(async {
+            for _ in 0..3 {
+                assert!(off().await.is_err(), "{case}: with the record");
+            }
+            std::fs::remove_dir_all(bench.path("run/legiongo2companion-fan")).unwrap();
+            for _ in 0..3 {
+                assert!(off().await.is_err(), "{case}: without it");
+            }
+        });
+        assert!(env.diag.find("release_unconfirmed").is_none(), "{case}");
+    }
+}
+
+/// A look that works in between releases what it finds, and the next one that fails is told again.
+#[test]
+fn a_look_that_works_again_releases_and_starts_over() {
+    let bench = Bench::new();
+    bench.poke_override(256);
+    let (env, fan) = module(&bench, false);
+    let off = || fan.withdraw(op(&env, Name::Fan, Kind::Cleanup).0);
+    run(async {
+        let ports = bench.lock_ports();
+        off().await.unwrap_err();
+        drop(ports);
+        off().await.unwrap();
+        assert_eq!(bench.override_(), 0);
+        let _ports = bench.lock_ports();
+        off().await.unwrap_err();
+    });
+}
+
 /// Whoever holds the ports too long for a look: that says nothing about the fan, and our record says it is ours.
 #[test]
 fn a_leftover_is_released_also_when_the_look_at_it_failed() {

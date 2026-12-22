@@ -182,6 +182,7 @@ impl Fan {
             monitor: RefCell::default(),
             monitoring: Cell::new(false),
             owed: Cell::default(),
+            unseen: Cell::default(),
             store: RefCell::default(),
             now: RefCell::default(),
         }))
@@ -199,6 +200,8 @@ struct Control {
     monitoring: Cell<bool>,
     /// Since when what a session of ours left is still to be released; a new session removes the record of it.
     owed: Cell<Option<f64>>,
+    /// The user was told that nobody could look at the fan, and no look has worked since.
+    unseen: Cell<bool>,
     store: RefCell<Option<Store>>,
     now: RefCell<Now>,
 }
@@ -751,11 +754,18 @@ impl Control {
             ));
         }
         let hardware = self.hardware.clone();
-        // where the look can never succeed, nothing was ever written
         if freed.is_none() && op.blocking(move |_| hardware.platform()).await.is_ok() {
-            return Err(fault(
-                "The fan controller could not be read, so it is not known whether the firmware has the fan.",
-            ));
+            // told once: a guardian reads the same way before its first write, so it could not release anything either
+            if !self.unseen.replace(true) {
+                return Err(fault(
+                    "The fan controller could not be read, so it is not known whether the firmware has the fan. \
+                     Retry the cleanup to turn the module off anyway.",
+                ));
+            }
+            op.event("release_unconfirmed")
+                .warning()
+                .with(Key::Stage, stage)
+                .log();
         }
         Ok(())
     }
@@ -783,8 +793,13 @@ impl Control {
 
     async fn read_automatic(&self, op: &Op) -> Result<Value, Error> {
         let hardware = self.hardware.clone();
-        op.blocking(move |op| Ok(hardware.read_automatic(&op.diag)))
-            .await
+        let seen = op
+            .blocking(move |op| Ok(hardware.read_automatic(&op.diag)))
+            .await?;
+        if seen["ownership"]["state"] != "unavailable" {
+            self.unseen.set(false);
+        }
+        Ok(seen)
     }
 
     async fn unload(&self, op: &Op) -> Result<(), Error> {
