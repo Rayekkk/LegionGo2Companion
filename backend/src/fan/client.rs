@@ -292,7 +292,8 @@ impl Client {
                 }
                 _ => {}
             }
-            if io.process.as_mut().is_none_or(|p| ended(p, 0.0)) {
+            // its backup kills it when it fails first; the connection can be gone a moment before the process is
+            if self.over() || io.process.as_mut().is_none_or(|p| ended(p, 0.0)) {
                 return Err(retry("Fan watchdog exited before it was ready."));
             }
         }

@@ -1552,6 +1552,17 @@ fn the_last_words_of_a_dead_guardian_are_heard() {
     assert_eq!(client.close(), Ok(()));
 }
 
+/// Killed by its backup, which failed first: the connection is gone a moment before the process.
+#[test]
+fn a_connection_lost_before_the_guardian_is_ready_is_a_retry() {
+    let bench = Bench::new();
+    let script = "exec 0<&-; sleep 0.5".to_owned();
+    let client = Client::new(Arc::new(Scripted(bench.host(), script)));
+    let error = client.start().unwrap_err();
+    let text = "Fan watchdog exited before it was ready.";
+    assert_eq!((error.name(), error.message()), ("Retry", text));
+}
+
 /// Three seconds, and what a self-test may take.
 #[test]
 fn a_guardian_that_says_nothing_is_given_up() {

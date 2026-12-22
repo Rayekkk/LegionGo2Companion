@@ -41,6 +41,8 @@ All notable changes to Legion Go 2 Companion, newest first.
 - If the full-screen curve editor cannot be shown, only its window closes; Steam stays on screen.
 - An external AMD graphics card no longer turns it off, and it can be turned on again after its background process was
   killed.
+- A background process that ends while Fan Control is starting is started again instead of turning it off for good, and
+  the reason a start was refused is always shown.
 - A short wait for the fan controller at 100 °C no longer hands the fan back to the firmware for a moment.
 - After both of its background processes were killed, the fan is given back also when a temperature cannot be read at
   that moment, when the next start fails, and when the plugin is removed. When the console refuses that at first, it is
