@@ -361,6 +361,46 @@ fn a_switch_while_the_firmware_does_not_answer_is_refused() {
     }
 }
 
+/// 40/43/53 W is above what is assumed without an answer: nothing may be saved from that, and a CPU setting needs no
+/// range at all.
+#[test]
+fn saved_limits_are_not_lowered_while_the_firmware_does_not_answer() {
+    run(async {
+        let own = [40, 43, 53];
+        let saved = json!({"settings": values(own, "custom"), "game_profiles": {"7": values(own, "custom")}});
+        let bench = Bench::new("83N6").saved_as(saved).started().await;
+        bench.play("8");
+        bench.pass_after(5).await;
+        let before = bench.file();
+        bench.state().unreadable = vec![("ppt_pl1_spl/max_value", 5)];
+        let why = "the firmware did not answer with its TDP limits; try again";
+        let text = bench.refusal("apply_tdp", stored("7", [39, 43, 53], "custom"));
+        assert_eq!(text.await, why);
+        let charger = json!(["7", 40_000, 43_000, 53_000, true, "custom", true]);
+        assert_eq!(bench.refusal("set_game_ac_profile", charger).await, why);
+        assert_eq!(bench.file(), before);
+        bench
+            .call("set_epp", json!(["power", "8", false, "8", false]))
+            .await;
+        let mut file = bench.file();
+        let new = file["game_profiles"]["8"].take();
+        let watts = ["spl", "sppt", "fppt"].map(|key| new[key].clone());
+        assert_eq!(
+            (json!(watts), &new["epp"]),
+            (json!([40_000, 43_000, 53_000]), &json!("power"))
+        );
+        // Global behind a running profile
+        let before = bench.file();
+        assert_eq!(
+            bench.refusal("apply_tdp", limits("", own, "custom")).await,
+            why
+        );
+        assert_eq!(bench.file(), before);
+        bench.state().unreadable.clear();
+        bench.unload().await;
+    });
+}
+
 /// A change that raced the switch would make a second profile, and the tuned one would be lost.
 #[test]
 fn a_change_for_a_profile_that_was_just_turned_off_is_refused() {

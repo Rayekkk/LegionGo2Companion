@@ -65,12 +65,12 @@ fn cpu_answer(mut status: Value) -> Value {
     fail(error, Some(status))
 }
 
+const NO_ANSWER: &str = "the firmware did not answer with its TDP limits; try again";
+
 /// Saved limits are never lowered to a range that is only assumed.
 fn certain(limits: &Limits) -> Result<(), Halt> {
     match limits.silent() {
-        true => Err(Halt::Refused(
-            "the firmware did not answer with its TDP limits; try again".into(),
-        )),
+        true => Err(Halt::Refused(NO_ANSWER.into())),
         false => Ok(()),
     }
 }
@@ -427,6 +427,9 @@ impl Control {
         new: NewLimits,
     ) -> Result<Value, Error> {
         let limits = self.live(op)?;
+        if limits.silent() {
+            return Ok(fail(NO_ANSWER, None));
+        }
         if let Some(profile) = profiles.get_mut(&new.app).and_then(Value::as_object_mut) {
             let name = picked(&new.preset, text(profile, "preset"));
             put(profile, "", limits.target(state, new.target, &name));
@@ -440,8 +443,12 @@ impl Control {
 
     /// Change Global while a game's profile runs: what is applied stays.
     fn save_global(&self, op: &Op, mut state: Object, new: NewLimits) -> Result<Value, Error> {
+        let limits = self.live(op)?;
+        if limits.silent() {
+            return Ok(fail(NO_ANSWER, None));
+        }
         let name = picked(&new.preset, text(&state, "active_preset"));
-        let values = self.live(op)?.target(&state, new.target, &name);
+        let values = limits.target(&state, new.target, &name);
         put(&mut state, "", values);
         state.insert("active_preset".into(), json!(name));
         let (message, saved) = match self.save(&op.env, &[(SETTINGS, &state)]) {
@@ -513,11 +520,18 @@ impl Control {
             let limits = self.live(op)?;
             let name = text(state, "active_preset");
             let mut profile = Object::new();
-            put(
-                &mut profile,
-                "",
-                limits.target(state, limits.base(state), name),
-            );
+            let saved = ["spl", "sppt", "fppt"].map(|key| (key, state.get(key)));
+            match limits.silent() {
+                // as they are: a CPU setting needs no range
+                true => profile.extend(
+                    saved.map(|(key, watts)| (key.into(), watts.cloned().unwrap_or_default())),
+                ),
+                false => put(
+                    &mut profile,
+                    "",
+                    limits.target(state, limits.base(state), name),
+                ),
+            }
             profile.insert("preset".into(), json!(name));
             let cpu = Cpu::of(state, None, false);
             profile.extend(CPU_FIELDS.map(|field| (field.to_owned(), cpu.get(field))));
@@ -563,6 +577,7 @@ impl Control {
                 return Err(Halt::Refused("plugin disabled".into()));
             }
             let limits = self.live(op)?;
+            certain(&limits)?;
             let was = profile_of(&profiles, app).is_some_and(|p| flag(p, "ac_separate"));
             let starts = separate && !was;
             let profile = self.prepare_profile(op, &mut state, &mut profiles, app, None, starts)?;
