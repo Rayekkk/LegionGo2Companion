@@ -39,6 +39,7 @@ All notable changes to Legion Go 2 Companion, newest first.
 - Extras limits come back after Steam or another program changes the power mode, also when RyzenAdj cannot read them.
 - On the Go S saved limits are no longer lowered when the firmware allows less for a while.
 - A RyzenAdj that hangs no longer keeps the limits and CPU settings from being given back when the plugin stops.
+- **Retry helper download** fetches RyzenAdj again also when its file disappeared while the plugin ran.
 - A change made just as a game's own profile is turned off no longer replaces that profile.
 - With separate limits on the charger, the page shows the preset and limits of the power source in use.
 - Unsaved Custom limits stay marked as unsaved when a preset is refused, and changing **Separate boost limits** no

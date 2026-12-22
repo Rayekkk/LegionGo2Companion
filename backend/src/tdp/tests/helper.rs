@@ -230,6 +230,28 @@ fn a_changed_helper_never_runs_and_is_replaced() {
 }
 
 #[test]
+fn a_helper_that_vanished_is_fetched_again_by_a_retry() {
+    run(async {
+        let bench = Bench::new("83N0").with_extras([35, 50, 50]).started().await;
+        let binary = bench.helper_folder().join("ryzenadj");
+        std::fs::remove_file(&binary).unwrap();
+        let caps = bench.call("get_caps", json!([])).await;
+        assert_eq!(caps["helper_retry_available"], true);
+        bench.state().archive = archive_of("pkg/ryzenadj", HELPER);
+        bench.wrote();
+        bench.call("retry_extras", json!([])).await;
+        assert_eq!(bench.state().downloads, 1);
+        assert_eq!(std::fs::read(binary).unwrap(), HELPER);
+        bench.pass().await;
+        assert_eq!(bench.wrote().last().unwrap(), FULL);
+        // a second press finds it there
+        bench.call("retry_extras", json!([])).await;
+        assert_eq!(bench.state().downloads, 1);
+        bench.unload().await;
+    });
+}
+
+#[test]
 fn a_helper_that_cannot_be_taken_away_ends_before_the_download() {
     run(async {
         let bench = Bench::new("83N0").with_helper();

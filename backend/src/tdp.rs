@@ -225,7 +225,8 @@ async fn retry_extras(op: &Op, control: &Control, cancel: &Cancel, unload: &Canc
     if !extras_supported(limits.console) {
         return fail(EXTRAS_UNAVAILABLE, None);
     }
-    if limits.helper {
+    let work = control.clone();
+    if limits.helper && op.blocking(move |_| Ok(work.helper.verified())).await == Ok(true) {
         return ok(None); // of the retry this one waited for
     }
     match ensure_helper(op, control, cancel).await {
