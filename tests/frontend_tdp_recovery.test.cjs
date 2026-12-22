@@ -45,6 +45,11 @@ const pickPreset = (h, key) => presetButton(h.render(), key).props.onClick();
 const enableDescription = h => field(h.render(), 'Enable TDP control').props.description;
 async function ready(h) { h.render(); await settle(); h.render(); await settle(); return h.render(); }
 const count = (h, name) => h.calls.filter(c => c.name === name).length;
+const WATTS = { silent: [8, 15, 20], balanced: [16, 25, 30], performance: [20, 32, 35] };
+const mw = ([spl, sppt, fppt]) => ({ spl: spl * 1000, sppt: sppt * 1000, fppt: fppt * 1000 });
+const separateProfile = (battery, batteryPreset, charger, chargerPreset) => ({ exists: true, ac_separate: true,
+  profile: { ...mw(battery), preset: batteryPreset }, ac_profile: { ...mw(charger), ac_preset: chargerPreset } });
+const customSection = view => find(view, n => n.type === 'PanelSection' && /^Custom limits/.test(n.props?.title));
 let tests = 0;
 async function test(name, fn) { await fn(); tests++; console.log(`TDP recovery: ${name}`); }
 run(async () => {
@@ -455,6 +460,52 @@ run(async () => {
     pickPreset(h, 'custom'); await settle();
     assert.equal(count(h, 'apply_tdp'), 1); assert.equal(presetButton(h.render(), 'custom').props.description, 'Set your own limits below.');
     assert.ok(button(h.render(), 'Apply')); h.unmount();
+  });
+  await test('the editor shows the preset and limits of the power source being edited', async () => {
+    const h = mount({ game: 222, responses: { get_power_source: { ac: true },
+      get_game_profile: () => separateProfile(WATTS.balanced, 'balanced', [20, 26, 33], 'custom') } });
+    let view = await ready(h);
+    const edit = value => { field(h.render(), 'Edit settings for').props.onChange({ data: value }); return h.render(); };
+    assert.equal(field(view, 'Edit settings for').props.selectedOption, 'charger');
+    assert.equal(presetButton(view, 'custom').props.children, '> Custom');
+    assert.equal(presetButton(view, 'balanced').props.children, 'Balanced');
+    assert.ok(field(view, 'Sustained power · 20 W'));
+    view = edit('battery');
+    assert.equal(presetButton(view, 'balanced').props.children, '> Balanced');
+    assert.equal(presetButton(view, 'balanced').props.description, 'Balanced · 16 W (boost 25/30 W)');
+    assert.equal(customSection(view), undefined);
+    edit('charger'); pickPreset(h, 'silent'); await settle(); view = h.render();
+    assert.deepEqual(Array.from(h.calls.filter(c => c.name === 'set_game_ac_profile').at(-1).args), ['222', 8000, 15000, 20000, true, 'silent']);
+    assert.equal(presetButton(view, 'silent').props.children, '> Silent');
+    assert.equal(presetButton(edit('battery'), 'balanced').props.children, '> Balanced', 'the battery keeps its own preset');
+    assert.equal(presetButton(edit('charger'), 'silent').props.children, '> Silent');
+    h.defer('set_game_ac_profile'); pickPreset(h, 'max'); await settle(); h.reject(h.pending('set_game_ac_profile')); await settle();
+    assert.equal(presetButton(h.render(), 'silent').props.children, '> Silent', 'a refused one leaves the one before');
+    assert.equal(presetButton(edit('battery'), 'balanced').props.children, '> Balanced');
+    assert.equal(count(h, 'apply_tdp'), 0); h.unmount();
+  });
+  await test('"This game + charger" on the charger starts with the charger preset', async () => {
+    const h = mount({ game: 111, responses: { get_power_source: { ac: true },
+      get_game_profile: () => ({ ...separateProfile(WATTS.performance, 'performance', [20, 26, 33], 'custom'), ac_separate: false }) } });
+    let view = await ready(h);
+    assert.equal(presetButton(view, 'performance').props.children, '> Performance');
+    chooseScope(h, 'game_ac'); await settle(); view = h.render();
+    assert.equal(field(view, 'Edit settings for').props.selectedOption, 'charger');
+    assert.equal(presetButton(view, 'custom').props.children, '> Custom');
+    assert.ok(field(view, 'Sustained power · 20 W'));
+    chooseScope(h, 'game'); await settle(); view = h.render();
+    assert.equal(presetButton(view, 'performance').props.children, '> Performance');
+    assert.equal(customSection(view), undefined); h.unmount();
+  });
+  await test('turning the 50 W range off marks as Custom only the source whose limits it lowered', async () => {
+    const h = mount({ game: 222, responses: { get_power_source: { ac: true }, get_extras_unlocked: true,
+      get_game_profile: () => separateProfile(WATTS.balanced, 'balanced', [35, 48, 50], 'custom') } });
+    await ready(h); field(h.render(), 'Allow up to 50 W').props.onChange(false); await settle();
+    let view = h.render();
+    assert.equal(presetButton(view, 'custom').props.children, '> Custom');
+    assert.ok(field(view, 'Fast boost · +10 W'));
+    field(view, 'Edit settings for').props.onChange({ data: 'battery' }); view = h.render();
+    assert.equal(presetButton(view, 'balanced').props.children, '> Balanced'); h.unmount();
   });
   await test('a refused preset or Enable TDP control shows the backend text and keeps what ran before', async () => {
     const refused = { ok: false, error: 'firmware refused; previous target restored' };

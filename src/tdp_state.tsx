@@ -73,7 +73,8 @@ export const useTdpState = (tabShown: boolean) => {
 
   const [tuning,   setTuning]   = useState<Tuning>(fromAbsolute(16, 25, 30));
   const [acTuning, setAcTuning] = useState<Tuning>(fromAbsolute(16, 25, 30));
-  const [preset,   setPreset]   = useState<PresetKey>("balanced");
+  const [batteryPreset, setBatteryPreset] = useState<PresetKey>("balanced");
+  const [acPreset,      setAcPreset]      = useState<PresetKey>("balanced");
 
   const [stdCaps, setStdCaps] = useState<Caps>(FALLBACK_STD);
   const [maxCaps, setMaxCaps] = useState<Caps>(FALLBACK_MAX);
@@ -209,6 +210,7 @@ export const useTdpState = (tabShown: boolean) => {
   const caps    = extrasUnlocked && extrasAvailable ? maxCaps : stdCaps;
   const active  = editingAc ? acTuning : tuning;
   const setActive = editingAc ? setAcTuning : setTuning;
+  const preset = editingAc ? acPreset : batteryPreset;
 
   const clearDraft = () => { dirtyRef.current = false; draftBaseRef.current = null; setDirty(false); };
   const done = (body: string) => {
@@ -230,17 +232,19 @@ export const useTdpState = (tabShown: boolean) => {
     const ac = gp.ac_profile ?? { spl: p.spl, sppt: p.sppt, fppt: p.fppt, ac_preset: "" };
     const storedPreset = (p.preset as PresetKey | undefined) || undefined;
     const battery = savedTuning(p, storedPreset, presets, advancedTdpControl, caps, minW);
+    const charger = savedTuning(ac, ac.ac_preset, presets, advancedTdpControl, caps, minW);
     clearDraft();
     setPerGame(true);
     setProfileExists(true);
     setTuning(battery.tuning);
-    setAcTuning(savedTuning(ac, ac.ac_preset, presets, advancedTdpControl, caps, minW).tuning);
+    setAcTuning(charger.tuning);
     setAcSeparate(gp.ac_separate);
     // The editor starts on the source the console runs on now.
     setEditingAc(gp.ac_separate && acOnline);
     setSavedPreset(storedPreset);
     setSavedAcPreset(gp.ac_separate ? (ac.ac_preset ?? "") : undefined);
-    setPreset(battery.preset);
+    setBatteryPreset(battery.preset);
+    setAcPreset(charger.preset);
     return true;
   };
 
@@ -249,7 +253,7 @@ export const useTdpState = (tabShown: boolean) => {
     const w = toW(s.spl), sw = toW(s.sppt), fw = toW(s.fppt);
     clearDraft();
     setTuning(fromAbsolute(w, sw, fw));
-    setPreset(resolvedPreset(w, sw, fw, s.active_preset, presets));
+    setBatteryPreset(resolvedPreset(w, sw, fw, s.active_preset, presets));
     setGlobalProfile({ spl: w, sppt: sw, fppt: fw, preset: s.active_preset || undefined });
   };
 
@@ -292,7 +296,7 @@ export const useTdpState = (tabShown: boolean) => {
             : fromAbsolute(w, sw, fw);
           setTuning(view);
           setGlobalProfile({ ...absolute(view), preset: s.active_preset || undefined });
-          setPreset(selected);
+          setBatteryPreset(selected);
           setEnabled(s.enabled !== false);
           setAdvancedTdpControl(s.advanced_tdp_control !== false);
           setSeparateBattery(s.separate_battery_presets === true);
@@ -398,7 +402,9 @@ export const useTdpState = (tabShown: boolean) => {
         const view = fromAbsolute(global.spl, global.sppt, global.fppt);
         setTuning(view);
         setAcTuning(view);
-        setPreset(resolvedPreset(global.spl, global.sppt, global.fppt, global.preset, presets));
+        const restored = resolvedPreset(global.spl, global.sppt, global.fppt, global.preset, presets);
+        setBatteryPreset(restored);
+        setAcPreset(restored);
         clearDraft();
         operationRef.current += 1;
         operationBusyRef.current = false;
@@ -468,7 +474,8 @@ export const useTdpState = (tabShown: boolean) => {
       setSavedAcPreset(undefined);
       setTuning(view);
       setAcTuning(view);
-      setPreset(selected);
+      setBatteryPreset(selected);
+      setAcPreset(selected);
       setGlobalProfile({ ...absolute(view), preset: s.active_preset || undefined });
       setRunning(runningNow(s) ?? undefined);
     };
@@ -533,7 +540,8 @@ export const useTdpState = (tabShown: boolean) => {
   }, [game?.appId, ready, enabled, tdpAvailable, profileAttempt]);
 
   const capsNow = { tdpAvailable, extrasAvailable, helperRetryAvailable, tdpError };
-  return { ready, setupErr, initializing, initialize, tuning, setTuning, acTuning, setAcTuning, preset, setPreset,
+  return { ready, setupErr, initializing, initialize, tuning, setTuning, acTuning, setAcTuning, preset,
+    setBatteryPreset, setAcPreset,
     stdCaps, extrasAvailable, tdpAvailable, presets, minW, enabled, setEnabled, game, perGame, setPerGame,
     profileExists, setProfileExists, acOnline, acSeparate, setAcSeparate, editingAc, setEditingAc, globalProfile,
     setGlobalProfile, extrasUnlocked, setExtrasUnlocked, advancedTdpControl, setAdvancedTdpControl, savedPreset,
