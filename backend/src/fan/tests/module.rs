@@ -27,6 +27,8 @@ struct World {
     last: Value,
     seen: Value,
     unproven: bool,
+    /// A bug: the next step of this name panics.
+    broken: Option<&'static str>,
     starts: VecDeque<Result<(), Error>>,
     /// Taken by the next look at the guardian: its state from then on.
     ending: Option<Value>,
@@ -48,7 +50,12 @@ impl Fake {
     }
 
     fn log(&self, what: impl Into<String>) {
-        self.world().log.push(what.into());
+        let what = what.into();
+        let mut world = self.world();
+        let breaks = world.broken.take_if(|step| what.starts_with(*step));
+        world.log.push(what);
+        drop(world);
+        assert!(breaks.is_none(), "a bug");
     }
 }
 
@@ -70,9 +77,8 @@ impl Hardware for Fake {
     }
 
     fn read_automatic(&self, _diag: &Diag) -> Value {
-        let mut world = self.world();
-        world.log.push("look".into());
-        world.seen.clone()
+        self.log("look");
+        self.world().seen.clone()
     }
 
     fn watchdog(&self) -> Arc<dyn Watchdog> {
@@ -203,6 +209,7 @@ impl Test {
             last: json!({}),
             seen: seen("firmware_auto", false, ""),
             unproven: false,
+            broken: None,
             starts: VecDeque::new(),
             ending: None,
             configures: VecDeque::new(),
@@ -1196,6 +1203,50 @@ fn a_refused_release_is_tried_a_few_more_times() {
         test.wait(60.0).await;
         assert_eq!(starts(test.did()), 0);
         test.unload().await;
+    });
+}
+
+/// The step that gives the fan back is done after a panic too, and nothing stays half done until a restart.
+#[test]
+fn a_bug_in_any_step_leaves_the_fan_with_the_firmware_and_usable() {
+    run(async {
+        for (on, step) in [
+            (true, "look"),
+            (true, "start"),
+            (true, "configure"),
+            (false, "configure"),
+            (false, "close"),
+        ] {
+            let test = match on {
+                true => {
+                    let test = Test::saved_as(json!({}));
+                    test.start().await;
+                    test
+                }
+                false => Test::running().await,
+            };
+            test.did();
+            test.fake.world().broken = Some(step);
+            let _ = test
+                .call("fan_set_enabled", json!([on]))
+                .await
+                .map_err(|e| assert_eq!(e.name(), "PanicException", "{on} {step}"));
+            assert!(test.fake.world().broken.is_none(), "{on} {step}: never");
+            test.wait(60.0).await;
+            let did = test.did();
+            // a session that did not get ready ends with its connection
+            if !["look", "start"].contains(&step) {
+                let last = did.iter().rfind(|what| *what != "look");
+                assert_eq!(last.unwrap(), "close", "{on} {step}: {did:?}");
+            }
+            let state = test.state().await;
+            assert_eq!(state["settings"]["enabled"], false, "{on} {step}: {state}");
+            assert_eq!(test.saved()["enabled"], false, "{on} {step}");
+            let state = test.enable().await.unwrap();
+            assert_eq!(state["ownership"]["state"], "companion", "{on} {step}");
+            assert_eq!(state["error"], "", "{on} {step}");
+            test.unload().await;
+        }
     });
 }
 

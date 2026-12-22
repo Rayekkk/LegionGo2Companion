@@ -76,6 +76,8 @@ struct FakeState {
     /// The controller is away.
     gone: bool,
     looks: usize,
+    /// A bug: the write after this many others panics.
+    breaks_after: Option<usize>,
 }
 
 impl Default for FakeState {
@@ -99,6 +101,7 @@ impl Default for FakeState {
             power_write_calls: 0,
             gone: false,
             looks: 0,
+            breaks_after: None,
         }
     }
 }
@@ -164,6 +167,12 @@ impl RgbHw for FakeHw {
         let text = String::from_utf8_lossy(payload).trim().to_owned();
         let payload = {
             let mut st = self.state.lock().unwrap();
+            if st.breaks_after == Some(0) {
+                st.breaks_after = None;
+                drop(st);
+                panic!("a bug");
+            }
+            st.breaks_after = st.breaks_after.map(|left| left - 1);
             st.writes.push((attr.clone(), text.clone()));
             if st.ignore_write_attr.as_deref() == Some(attr.as_str()) {
                 return Ok(payload.len());
@@ -871,6 +880,55 @@ fn a_change_interrupted_by_a_crash_is_undone_at_the_next_start() {
         assert!(worker.load_state(&rig.env).unwrap().pending.is_none());
         rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
     });
+}
+
+/// The change is undone by the monitor, not only at the next start, and works when it is made again.
+#[test]
+fn a_change_interrupted_by_a_bug_is_undone_by_the_monitor() {
+    let attrs = [
+        "enabled",
+        "profile",
+        "mode",
+        "effect",
+        "brightness",
+        "multi_intensity",
+    ];
+    for (rpc, args) in [
+        ("rgb_set_control_enabled", json!([true])),
+        ("rgb_set_effect", json!(["breathe"])),
+        ("rgb_restore_original", json!([])),
+    ] {
+        run(async {
+            for step in 0.. {
+                let rig = Rig::go2();
+                rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+                if rpc != "rgb_set_control_enabled" {
+                    let on = rig.call("rgb_set_control_enabled", vec![json!(true)]).await;
+                    assert_eq!(on["ok"], true, "{on}");
+                    rig.call("rgb_set_brightness", vec![json!(20)]).await;
+                }
+                let look = || attrs.map(|attr| rig.attr(attr));
+                let before = look();
+                rig.hw.lock().unwrap().breaks_after = Some(step);
+                let op = rig.op(Kind::Work).0;
+                let args = args.as_array().unwrap().clone();
+                let answer = rig.module.call(op, rpc, args.clone()).await;
+                if rig.hw.lock().unwrap().breaks_after.take().is_some() {
+                    assert!(step > 0, "{rpc}: never");
+                    rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+                    break;
+                }
+                assert_eq!(answer.unwrap_err().name(), "PanicException", "{rpc} {step}");
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                assert_eq!(look(), before, "{rpc} {step}");
+                let status = rig.call("rgb_get_status", vec![]).await;
+                assert_eq!(status["recovery_required"], false, "{rpc} {step}: {status}");
+                let again = rig.call(rpc, args).await;
+                assert_eq!(again["ok"], true, "{rpc} {step}: {again}");
+                rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+            }
+        });
+    }
 }
 
 #[test]
