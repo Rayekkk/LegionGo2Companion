@@ -14,7 +14,7 @@ use nix::errno::Errno;
 use super::ec::{Ec, FAULT, TIMED_OUT, fault, pause, platform_check, retry};
 use super::hw::{
     Channel, Console, Host, Sensors, check_owners, fan_unowned, last_session, monotonic, own_fan,
-    sleep, unproven,
+    settle, sleep, unproven,
 };
 use super::policy::Curve;
 use super::{Hardware, Watchdog, measured_readings};
@@ -80,6 +80,9 @@ fn read_automatic(host: &dyn Host, diag: &Diag) -> Result<Value, Error> {
     }
     let temperatures = Sensors::open(&root).and_then(|mut sensors| sensors.read());
     let status = Ec::new(host.ports()?, diag, None).transaction(Ec::status)?;
+    if status.override_ == 0 {
+        settle(&root); // whoever gave the fan back
+    }
     let temperatures = temperatures.and_then(|read| match monotonic() - started > 0.75 {
         true => Err(fault("Passive fan reading exceeded its time budget.")),
         false => Ok(read),

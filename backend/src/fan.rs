@@ -181,7 +181,7 @@ impl Fan {
             client: RefCell::default(),
             monitor: RefCell::default(),
             monitoring: Cell::new(false),
-            owed: Cell::new(false),
+            owed: Cell::default(),
             store: RefCell::default(),
             now: RefCell::default(),
         }))
@@ -197,8 +197,8 @@ struct Control {
     monitor: RefCell<Option<Monitor>>,
     /// False once the monitor gave up (or never ran).
     monitoring: Cell<bool>,
-    /// What a session of ours left is still to be released; a new session removes the record of it.
-    owed: Cell<bool>,
+    /// Since when what a session of ours left is still to be released; a new session removes the record of it.
+    owed: Cell<Option<f64>>,
     store: RefCell<Option<Store>>,
     now: RefCell<Now>,
 }
@@ -463,7 +463,7 @@ impl Control {
 
     /// A session that only releases: its start takes the override back, its end proves it.
     async fn release_orphan(&self, op: &Op, stage: &str) -> Result<(), Error> {
-        let client = self.hardware.watchdog();
+        let (since, client) = (self.hardware.now(), self.hardware.watchdog());
         let released = op
             .blocking(move |_| {
                 let started = client.start();
@@ -473,7 +473,10 @@ impl Control {
                 }
             })
             .await;
-        self.owed.set(released.is_err());
+        match &released {
+            Ok(()) => self.owed.set(None),
+            Err(_) => self.owe(since),
+        }
         if let Err(error) = &released {
             op.event("orphan_release_failed")
                 .failure()
@@ -557,10 +560,12 @@ impl Control {
                 .with(Key::Returncode, client.returncode())
                 .log();
             *self.client.borrow_mut() = None;
-            self.owed.set(self.owed.get() && !gave_back(&*client));
+            if gave_back(&*client) {
+                self.owed.set(None);
+            }
             return Err(error);
         }
-        self.owed.set(false);
+        self.owed.set(None);
         op.event("watchdog_ready")
             .with(Key::Stage, "readiness")
             .log();
@@ -601,7 +606,7 @@ impl Control {
         let (known, asked) = (gave_back(&*client), client.clone());
         let ended = op.blocking(move |_| end(&*asked)).await;
         if !known && gave_back(&*client) {
-            self.owed.set(false);
+            self.owed.set(None);
         }
         ended
     }
@@ -670,9 +675,21 @@ impl Control {
     /// Whether a release is still owed, also by the record of a session that ended without one.
     async fn owes(&self, op: &Op) -> bool {
         let hardware = self.hardware.clone();
-        let unproven = op.blocking(move |_| Ok(hardware.unproven())).await;
-        self.owed.set(self.owed.get() || unproven.unwrap_or(false));
-        self.owed.get()
+        let look = move |_: &Op| Ok((hardware.last_session(), hardware.unproven()));
+        let (last, unproven) = op.blocking(look).await.unwrap_or_default();
+        let proven = last.get("automatic") == Some(&json!(true)) && last.contains_key("outcome");
+        let at = last.get("monotonic").and_then(Value::as_f64);
+        if proven && at >= self.owed.get() {
+            self.owed.set(None); // a backup that nobody could ask any more did it after all
+        }
+        if unproven {
+            self.owe(self.hardware.now());
+        }
+        self.owed.get().is_some()
+    }
+
+    fn owe(&self, since: f64) {
+        self.owed.set(self.owed.get().or(Some(since)));
     }
 
     /// The fan was turned off without a session that could prove it: free it, if need be with a few more tries.
@@ -707,7 +724,7 @@ impl Control {
         let state = seen.pointer("/ownership/state").and_then(Value::as_str);
         match state.unwrap_or("unavailable") {
             "firmware_auto" => {
-                self.owed.set(false);
+                self.owed.set(None);
                 return Ok(Some(false));
             }
             // nobody holds the owner's lock or the ports, and yet there is an override
@@ -725,7 +742,7 @@ impl Control {
     /// The same for a caller with no later try of its own: an error while the release is still owed.
     async fn release_now(&self, op: &Op, stage: &str) -> Result<(), Error> {
         self.release_leftover(op, stage).await?;
-        match self.owed.get() {
+        match self.owed.get().is_some() {
             true => Err(fault(
                 "Another program is using the fan controller, so the fan is not back with the firmware yet.",
             )),
@@ -883,7 +900,7 @@ impl Control {
 
     /// Turned off now, no session would show that the firmware has the fan.
     fn unproven_off(&self) -> bool {
-        self.client().is_none() || self.owed.get()
+        self.client().is_none() || self.owed.get().is_some()
     }
 
     /// After a change that failed: what is owed is not forgotten, nor what was there before a start that failed.

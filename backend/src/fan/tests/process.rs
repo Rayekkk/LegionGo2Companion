@@ -202,6 +202,25 @@ fn a_leftover_is_released_also_without_a_temperature() {
     }
 }
 
+/// Another tool gave the fan back: the record of our killed session ends with the look that saw it.
+#[test]
+fn what_was_seen_with_the_firmware_is_owed_no_more() {
+    let bench = Bench::new();
+    killed_together(&bench, ["guardian_pid", "backup_pid"]);
+    let tool = || bench.holder(4_000_000, "othertool\n", "othertool\0");
+    tool();
+    let (env, fan) = module(&bench, false);
+    run(async {
+        fan.start(op(&env, Name::Fan, Kind::Start).0).await.unwrap();
+        bench.poke_override(0);
+        std::fs::remove_dir_all(bench.path("proc/4000000")).unwrap();
+        wait(60).await;
+        tool();
+        let off = op(&env, Name::Fan, Kind::Cleanup).0;
+        fan.withdraw(off).await.unwrap();
+    });
+}
+
 /// Whoever holds the ports too long for a look: that says nothing about the fan, and our record says it is ours.
 #[test]
 fn a_leftover_is_released_also_when_the_look_at_it_failed() {

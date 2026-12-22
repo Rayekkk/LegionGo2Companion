@@ -666,6 +666,11 @@ fn unproven_sessions(root: &Root) -> Vec<PathBuf> {
     sessions(&root.path(RUNTIME)).filter(owes).collect()
 }
 
+/// The firmware has the fan and the caller the owner's lock: no session owes a release any more.
+pub fn settle(root: &Root) {
+    remove_sessions(&root.path(RUNTIME), |_| true);
+}
+
 /// Whether a release is owed by a session of this boot.
 pub fn unproven(root: &Root) -> bool {
     !unproven_sessions(root).is_empty()

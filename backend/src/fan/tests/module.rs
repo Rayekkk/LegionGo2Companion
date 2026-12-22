@@ -811,6 +811,29 @@ fn a_late_proof_ends_what_is_owed() {
     });
 }
 
+/// On was pressed while the backup still released, so there is no session left to ask: its receipt says it.
+#[test]
+fn a_receipt_from_after_the_debt_ends_it() {
+    run(async {
+        for (at, proves) in [(99.0, false), (101.0, true)] {
+            let test = Test::running().await;
+            test.fake.world().seen = seen("foreign_owner", true, "Another app");
+            test.kill();
+            test.fake.world().starts = [Err(retry("busy")), Err(retry("busy"))].into();
+            test.wait(1.5).await;
+            test.fake.world().closes = [Err(fault(LOST))].into();
+            test.fake.world().gone = true;
+            let on = test.call("fan_set_enabled", json!([true, true])).await;
+            refused(on, "busy");
+            test.fake.world().last =
+                json!({"automatic": true, "outcome": "retry", "monotonic": at});
+            test.unload().await;
+            let end = test.fan.uninstall(test.op(Kind::Cleanup)).await;
+            assert_eq!(end.is_ok(), proves, "{end:?}");
+        }
+    });
+}
+
 /// 2.5.0 asked the dead session for its proof before every start, so Enable failed until the plugin was restarted.
 #[test]
 fn a_dead_session_without_a_proof_never_blocks_the_next_one() {
