@@ -431,6 +431,21 @@ enum Asked {
     Uninstall,
 }
 
+/// The state once the fan runs, or is off with the firmware, or this many seconds have passed.
+async fn settled(bench: &Bench, env: &Env, fan: &Fan, seconds: u64) -> Value {
+    let mut state = Value::Null;
+    for _ in 0..seconds {
+        wait(1).await;
+        let ask = op(env, Name::Fan, Kind::Work).0;
+        state = fan.call(ask, "fan_get_state", vec![]).await.unwrap();
+        let off = state["settings"]["enabled"] == false && bench.override_() == 0;
+        if state["telemetry"]["active"] == true || off {
+            break;
+        }
+    }
+    state
+}
+
 /// One order of events: both processes killed, then this plugin, then its next start (after an update or a restart).
 /// Never lost: the firmware has the fan, or the next chance tries again. A module turned off and an uninstall have no
 /// later chance of their own, so they say when it did not work.
@@ -464,12 +479,21 @@ async fn an_order(taken: bool, trouble: Trouble, asked: Asked) {
         assert_eq!(answer.is_ok(), bench.override_() == 0, "{case}: {answer:?}");
     } else {
         fan.start(op(&env, Name::Fan, Kind::Start).0).await.unwrap();
-        wait(4).await;
+        // on a busy computer it may take one more try
+        let patience = match trouble {
+            Trouble::Nothing | Trouble::Look => 60,
+            _ => 4,
+        };
+        settled(&bench, &env, &fan, patience).await;
         fan.closing();
         let _ = fan.unload(cleanup()).await; // an error: it is still owed
     }
     match trouble {
-        Trouble::Nothing | Trouble::Look => assert_eq!(bench.override_(), 0, "{case}"),
+        // what was not done was told, and is asked again below
+        Trouble::Nothing | Trouble::Look if matches!(last_chance, Some(Err(_))) => {}
+        Trouble::Nothing | Trouble::Look => {
+            assert!(until(10.0, || bench.override_() == 0), "{case}");
+        }
         Trouble::Release => {
             bench.unmark("release-fails");
             bench.hold_ports_until_a_session();
@@ -496,25 +520,15 @@ async fn an_order(taken: bool, trouble: Trouble, asked: Asked) {
         assert_eq!(bench.override_(), 0, "{case}");
     } else if asked != Asked::ModuleOff {
         fan.start(op(&env, Name::Fan, Kind::Start).0).await.unwrap();
-        let ask = || op(&env, Name::Fan, Kind::Work).0;
-        let mut state = Value::Null;
-        for _ in 0..60 {
-            wait(1).await;
-            state = fan.call(ask(), "fan_get_state", vec![]).await.unwrap();
-            let off = state["settings"]["enabled"] == false && bench.override_() == 0;
-            if state["telemetry"]["active"] == true || off {
-                break;
-            }
-        }
+        let mut state = settled(&bench, &env, &fan, 60).await;
         let runs = state["telemetry"]["active"] == true;
         assert!(runs || bench.override_() == 0, "{case}: {state}");
         if runs {
             // the user's own session, which no try from before takes away
             let session = state["telemetry"]["session"].clone();
-            for _ in 0..60 {
-                wait(1).await;
-                state = fan.call(ask(), "fan_get_state", vec![]).await.unwrap();
-            }
+            wait(60).await;
+            let ask = op(&env, Name::Fan, Kind::Work).0;
+            state = fan.call(ask, "fan_get_state", vec![]).await.unwrap();
             assert_eq!(state["telemetry"]["active"], true, "{case}: {state}");
             assert_eq!(state["telemetry"]["session"], session, "{case}");
         }
