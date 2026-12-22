@@ -3,13 +3,13 @@
 
 """The panel calls only RPCs the Rust backend defines, each with a number of arguments the method accepts.
 
-The Rust twin of test_rpc_contract.py, for plugins whose backend is in backend/ (main.py is only DeckyKit-RS's shim,
-which forwards any name). The panel side is read by the same code: test_rpc_contract.py ships to these plugins as
-tests/rpc_contract.py, a name unittest does not run. The backend side is every
+A mismatch is not caught by TypeScript or by the panel tests (they answer with stand-ins), and main.py is only
+DeckyKit-RS's shim, which forwards any name. rpc_contract.py reads the panel side. The backend side is every
 `.rpc(&boundary, "name", &["required", ...], &[("optional", default), ...], ...)` (dk::rpc::Methods or
 TypedMethods, which refuse a wrong count) and every `.method("name", ...)` (dk::plugin, any count) in backend/src/**/*.rs.
-Guarantees: as test_rpc_contract.py (unknown names, a count the method cannot take and an unreadable argument list
-fail; at least one call must be found), and a backend with no method fails too.
+Guarantees: an unknown name fails; an argument list whose shortest or longest form the method cannot take fails
+(optional `x?: T` elements and a backend default both counted); an argument list that cannot be read (not a tuple
+literal or a known alias) fails instead of passing silently; so do a panel without a call and a backend without a method.
 Deliberately not here: argument types, methods registered with a computed name.
 """
 
@@ -19,11 +19,7 @@ import sys
 import unittest
 
 import _harness
-
-try:
-    from rpc_contract import _close, _split, frontend_calls  # tests/rpc_contract.py in a plugin
-except ImportError:
-    from test_rpc_contract import _close, _split, frontend_calls  # an older copy named test_rpc_contract.py
+from rpc_contract import _close, _split, frontend_calls
 
 ROOT = _harness.ROOT
 RPC = re.compile(r"\.rpc\(\s*&?[\w.]+\s*,\s*\"(\w+)\"\s*,\s*&")
@@ -117,17 +113,35 @@ class RustContractCheckTest(unittest.TestCase):
             self.assertEqual(rust_methods(rs), {"get_state": (0, 0), "set_value": (1, 3), "any_args": (0, None)})
 
     def test_matching_calls_pass(self):
-        self.assertEqual(self.check('const a = callable<[], R>("get_state");\n'
-                                    'const b = callable<[string], R>("set_value");\n'
-                                    'const c = callable<[string, number, string], R>("set_value");\n'
-                                    'const d = callable<[1, 2, 3, 4, 5], R>("any_args");\n'), [])
+        self.assertEqual(self.check(
+            'type Two = [key: string, value: number];\n'
+            'const a = callable<[], Result<State>>("get_state");\n'
+            'const b = callable<[string], Result<{ ok: boolean; f: () => void }>>("set_value");\n'
+            'const c = callable<Two, R>("set_value");\n'
+            'const d = callable<[key: string, value?: number], R>("set_value");\n'
+            'const e = callable<[string, ...Two], R>("any_args");\n'
+            'const rpc = <A extends unknown[], R>(name: string) => { const call = callable<A, R>(name); };\n'
+            'const f = rpc<[string, number, string], R>("set_value");\n'
+            'const g = callable<\n  [key: string],\n  R\n>(\n  "set_value",\n);\n'
+            'const h = rpc<[], R>("get_state", { slow: true });\n'), [])
 
     def test_unknown_names_and_wrong_counts_fail(self):
         found = self.check('const a = callable<[], R>("missing");\n'
                            'const b = callable<[], R>("set_value");\n'
                            'const c = callable<[string, number, string, number], R>("set_value");\n'
-                           'const d = callable<[number], R>("get_state");\n')
-        self.assertEqual(len(found), 4, found)
+                           'const d = callable<[number], R>("get_state");\n'
+                           'const e = callable<[key?: string], R>("set_value");\n'
+                           'const rpc = <A, R>(name: string) => callable<A, R>(name);\n'
+                           'const f = rpc<[], R>("get_states");\n'
+                           'const g = callable<[], R>(\n  "unknown_rpc",\n);\n')
+        self.assertEqual(len(found), 7, found)
+        self.assertTrue(any("missing" in p for p in found) and any("get_states" in p for p in found)
+                        and any("unknown_rpc" in p for p in found))
+
+    def test_an_unreadable_argument_list_fails(self):
+        self.assertEqual(len(self.check('const a = callable<Unknown, R>("get_state");\n')), 1)
+        self.assertEqual(self.check("const x = 1;\n"), ["no callable(...) found in src/: the contract cannot be "
+                                                        "checked"])
 
     def test_an_empty_backend_fails(self):
         self.assertEqual(len(self.check('const a = callable<[], R>("get_state");\n', backend="fn main() {}")), 1)

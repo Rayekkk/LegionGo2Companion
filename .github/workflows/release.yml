@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   release:
-    uses: Rayekkk/DeckyKit-RS/.github/workflows/plugin-release.yml@next
+    uses: Rayekkk/DeckyKit-RS/.github/workflows/plugin-release.yml@v0.6.0
     permissions:
       contents: write
       id-token: write
