@@ -88,6 +88,7 @@ Differences that are intended:
 - Errors in the log have no traceback locations; the runtime record has no `python` field.
 - Module choices that cannot be read (not only damaged ones) keep every module off until the next start.
 - The button remapping status has no `inputplumber_version`: no interface read it. The device report still names the version.
+- "Unexpected error (TypeError)" and the like are "Unexpected error" now, also for a call with the wrong arguments.
 - An error's text names no Python class any more: the event log's `type` of a fan error is `Fault` or `FanTimeout`
   (2.5.0: `RuntimeError`, `TimeoutError`), and a plain error of the plugin has none. The device report shows only the text
   of such an error.
