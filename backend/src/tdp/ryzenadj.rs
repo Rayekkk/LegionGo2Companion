@@ -197,7 +197,8 @@ impl Ryzenadj {
     }
 
     fn run(&self, op: &Op, args: &[&str], limit: Duration) -> Result<Ran, Error> {
-        let limit = match op.stopping() {
+        let late = op.stopping();
+        let limit = match late {
             true => limit.min(self.left()),
             false => {
                 *locked(&self.ends) = None;
@@ -205,13 +206,16 @@ impl Ryzenadj {
             }
         };
         let met = OnceCell::new();
+        // a stop that meets a cleanup leaves it what a later run would get
         let stopped = || {
-            let since = |met: &Instant| met.elapsed() >= AT_LEAST;
-            op.stopped()
-                && since(met.get_or_init(|| {
-                    self.left();
-                    Instant::now()
-                }))
+            (op.stopped() || !late && op.stopping()) && {
+                let (met, rest) = met.get_or_init(|| {
+                    let left = self.left();
+                    let rest = if op.stopped() { AT_LEAST } else { left };
+                    (Instant::now(), rest)
+                });
+                met.elapsed() >= *rest
+            }
         };
         let ran = self.io.ryzenadj(&self.path(), args, limit, &stopped)?;
         if args != ["--info"] {

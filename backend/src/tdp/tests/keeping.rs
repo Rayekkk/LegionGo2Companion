@@ -1231,23 +1231,34 @@ fn a_stop_ends_a_ryzenadj_that_hangs_and_the_console_is_given_back() {
     }
 }
 
-/// A Go 2 without a platform profile gets its limits back through RyzenAdj, which must not take the CPU's turn.
+/// A Go 2 without a platform profile gets its limits back through RyzenAdj, which must not take the CPU's turn. The
+/// same for one that a stop meets while it gives something back.
 #[test]
 fn an_uninstall_gives_a_hanging_ryzenadj_a_short_time() {
-    run(async {
-        let mut saved = values([16, 25, 30], "balanced");
-        saved["epp"] = json!("power");
-        let bench = Bench::new("83N0")
-            .with_helper()
-            .saved_as(json!({"settings": saved, "baseline": {"epp": "balance_performance"}}));
-        std::fs::remove_dir_all(bench.root.0.join(PROFILE)).unwrap();
-        let bench = bench.started().await;
-        let (op, stop) = op(&bench.env, Name::Tdp, Kind::Cleanup);
-        stop.request();
-        bench.state().hangs = Some(stop);
-        let error = bench.tdp.uninstall(op).await.unwrap_err();
-        assert_eq!(error.message(), "TDP: timeout");
-        assert_eq!(bench.state().hung, [(Duration::from_secs(2), false)]);
-        assert_eq!(bench.cpu().1, "balance_performance");
-    });
+    let run_of = |stopped: bool| {
+        run(async move {
+            let mut saved = values([16, 25, 30], "balanced");
+            saved["epp"] = json!("power");
+            let bench = Bench::new("83N0")
+                .with_helper()
+                .saved_as(json!({"settings": saved, "baseline": {"epp": "balance_performance"}}));
+            std::fs::remove_dir_all(bench.root.0.join(PROFILE)).unwrap();
+            let bench = bench.started().await;
+            let (op, stop) = op(&bench.env, Name::Tdp, Kind::Cleanup);
+            if stopped {
+                stop.request();
+            }
+            bench.state().hangs = Some(stop); // which comes now at the latest
+            let error = bench.tdp.uninstall(op).await.unwrap_err();
+            assert_eq!(error.message(), "TDP: timeout");
+            let hung = bench.state().hung.clone();
+            match stopped {
+                true => assert_eq!(hung, [(Duration::from_secs(2), false)]),
+                false => assert!(matches!(hung[..], [(_, true)]), "{hung:?}"),
+            }
+            assert_eq!(bench.cpu().1, "balance_performance");
+        })
+    };
+    run_of(true);
+    run_of(false);
 }
