@@ -392,6 +392,33 @@ run(async () => {
     assert.equal(button(view, 'Delete profile for Game 111'), undefined);
     assert.equal(scopeMenu(view).props.selectedOption, 'global'); h.unmount();
   });
+  await test('deleting a profile waits for a TDP provider and says why', async () => {
+    const h = mount({ game: 111, responses: { get_caps: { ...noHelper, wmi: false, tdp_available: false,
+      tdp_error: 'helper download failed: offline', helper_retry_available: true } } }); await ready(h);
+    const remove = () => button(h.render(), 'Delete profile for Game 111').props;
+    assert.equal(remove().disabled, true); assert.match(remove().description, /offline/);
+    h.responses.get_caps = caps; button(h.render(), 'Retry helper download').props.onClick(); await settle();
+    assert.equal(remove().disabled, false); assert.equal(remove().description, undefined); h.unmount();
+  });
+  await test('controls that would be ignored during a CPU change are disabled', async () => {
+    const h = mount({ game: 111 }); await ready(h);
+    const states = () => { const view = h.render(); return [...PRESETS.filter(key => key !== 'custom').map(key => presetButton(view, key)),
+      button(view, 'Apply for Game 111'), button(view, 'Delete profile for Game 111'), scopeMenu(view),
+      ...['Enable TDP control', 'Separate boost limits', 'Allow up to 50 W', 'Separate battery presets'].map(name => field(view, name)),
+    ].map(control => control.props.disabled); };
+    assert.deepEqual([...new Set(states())], [false]);
+    const owner = {}; cpu(h.render()).props.onBusyChange(owner, true);
+    assert.deepEqual([...new Set(states())], [true]);
+    cpu(h.render()).props.onBusyChange(owner, false);
+    assert.deepEqual([...new Set(states())], [false]); h.unmount();
+  });
+  await test('CPU controls wait for a running TDP change', async () => {
+    const h = mount({ game: 111 }); await ready(h); assert.equal(cpu(h.render()).props.pageBusy, false);
+    h.defer('set_game_profile_active'); chooseScope(h, 'global'); await settle();
+    assert.equal(cpu(h.render()).props.pageBusy, true);
+    h.resolve(h.pending('set_game_profile_active'), {}); await settle();
+    assert.equal(cpu(h.render()).props.pageBusy, false); h.unmount();
+  });
   await test('confirmations pressed while the panel is hidden still run once', async () => {
     // A confirmation takes focus from the Quick Access menu, so OK arrives while the panel is hidden.
     const h = mount({ game: 111 }); await ready(h);

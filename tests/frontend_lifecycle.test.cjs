@@ -226,6 +226,13 @@ run(async()=>{
    cpu_boost:{available:true,enabled:true,error:''},
    epp:{available:true,error:'',min:0,max:255,value:'128',numeric_value:128,numeric_supported:true,profiles:[]}
  });
+ // A change of the page itself would race one made here, also with the slider, which stays usable during its own.
+ for (const pageBusy of [false, true]) {
+   const h=mount('tdp.tsx','CpuPowerControlsSection',{get_cpu_power_controls:cpuState()},{appId:'111',expectedAppId:'111',pageBusy});
+   h.render();await settle();
+   for (const label of ['CPU Boost','CPU energy preference']) assert.equal(find(h.render(),label).props.disabled,pageBusy,label);
+   h.unmount();
+ }
  // A timeout already queued by the browser can fire after clearTimeout.
  // Superseded and repeated callbacks must not overwrite the latest gesture.
  for (const duplicate of [false, true]) {

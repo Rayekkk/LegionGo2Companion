@@ -42,6 +42,7 @@ All notable changes to Legion Go 2 Companion, newest first.
 - With separate limits on the charger, the page shows the preset and limits of the power source in use.
 - Unsaved Custom limits stay marked as unsaved when a preset is refused, and changing **Separate boost limits** no
   longer shows them as applied.
+- Controls that would do nothing while another TDP or CPU change is running are greyed out instead of ignoring the press.
 
 **WiFi**
 - Band settings work with network names that are not ASCII and with more than 32 saved networks, and undoing a change

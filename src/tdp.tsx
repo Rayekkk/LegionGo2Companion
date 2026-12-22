@@ -38,6 +38,7 @@ export const TdpPage: FC<{ visible?: boolean; guardLeave?: (check: (() => string
         acProfile={!!(enabled && perGame && game && acSeparate && editingAc)}
         expectedAppId={game?.appId ?? ""}
         powerSource={acOnline}
+        pageBusy={s.loading}
         onBusyChange={onCpuBusyChange}
         onCompatibilityNote={setCpuNote}
       />}
