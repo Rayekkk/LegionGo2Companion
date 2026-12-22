@@ -567,6 +567,16 @@ run(async () => {
     assert.ok(field(view, 'Sustained power · 20 W'), 'Discard brings the saved limits back');
     assert.equal(customSection(view).props.title, 'Custom limits'); charger.unmount();
   });
+  await test('Discard after 50 W was turned off brings back the lowered limits', async () => {
+    const h = mount({ game: 222, responses: { ...withAdvanced({ spl: 15000, sppt: 18000, fppt: 23000, active_preset: 'custom', enabled: true }), get_extras_unlocked: true, get_game_profile: () =>
+      separateProfile([30, 48, 50], 'custom', [20, 26, 33], 'custom') } }); await ready(h);
+    field(h.render(), 'Sustained power · 30 W').props.onChange(31); h.render();
+    field(h.render(), 'Allow up to 50 W').props.onChange(false); await settle();
+    const target = data => { field(h.render(), 'Edit settings for').props.onChange({ data }); };
+    target('charger'); h.modals.at(-1).props.onOK(); await settle(); h.render(); target('battery');
+    const labels = nodes(h.render()).map(n => n.props?.label).filter(l => / · /.test(l ?? ''));
+    assert.deepEqual(labels, ['Sustained power · 30 W', 'Slow boost · +7 W', 'Fast boost · +15 W']); h.unmount();
+  });
   for (const failure of [false, true]) await test(`an old preset ${failure ? 'failure' : 'success'} leaves the draft of the new game alone`, async () => {
     const h = mount({ game: 111 }); await ready(h);
     field(h.render(), 'Sustained power · 11 W').props.onChange(13);

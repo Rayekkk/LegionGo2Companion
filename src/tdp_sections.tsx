@@ -351,7 +351,7 @@ export const moreSection = (s: TdpState) => {
     setPerGame, setProfileExists, profileExists, setAcSeparate, acSeparate, setEditingAc, game, enabled,
     savedPreset, setSavedPreset, savedAcPreset, setSavedAcPreset, globalProfile, setGlobalProfile,
     adoptGlobalSettings, loading, cpuBusy, tdpAvailable, operationLoading, details, setDetails, info, cpuNote,
-    separateBattery, setSeparateBattery } = s;
+    separateBattery, setSeparateBattery, draftBaseRef } = s;
   const deleteProfile = async () => {
     if (!game) return;
     const op = beginOperation();
@@ -392,17 +392,17 @@ export const moreSection = (s: TdpState) => {
     // The backend clamps every persisted target and the active hardware change
     // in one transaction. Mirror that result locally without issuing a second
     // apply that could race a game or charger transition.
-    const battery = absolute(tuning), charging = absolute(acTuning);
-    const batteryCustom = resolvedPreset(battery.spl, battery.sppt, battery.fppt,
-      perGame ? savedPreset : globalProfile.preset, presets) === "custom";
-    const acCustom = resolvedPreset(charging.spl, charging.sppt, charging.fppt,
-      savedAcPreset, presets) === "custom";
-    const t = !advancedTdpControl && batteryCustom
-      ? simpleTuning(tuning.spl, stdCaps, minW)
-      : normalise(tuning, stdCaps, minW);
-    const at = !advancedTdpControl && acCustom
-      ? simpleTuning(acTuning.spl, stdCaps, minW)
-      : normalise(acTuning, stdCaps, minW);
+    const lowered = (from: Tuning, saved?: string) => {
+      const w = absolute(from);
+      return !advancedTdpControl && resolvedPreset(w.spl, w.sppt, w.fppt, saved, presets) === "custom"
+        ? simpleTuning(from.spl, stdCaps, minW)
+        : normalise(from, stdCaps, minW);
+    };
+    const batteryPreset = perGame ? savedPreset : globalProfile.preset;
+    const t = lowered(tuning, batteryPreset), at = lowered(acTuning, savedAcPreset);
+    // what Discard brings back was lowered too
+    const base = draftBaseRef.current;
+    if (base) base.tuning = lowered(base.tuning, base.ac ? savedAcPreset : batteryPreset);
     const tChanged = t.spl !== tuning.spl || t.spptOff !== tuning.spptOff ||
       t.fpptOff !== tuning.fpptOff;
     const atChanged = at.spl !== acTuning.spl || at.spptOff !== acTuning.spptOff ||
