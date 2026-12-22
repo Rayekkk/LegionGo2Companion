@@ -81,6 +81,8 @@ struct Behaviour {
     unstartable: bool,
     /// RyzenAdj hangs after it set the limits, and this stop comes meanwhile.
     hangs: Option<Stop>,
+    /// The hanging runs: the time each was given, and whether it was ended before that.
+    hung: Vec<(Duration, bool)>,
     /// Its next run takes a moment, in which this stop comes; ended before, it sets only the first limit.
     slow: Option<Stop>,
     infos: usize,
@@ -244,13 +246,19 @@ impl Io for Machine {
             let log = format!("ryzenadj {}", args.join(" "));
             self.state.lock().unwrap().log.push(log);
             set(if hangs.is_some() { 3 } else { 1 });
-            while began.elapsed() < limit && !stopped() {
+            loop {
+                // first, like the real one: what has finished is not ended
                 if hangs.is_none() && began.elapsed() > Duration::from_millis(100) {
                     set(3);
                     return ran(0, String::new());
                 }
+                if began.elapsed() >= limit || stopped() {
+                    break;
+                }
                 std::thread::sleep(Duration::from_millis(5));
             }
+            let early = began.elapsed() < limit;
+            self.state.lock().unwrap().hung.push((limit, early));
             return ran(-1, String::new());
         }
         if args == ["--info"] {
@@ -410,6 +418,7 @@ impl Bench {
                 info: None,
                 unstartable: false,
                 hangs: None,
+                hung: vec![],
                 slow: None,
                 infos: 0,
                 archive: Archive::Offline,

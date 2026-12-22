@@ -1197,7 +1197,6 @@ fn a_stop_ends_a_ryzenadj_that_hangs_and_the_console_is_given_back() {
                 false => bench.state().slow = Some(stop),
             }
             let args = limits("", [35, 49, 50], "").as_array().unwrap().clone();
-            let began = std::time::Instant::now();
             let answer = bench.tdp.call(op, "apply_tdp", args).await;
             let after = (bench.firmware(), bench.machine.smu());
             match hangs {
@@ -1215,7 +1214,17 @@ fn a_stop_ends_a_ryzenadj_that_hangs_and_the_console_is_given_back() {
                 }
             }
             bench.uninstall().await.unwrap();
-            assert!(began.elapsed() < Duration::from_secs(3));
+            // The one that set the limits is ended by the stop. The one that undoes Extras has what is left of the 2 s,
+            // at least 0.5 s of which are over. Not measured: a busy computer adds to it as it likes.
+            let hung = bench.state().hung.clone();
+            match hung.as_slice() {
+                [] => assert!(!hangs),
+                [(_, early), undone @ ..] => {
+                    let short = |(limit, _): &(Duration, bool)| limit.as_millis() <= 1500;
+                    assert!(*early && undone.len() < 2, "{hung:?}");
+                    assert!(undone.iter().all(short), "{hung:?}");
+                }
+            }
             assert_eq!(bench.mode(), "balanced");
             assert_eq!(bench.cpu(), ("1".into(), "balance_performance".into()));
         });
@@ -1236,10 +1245,9 @@ fn an_uninstall_gives_a_hanging_ryzenadj_a_short_time() {
         let (op, stop) = op(&bench.env, Name::Tdp, Kind::Cleanup);
         stop.request();
         bench.state().hangs = Some(stop);
-        let began = std::time::Instant::now();
         let error = bench.tdp.uninstall(op).await.unwrap_err();
         assert_eq!(error.message(), "TDP: timeout");
-        assert!(began.elapsed() < Duration::from_secs(3));
+        assert_eq!(bench.state().hung, [(Duration::from_secs(2), false)]);
         assert_eq!(bench.cpu().1, "balance_performance");
     });
 }
