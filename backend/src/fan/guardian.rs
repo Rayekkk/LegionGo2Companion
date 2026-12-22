@@ -144,6 +144,7 @@ pub fn run(host: &dyn Host, args: &[String]) -> i32 {
     let _ = nix::unistd::setsid();
     let ipc = Channel(socket);
     let diag = Diag::worker(&host.root(), &Clock::real(), "fan");
+    diag.note_panics();
     if let Err(error) = serve(host, &diag, &ipc) {
         let outcome = outcome_of(&error);
         diag.event("fan", "worker_start_failed")

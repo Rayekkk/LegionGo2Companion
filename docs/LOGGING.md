@@ -119,6 +119,9 @@ Fan worker events carry a `worker_id`. The desktop app also has
 its own request IDs. Correlate native transport records with backend operations
 using method and time; these request IDs are not shared backend operation IDs.
 
+An internal error (a bug) records `runtime.panicked` with its `place`, the file and line in the source code; for a
+library, from the library's folder on. Its message is not recorded.
+
 An error records its class and errno when available.
 Error classes defined by this plugin (for example `InputPlumberError`,
 `FirmwareError`, `CorruptSettings`) also record their message, at most 160

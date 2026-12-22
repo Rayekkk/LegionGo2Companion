@@ -1040,17 +1040,17 @@ pub(super) fn events(context: &Context) -> Lines {
     let mut counts = BTreeMap::<[String; 4], usize>::new();
     for event in &log.events {
         let text = |key: &str| event[key].as_str().unwrap_or_default().to_owned();
-        // the state a transition reached tells which failure it was
-        let status = &event["context"]["status"];
-        let status = match status.as_str() {
-            Some(status) if !status.is_empty() => format!(" {}", printable(status, 32)),
+        let detail = |key: &str, most: usize| match event["context"][key].as_str() {
+            Some(text) if !text.is_empty() => format!(" {}", printable(text, most)),
             _ => String::new(),
         };
-        let key = [text("component"), text("event"), status, text("level")];
+        // which failure it was: the state a transition reached, or where in the code a crash was
+        let detail = detail("status", 32) + &detail("place", 96);
+        let key = [text("component"), text("event"), detail, text("level")];
         *counts.entry(key).or_default() += 1;
     }
-    let line = |([component, event, status, level], count): (&[String; 4], &usize)| {
-        format!("{component}.{event}{status} {level}: {count}")
+    let line = |([component, event, detail, level], count): (&[String; 4], &usize)| {
+        format!("{component}.{event}{detail} {level}: {count}")
     };
     let mut lines = or_none(counts.iter().map(line).collect(), "no warnings or errors");
     if !log.warnings.is_empty() {

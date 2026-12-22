@@ -48,6 +48,7 @@ pub fn run(host: &dyn Host, args: &[String]) -> i32 {
         owner,
         stage: "backup_startup",
     };
+    backup.diag.note_panics();
     let (reason, outcome) = match backup.watch(selectors, ready.into()) {
         Ok((reason, outcome)) => (reason.to_owned(), outcome),
         Err(error) => (error.message().to_owned(), outcome_of(&error)),

@@ -1010,10 +1010,15 @@ fn the_report_counts_the_last_days_warnings_among_any_number_of_other_events() {
     let mut state = event(70_000, "warning", "fan", "ownership");
     state["context"] = json!({"status": "unavailable"});
     lines.extend([state.clone(), state]);
+    let mut crash = event(65_000, "error", "runtime", "panicked");
+    crash["context"] = json!({"place": "src/fan/guardian.rs:470"});
+    lines.push(crash);
     lines.extend((0..1500).map(|_| event(60, "info", "wifi", "scan")));
     let lines: Vec<String> = lines.iter().map(Value::to_string).collect();
     write_log(&root, "events.jsonl", &(lines.join("\n") + "\n"));
-    let counts = "fan.ownership unavailable warning: 2\ntdp.apply_failed error: 1";
+    let counts = "fan.ownership unavailable warning: 2\n\
+        runtime.panicked src/fan/guardian.rs:470 error: 1\n\
+        tdp.apply_failed error: 1";
     assert_eq!(events(&root).unwrap(), counts);
     // a damaged line is no unreadable log
     write_log(&root, "events.jsonl.1", "{bad\n");

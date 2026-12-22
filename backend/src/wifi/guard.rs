@@ -28,6 +28,7 @@ const PAUSE: Duration = Duration::from_secs(20);
 pub fn guard(args: &[String]) -> i32 {
     let (root, clock) = (Root::system(), Clock::real());
     let diag = Diag::worker(&root, &clock, "wifi");
+    diag.note_panics();
     run(&Net::guard(root, clock, diag, Arc::new(System)), args)
 }
 

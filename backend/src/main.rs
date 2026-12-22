@@ -86,8 +86,10 @@ fn backend() -> i32 {
         return 1;
     };
     let (root, clock) = (Root::system(), Clock::real());
+    let diag = Diag::new(&root, &clock);
+    diag.note_panics();
     let env = Env {
-        diag: Diag::new(&root, &clock),
+        diag,
         root,
         clock,
         version: dk::plugin_version(&plugin, env!("CARGO_PKG_VERSION")),

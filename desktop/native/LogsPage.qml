@@ -20,7 +20,7 @@ ColumnLayout {
         "plugin.rpc_health":"Backend request check","plugin.module_start_failed":"A module could not start",
         "plugin.uninstall_started":"Uninstall started","plugin.uninstall_completed":"Uninstall finished",
         "diagnostics.file_sink_unavailable":"Event log file unavailable",
-        "runtime.asyncio_exception":"Unexpected background error","runtime.background_task_failed":"Background task failed",
+        "runtime.asyncio_exception":"Unexpected background error","runtime.background_task_failed":"Background task failed","runtime.panicked":"Internal error",
         "tdp.limits_applied":"TDP limits applied","tdp.limits_apply_failed":"TDP limits could not be applied",
         "tdp.drift_apply_failed":"TDP correction failed","tdp.unsupported_model":"TDP is not supported on this model",
         "display.edid_write_rolled_back":"Display change rolled back",

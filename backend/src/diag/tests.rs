@@ -2,6 +2,8 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 
 use super::*;
+#[cfg(unix)]
+use crate::core::testing::alone;
 use crate::core::testing::{Scratch, vectors};
 
 fn log() -> (Diag, Clock, Scratch) {
@@ -100,6 +102,60 @@ fn only_this_plugins_errors_add_their_text() {
         records[2]["error"]["message"],
         "Two modes at [private-path]"
     );
+}
+
+#[test]
+fn a_place_in_a_library_names_its_file_and_nobody() {
+    for (file, expected) in [
+        ("src/fan.rs", "src/fan.rs:7"),
+        (
+            "/home/somebody/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.48.0/src/time/sleep.rs",
+            "tokio-1.48.0/src/time/sleep.rs:7",
+        ),
+        (
+            r"C:\Users\somebody\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\nix-0.30.1\src\errno.rs",
+            "nix-0.30.1/src/errno.rs:7",
+        ),
+        (
+            "/home/somebody/.cargo/git/checkouts/deckykit-rs-0a1b2c3d4e5f6071/f432863/crates/dk/src/fs.rs",
+            "f432863/crates/dk/src/fs.rs:7",
+        ),
+        (
+            "/rustc/ded5c06cf21d2b93bffd5d884aa6e96934ee4234/library/core/src/option.rs",
+            "library/core/src/option.rs:7",
+        ),
+        ("/home/somebody/src/lib.rs", "lib.rs:7"),
+    ] {
+        let (diag, ..) = log();
+        let event = diag.event("runtime", "panicked");
+        event.with(Key::Place, place(file, 7)).log();
+        assert_eq!(diag.records()[0]["context"]["place"], expected);
+    }
+}
+
+/// In a process of its own: the handler is the whole process's.
+#[cfg(unix)]
+#[test]
+fn a_panic_leaves_its_place_and_not_its_message() {
+    let done = alone("diag::tests::a_panic_alone").output().unwrap();
+    let text = String::from_utf8_lossy(&done.stdout);
+    assert!(done.status.success(), "{text}");
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "started by the test above"]
+fn a_panic_alone() {
+    let (diag, ..) = log();
+    diag.note_panics();
+    let failed = dk::caught(|| -> Result<(), Error> { panic!("a secret") });
+    assert_eq!(failed, Err(dk::panicked()));
+    let record = diag.find("panicked").unwrap();
+    assert_eq!(record["level"], "error");
+    let place = record["context"]["place"].as_str().unwrap();
+    let (file, line) = place.split_once(':').unwrap();
+    assert!(file.ends_with("tests.rs") && line.parse::<u32>().is_ok());
+    assert!(!record.to_string().contains("secret"));
 }
 
 #[test]
