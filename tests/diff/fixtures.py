@@ -286,7 +286,8 @@ def main() -> None:
         ("set_epp", None), ("set_cpu_boost", False), ("set_cpu_boost", "no"), ("set_cpu_boost", None),
         ("set_separate_battery_presets", True), "get_settings", ("set_separate_battery_presets", 1),
         ("set_advanced_tdp_control", False), "get_caps", ("set_advanced_tdp_control", True), ("set_panel_active", True),
-        ("set_panel_active", "x"), "reapply", "get_settings", "get_cpu_power_controls", ("set_plugin_enabled", False),
+        ("set_panel_active", "x"), ("set_panel_active", False),  # an open one gets timed events
+        "reapply", "get_settings", "get_cpu_power_controls", ("set_plugin_enabled", False),
         ("apply_tdp", 15000, 20000, 25000), "get_settings", ("set_plugin_enabled", "x"), ("set_plugin_enabled", True),
         "get_settings", ("set_extras_unlocked", "x"), ("set_extras_unlocked", True), "get_extras_unlocked", "get_caps"))
     case("tdp-games", calls(
