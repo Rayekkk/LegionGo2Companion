@@ -119,6 +119,7 @@ pub fn stop_release(
                     json!({"active": false, "automatic": true, "reason": reason, "outcome": outcome,
                         "state": status.to_map(), "session": files.session, "monotonic": monotonic()}),
                 );
+                files.settle();
                 return Ok((status, outcome));
             }
             Err(error) => {
@@ -383,6 +384,7 @@ impl Session<'_> {
             self.ec_sample = Some(initial.clone());
             self.files.unmark("armed")?;
         }
+        self.files.settle();
         // only now: a sensor that cannot be read must not keep the fan at what a killed session left
         self.sensors.insert(Sensors::open(&self.root)?).read()?;
         check_ec_temperature(&initial)?;

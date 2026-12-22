@@ -524,14 +524,12 @@ pub struct Files {
 }
 
 impl Files {
-    /// A new session, with the owner's lock held: what killed ones left is removed.
+    /// A new session, with the owner's lock held. What killed ones left is removed, but not the record of a release
+    /// that is owed: this session may not get to it.
     pub fn create(root: &Root) -> Result<Self, Error> {
         let runtime = root.path(RUNTIME);
-        for entry in std::fs::read_dir(&runtime)?.flatten() {
-            if entry.file_name().to_string_lossy().starts_with("session-") {
-                let _ = std::fs::remove_dir_all(entry.path());
-            }
-        }
+        let owed = unproven_sessions(root);
+        remove_sessions(&runtime, |folder| !owed.contains(folder));
         let session = format!("session-{}", dk::fs::token(6));
         let folder = runtime.join(&session);
         DirBuilder::new().mode(0o700).create(&folder)?;
@@ -622,8 +620,25 @@ impl Files {
         );
     }
 
+    /// The firmware has the fan, so no session from before owes a release any more.
+    pub fn settle(&self) {
+        remove_sessions(&self.runtime, |folder| *folder != self.folder);
+    }
+
     pub fn remove(&self) {
         let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+fn sessions(runtime: &Path) -> impl Iterator<Item = PathBuf> {
+    let entries = std::fs::read_dir(runtime).into_iter().flatten().flatten();
+    let entries = entries.filter(|e| e.file_name().to_string_lossy().starts_with("session-"));
+    entries.map(|entry| entry.path())
+}
+
+fn remove_sessions(runtime: &Path, which: impl Fn(&PathBuf) -> bool) {
+    for folder in sessions(runtime).filter(which) {
+        let _ = std::fs::remove_dir_all(folder);
     }
 }
 
@@ -636,21 +651,24 @@ pub fn last_session(root: &Root) -> Map<String, Value> {
     }
 }
 
-/// Whether the files of a session of this boot still say that the override is ours. Only the receipt of its end (it
-/// has an outcome) proves the opposite: the ones before may be from before the fan was taken.
-pub fn unproven(root: &Root) -> bool {
+/// The sessions of this boot whose files still say that the override is ours. Only the receipt of its end (it has an
+/// outcome) proves the opposite: the ones before may be from before the fan was taken.
+fn unproven_sessions(root: &Root) -> Vec<PathBuf> {
     let last = last_session(root);
-    let sessions = std::fs::read_dir(root.path(RUNTIME));
-    let mut sessions = sessions.into_iter().flatten().flatten();
-    sessions.any(|entry| {
-        let name = entry.file_name();
-        let proven = last.get("automatic") == Some(&Value::Bool(true))
-            && last.contains_key("outcome")
-            && last.get("session").and_then(Value::as_str) == name.to_str();
-        name.to_string_lossy().starts_with("session-")
-            && entry.path().join("armed").exists()
-            && !proven
-    })
+    let proven = last.get("automatic") == Some(&Value::Bool(true)) && last.contains_key("outcome");
+    let proven = last
+        .get("session")
+        .and_then(Value::as_str)
+        .filter(|_| proven);
+    let owes = |folder: &PathBuf| {
+        folder.join("armed").exists() && folder.file_name().and_then(|name| name.to_str()) != proven
+    };
+    sessions(&root.path(RUNTIME)).filter(owes).collect()
+}
+
+/// Whether a release is owed by a session of this boot.
+pub fn unproven(root: &Root) -> bool {
+    !unproven_sessions(root).is_empty()
 }
 
 type Pairs = BTreeSet<(String, String)>;

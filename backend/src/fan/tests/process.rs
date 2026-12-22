@@ -16,7 +16,7 @@ use nix::unistd::Pid;
 use super::bench::{Bench, CURVE, flat, stat, until};
 use crate::core::testing::{env, op, run};
 use crate::core::work::Kind;
-use crate::core::{Module, Name, Root};
+use crate::core::{Env, Module, Name, Root};
 use crate::fan::client::{Client, Local};
 use crate::fan::ec::{Ports, TIMED_OUT, fault};
 use crate::fan::hw::{Channel, Host, Times, fan_unowned, monotonic, sleep};
@@ -137,15 +137,19 @@ fn killed_together(bench: &Bench, order: [&str; 2]) -> Client {
     // a receipt from before the fan is taken, which proves nothing afterwards
     assert!(until(2.0, || bench.json("last.json")["automatic"] == true));
     client.configure(true, &flat(0, 4800)).unwrap();
-    for process in order {
-        bench.send(pid(&client, process), Signal::SIGSTOP).unwrap(); // neither sees the end of the other
-    }
-    for process in order {
-        send(&client, process, Signal::SIGKILL);
-    }
-    assert!(until(2.0, || fan_unowned(&bench.root())));
+    killed(bench, &client, order);
     assert_eq!(bench.override_(), 256); // a forced stop, the worst to be left with
     client
+}
+
+fn killed(bench: &Bench, client: &Client, order: [&str; 2]) {
+    for process in order {
+        bench.send(pid(client, process), Signal::SIGSTOP).unwrap(); // neither sees the end of the other
+    }
+    for process in order {
+        send(client, process, Signal::SIGKILL);
+    }
+    assert!(until(2.0, || fan_unowned(&bench.root())));
 }
 
 /// The graphics driver is not there yet, or the console is too hot: it needs its fan all the more.
@@ -224,13 +228,8 @@ fn a_release_the_ec_refused_at_the_start_is_tried_again() {
     for on in [false, true] {
         let bench = Bench::new();
         killed_together(&bench, ["guardian_pid", "backup_pid"]);
-        let mut saved = Settings::default().to_json();
-        saved["enabled"] = json!(on);
-        let saved = json!({ "state": saved }).to_string();
-        bench.scratch.write("settings/fan_settings.json", &saved);
         bench.mark("release-fails", "12");
-        let env = env(&bench.scratch);
-        let fan = Fan::with(Arc::new(Local(bench.host())));
+        let (env, fan) = module(&bench, on);
         run(async {
             fan.start(op(&env, Name::Fan, Kind::Start).0).await.unwrap();
             for _ in 0..600 {
@@ -390,6 +389,198 @@ fn a_deleted_plugin_folder_takes_no_protection_away() {
     assert_eq!(bench.override_(), 1800);
     send(&client, "guardian_pid", Signal::SIGKILL);
     assert_eq!(bench.released(2.0)["reason"], "EC owner died");
+}
+
+// ---- a release that is owed, whatever comes first
+
+/// A module on this console, its fan saved as on or off.
+fn module(bench: &Bench, on: bool) -> (Env, Fan) {
+    let mut saved = Settings::default().to_json();
+    saved["enabled"] = json!(on);
+    let saved = json!({ "state": saved }).to_string();
+    bench.scratch.write("settings/fan_settings.json", &saved);
+    let fan = Fan::with(Arc::new(Local(bench.host())));
+    (env(&bench.scratch), fan)
+}
+
+/// Seconds of the module; what the processes do in them takes its real time.
+async fn wait(seconds: u64) {
+    tokio::time::sleep(std::time::Duration::from_secs(seconds)).await;
+}
+
+/// What is in the way of the first plugin that finds the fan as the two killed processes left it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Trouble {
+    Nothing,
+    /// The ports are busy until its session starts: only its look fails.
+    Look,
+    /// The EC refuses the release for as long as this plugin lives, and the next one's look fails.
+    Release,
+    /// The ports are busy for as long as this plugin lives, and the next one's look fails.
+    Ports,
+    /// Another program has the ports open for as long as this plugin lives, and the next one's look fails.
+    Program,
+}
+
+/// What that plugin is asked for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Asked {
+    On,
+    Off,
+    ModuleOff,
+    Uninstall,
+}
+
+/// One order of events: both processes killed, then this plugin, then its next start (after an update or a restart).
+/// Never lost: the firmware has the fan, or the next chance tries again. A module turned off and an uninstall have no
+/// later chance of their own, so they say when it did not work.
+async fn an_order(taken: bool, trouble: Trouble, asked: Asked) {
+    let bench = Bench::new();
+    match taken {
+        true => drop(killed_together(&bench, ["guardian_pid", "backup_pid"])),
+        false => {
+            let client = bench.started();
+            killed(&bench, &client, ["guardian_pid", "backup_pid"]);
+        }
+    }
+    let case = format!("{taken} {trouble:?} {asked:?}");
+    let left = bench.override_();
+    let (env, fan) = module(&bench, asked == Asked::On);
+    let mut busy = None;
+    match trouble {
+        Trouble::Nothing => {}
+        Trouble::Look => bench.hold_ports_until_a_session(),
+        Trouble::Release => bench.mark("release-fails", "9999"),
+        Trouble::Ports => busy = Some(bench.lock_ports()),
+        Trouble::Program => bench.holder(4_000_000, "othertool\n", "othertool\0"),
+    }
+    let cleanup = || op(&env, Name::Fan, Kind::Cleanup).0;
+    let last_chance = match asked {
+        Asked::ModuleOff => Some(fan.withdraw(cleanup()).await),
+        Asked::Uninstall => Some(fan.uninstall(cleanup()).await),
+        _ => None,
+    };
+    if let Some(answer) = &last_chance {
+        assert_eq!(answer.is_ok(), bench.override_() == 0, "{case}: {answer:?}");
+    } else {
+        fan.start(op(&env, Name::Fan, Kind::Start).0).await.unwrap();
+        wait(4).await;
+        fan.closing();
+        let _ = fan.unload(cleanup()).await; // an error: it is still owed
+    }
+    match trouble {
+        Trouble::Nothing | Trouble::Look => assert_eq!(bench.override_(), 0, "{case}"),
+        Trouble::Release => {
+            bench.unmark("release-fails");
+            bench.hold_ports_until_a_session();
+        }
+        Trouble::Ports => {
+            assert_eq!(bench.override_(), left, "{case}");
+            drop(busy);
+            bench.hold_ports_until_a_session();
+        }
+        Trouble::Program => {
+            assert_eq!(
+                bench.override_(),
+                left,
+                "{case}: nothing is written beside it"
+            );
+            std::fs::remove_dir_all(bench.path("proc/4000000")).unwrap();
+            bench.hold_ports_until_a_session();
+        }
+    }
+
+    let fan = Fan::with(Arc::new(Local(bench.host())));
+    if asked == Asked::ModuleOff && last_chance.is_some_and(|answer| answer.is_err()) {
+        fan.withdraw(cleanup()).await.unwrap(); // the core asks again
+        assert_eq!(bench.override_(), 0, "{case}");
+    } else if asked != Asked::ModuleOff {
+        fan.start(op(&env, Name::Fan, Kind::Start).0).await.unwrap();
+        let ask = || op(&env, Name::Fan, Kind::Work).0;
+        let mut state = Value::Null;
+        for _ in 0..60 {
+            wait(1).await;
+            state = fan.call(ask(), "fan_get_state", vec![]).await.unwrap();
+            let off = state["settings"]["enabled"] == false && bench.override_() == 0;
+            if state["telemetry"]["active"] == true || off {
+                break;
+            }
+        }
+        let runs = state["telemetry"]["active"] == true;
+        assert!(runs || bench.override_() == 0, "{case}: {state}");
+        if runs {
+            // the user's own session, which no try from before takes away
+            let session = state["telemetry"]["session"].clone();
+            for _ in 0..60 {
+                wait(1).await;
+                state = fan.call(ask(), "fan_get_state", vec![]).await.unwrap();
+            }
+            assert_eq!(state["telemetry"]["active"], true, "{case}: {state}");
+            assert_eq!(state["telemetry"]["session"], session, "{case}");
+        }
+        fan.closing();
+        fan.unload(cleanup()).await.unwrap();
+    }
+    bench.free_ports(); // where there was nothing to release, no session took them
+    assert!(bench.freed(1.0), "{case}: {}", bench.override_());
+}
+
+#[test]
+fn a_release_that_is_owed_is_never_lost() {
+    let troubles = [
+        Trouble::Nothing,
+        Trouble::Look,
+        Trouble::Release,
+        Trouble::Ports,
+        Trouble::Program,
+    ];
+    std::thread::scope(|scope| {
+        for taken in [false, true] {
+            for trouble in troubles {
+                for asked in [Asked::On, Asked::Off, Asked::ModuleOff, Asked::Uninstall] {
+                    scope.spawn(move || run(an_order(taken, trouble, asked)));
+                }
+            }
+        }
+    });
+}
+
+/// What a crash of the console left has no record, and the first session never got as far as writing.
+#[test]
+fn a_first_start_that_fails_does_not_leave_an_old_override() {
+    let bench = Bench::new();
+    bench.poke_override(256);
+    bench.mark("misread-once", "");
+    let (env, fan) = module(&bench, true);
+    run(async {
+        fan.start(op(&env, Name::Fan, Kind::Start).0).await.unwrap();
+        wait(60).await;
+        let ask = op(&env, Name::Fan, Kind::Work).0;
+        let state = fan.call(ask, "fan_get_state", vec![]).await.unwrap();
+        assert!(!bench.marked("misread-once"));
+        assert_eq!(state["settings"]["enabled"], false, "{state}");
+        assert!(bench.freed(0.5), "{state}");
+        let note = "Firmware automatic restored by a release-only session.";
+        assert!(state["error"].as_str().unwrap().ends_with(note), "{state}");
+    });
+}
+
+/// The session of a plugin that is still there: its files say `armed` too.
+#[test]
+fn a_session_that_runs_is_never_taken_for_a_leftover() {
+    let bench = Bench::new();
+    let client = bench.running();
+    let (env, fan) = module(&bench, false);
+    run(async {
+        fan.start(op(&env, Name::Fan, Kind::Start).0).await.unwrap();
+        wait(60).await;
+        let end = op(&env, Name::Fan, Kind::Cleanup).0;
+        fan.uninstall(end).await.unwrap_err();
+    });
+    client.pump().unwrap();
+    assert_eq!(bench.override_(), 1800);
+    client.close().unwrap();
+    bench.released(0.5);
 }
 
 // ---- stopping

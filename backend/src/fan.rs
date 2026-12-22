@@ -381,6 +381,7 @@ impl Control {
                 }
                 Err(error) => error,
             };
+            let unstarted = self.client().is_none();
             let (outcome, reason) = self.end_session(&op, error).await;
             if self.closing.get() {
                 return Ok(()); // a stop never changes the saved choice
@@ -407,7 +408,8 @@ impl Control {
                 };
                 self.save_off(&op, reason).await;
                 drop(_changing);
-                return match self.owes(&op).await {
+                // a start that failed proves nothing about what was there before it
+                return match unstarted || self.owes(&op).await {
                     true => self.keep_releasing(op).await,
                     false => Ok(()),
                 };
@@ -666,8 +668,8 @@ impl Control {
     /// The fan was turned off without a session that could prove it: free it, if need be with a few more tries.
     async fn free_leftover(self: &Rc<Self>, op: &Op, stage: &str) {
         match self.release_leftover(op, stage).await {
-            Ok(freed) if !self.owed.get() => self.released(freed),
-            Ok(_) => self.begin_releasing(op),
+            Ok(Some(freed)) => self.released(freed),
+            Ok(None) => self.begin_releasing(op),
             Err(error) => {
                 self.set_error(format!("{LEFTOVER_FAILED}{}", shown(&error)));
                 self.begin_releasing(op);
@@ -685,33 +687,43 @@ impl Control {
         }
     }
 
-    /// Free the fan from what a killed session left, or one whose release the EC refused. `true`: it had to be freed.
-    async fn release_leftover(&self, op: &Op, stage: &str) -> Result<bool, Error> {
-        let ours = self.owes(op).await; // first: a new session removes that record
+    /// Free the fan from what a killed session left, or one whose release the EC refused. `Some`: the firmware has the
+    /// fan, or nothing of ours is left; `true` if it had to be freed. `None`: look again.
+    async fn release_leftover(&self, op: &Op, stage: &str) -> Result<Option<bool>, Error> {
+        let ours = self.owes(op).await;
         let Ok(seen) = self.read_automatic(op).await else {
-            return Ok(false);
+            return Ok(None);
         };
         let state = seen.pointer("/ownership/state").and_then(Value::as_str);
-        let left = match state.unwrap_or("unavailable") {
-            // nobody holds the owner's lock or the ports, and yet there is an override
-            "external_override" => true,
-            // one failed look says nothing about the fan
-            "unavailable" => ours,
+        match state.unwrap_or("unavailable") {
             "firmware_auto" => {
                 self.owed.set(false);
-                false
+                return Ok(Some(false));
             }
+            // nobody holds the owner's lock or the ports, and yet there is an override
+            "external_override" => {}
+            // one failed look says nothing about the fan
+            "unavailable" if ours => {}
+            "unavailable" => return Ok(None),
             // another program has the ports: nothing is written, and what is owed stays so
-            _ => false,
-        };
-        if left {
-            self.release_orphan(op, stage).await?;
+            _ => return Ok((!ours).then_some(false)),
         }
-        Ok(left)
+        self.release_orphan(op, stage).await?;
+        Ok(Some(true))
+    }
+
+    /// The same for a caller with no later try of its own: an error while the release is still owed.
+    async fn release_now(&self, op: &Op, stage: &str) -> Result<(), Error> {
+        self.release_leftover(op, stage).await?;
+        match self.owed.get() {
+            true => Err(fault(
+                "Another program is using the fan controller, so the fan is not back with the firmware yet.",
+            )),
+            false => Ok(()),
+        }
     }
 
     fn begin_releasing(self: &Rc<Self>, op: &Op) {
-        self.owed.set(true);
         let me = self.clone();
         *self.monitor.borrow_mut() = Some(op.monitor(move |op| me.keep_releasing(op)));
     }
@@ -724,9 +736,7 @@ impl Control {
             if self.closing.get() || self.enabled() {
                 return Ok(());
             }
-            if let Ok(freed) = self.release_leftover(&op, "retry").await
-                && !self.owed.get()
-            {
+            if let Ok(Some(freed)) = self.release_leftover(&op, "retry").await {
                 self.released(freed);
                 return Ok(());
             }
@@ -869,9 +879,9 @@ impl Control {
         self.client().is_none() || self.owed.get()
     }
 
-    /// After a change that failed: what is owed is not forgotten.
+    /// After a change that failed: what is owed is not forgotten, nor what was there before a start that failed.
     async fn release_later(self: &Rc<Self>, op: &Op) {
-        if self.monitor.borrow().is_none() && self.owes(op).await {
+        if self.monitor.borrow().is_none() && (self.owes(op).await || self.client().is_none()) {
             self.begin_releasing(op);
         }
     }
@@ -1161,10 +1171,7 @@ impl Module for Fan {
     /// `unload` gave the fan back, unless both processes had been killed: then nothing else would any more. The choice
     /// stays saved.
     fn uninstall(&self, op: Op) -> Fut<'_, ()> {
-        Box::pin(async move {
-            self.0.release_leftover(&op, "uninstall").await?;
-            Ok(())
-        })
+        Box::pin(async move { self.0.release_now(&op, "uninstall").await })
     }
 
     /// Turned on again, the module never starts the fan by itself.
@@ -1174,10 +1181,10 @@ impl Module for Fan {
             self.0.load(&op).await;
             let unproven = self.0.unproven_off();
             self.0.set_enabled(&op, false, false).await?;
-            if unproven {
-                self.0.release_leftover(&op, "module_off").await?;
+            match unproven {
+                true => self.0.release_now(&op, "module_off").await,
+                false => Ok(()),
             }
-            Ok(())
         })
     }
 }

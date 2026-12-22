@@ -744,14 +744,14 @@ fn a_start_that_fails_waits_longer_each_time() {
         test.fake.world().starts = (0..9).map(|_| Err(retry("busy"))).collect();
         test.start().await;
         test.wait(300.0).await;
-        assert_eq!(test.did(), ["start"; 4]);
+        assert_eq!(test.did(), ["start", "start", "start", "start", "look"]);
         assert_eq!(test.saved()["enabled"], false);
         // and a fault ends it at once
         let test = Test::saved_as(json!({"enabled": true}));
         test.fake.world().starts = [Err(fault("Unknown fan override."))].into();
         test.start().await;
         test.wait(300.0).await;
-        assert_eq!(test.did(), ["start"]);
+        assert_eq!(test.did(), ["start", "look"]);
         assert_eq!(test.state().await["error"], "Unknown fan override.");
     });
 }
@@ -887,7 +887,8 @@ fn someone_elses_fan_is_not_taken_without_asking() {
         assert_eq!(test.did(), ["start"]);
         assert_eq!(test.saved()["enabled"], false);
         test.wait(60.0).await;
-        assert!(test.did().is_empty());
+        // looked at, as nobody knows what was there before, and never written
+        assert_eq!(test.did(), ["look"; 5]);
         let take_over = test.call("fan_set_enabled", json!([true, true]));
         assert_eq!(take_over.await.unwrap()["settings"]["enabled"], true);
         assert!(test.env.diag.find("take_over").is_some());

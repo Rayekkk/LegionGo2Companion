@@ -383,9 +383,18 @@ impl Bench {
 
     /// Somebody else is on the ports for longer than one look waits.
     pub fn hold_ports_until_a_session(&self) {
+        *self.fake.held.lock().unwrap() = Some(self.lock_ports());
+    }
+
+    /// Until this is dropped.
+    pub fn lock_ports(&self) -> File {
         let ports = File::open(self.path("ec")).unwrap();
         ports.lock().unwrap();
-        *self.fake.held.lock().unwrap() = Some(ports);
+        ports
+    }
+
+    pub fn free_ports(&self) {
+        drop(self.fake.held.lock().unwrap().take());
     }
 
     pub fn host(&self) -> Arc<dyn Host> {
