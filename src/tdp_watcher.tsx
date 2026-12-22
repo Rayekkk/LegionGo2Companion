@@ -34,6 +34,7 @@ const PUSH_INTERVAL_MS = 6000;
 export class AppWatcher {
   private static listeners: GameListener[] = [];
   private static current: RunningGame | null = null;
+  private static untold = false;  // The listeners have not heard of the last change yet.
   private static unwatch: (() => void) | undefined;
   private static started = false;
   private static busySince = 0;  // When the call in flight started; 0 when none. One that hangs is given up.
@@ -68,6 +69,7 @@ export class AppWatcher {
     this.busySince = 0;
     this.listeners = [];
     this.current = null;
+    this.untold = false;
     this.lastPush = 0;
     this.reportFailed = false;
   }
@@ -85,6 +87,7 @@ export class AppWatcher {
     const game = asGame(app);
     const changed = game?.appId !== this.current?.appId;
     this.current = game;
+    if (changed) this.untold = true;
 
     // Tick often so a change is noticed quickly, but only send when there is
     // something to say or the backend's 12 s freshness window is running out.
@@ -108,7 +111,12 @@ export class AppWatcher {
       }
     }
 
-    if (this.started && generation === this.generation && changed) this.listeners.forEach((fn) => fn(game));
+    // Not `changed`: the answer after the change may have been lost, or this be a late one about an earlier game. And
+    // not only a game the listeners have not heard of: a page opened in between took `currentGame()` by itself.
+    if (!this.started || generation !== this.generation || !this.untold
+      || game?.appId !== this.current?.appId) return;
+    this.untold = false;
+    this.listeners.forEach((fn) => fn(this.current));
   }
 }
 

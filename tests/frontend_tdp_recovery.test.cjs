@@ -31,6 +31,8 @@ function mount(options = {}) {
     async game(id) { router.MainRunningApp = id ? { appid: id, display_name: `Game ${id}` } : null;
       await h.exports.AppWatcher.check(); h.render(); await settle(); return h.render(); },
     visible: h.setVisible, fire: h.fire, callbacks: h.listeners,
+    /** The menu closed and opened again, while the watcher goes on. */
+    reopen() { h.unmount(); h.remount(); },
     unmount() { h.unmount(); h.exports.AppWatcher.stop(); },
   };
 }
@@ -72,6 +74,34 @@ run(async () => {
     h.advance(20000); await h.game(222);
     assert.deepEqual(h.calls.filter(c => c.name === 'set_active_app').map(c => c.args[0]), ['111', '222']);
     h.unmount();
+  });
+  await test('a late answer about an earlier game does not bring its page back', async () => {
+    const h = mount({ clock: 1000 }); await ready(h);
+    h.defer('set_active_app'); void h.game(111); await settle(); const late = h.pending('set_active_app');
+    h.advance(20000); await h.game(222);
+    assert.ok(field(h.render(), 'Sustained power · 22 W'));
+    h.resolve(late, {}); await settle(); h.render(); await settle();
+    assert.ok(field(h.render(), 'Sustained power · 22 W'));
+    h.unmount();
+  });
+  await test('the page hears of a game also when the first answer about it was lost', async () => {
+    const h = mount({ clock: 1000 }); await ready(h);
+    h.defer('set_active_app'); void h.game(111); await settle();
+    assert.equal(field(h.render(), 'Sustained power · 11 W'), undefined);
+    h.advance(20000); await h.game(111);
+    assert.ok(field(h.render(), 'Sustained power · 11 W'));
+    h.unmount();
+  });
+  await test('a page opened on a game whose report was lost follows the end of that game', async () => {
+    for (const [first, lost, power] of [[undefined, 111, 15], [111, 222, 11]]) {
+      const h = mount({ clock: 1000, game: first }); await ready(h);
+      h.defer('set_active_app'); void h.game(lost); await settle(); h.reopen(); await ready(h);
+      assert.equal(scopeMenu(h.render()).props.label, `Settings for Game ${lost}`);
+      h.advance(20000); await h.game(first); await ready(h);
+      assert.ok(field(h.render(), `Sustained power · ${power} W`));
+      assert.equal(scopeMenu(h.render())?.props.label, first && `Settings for Game ${first}`);
+      h.unmount();
+    }
   });
   await test('capability changes cannot complete an unadopted global read', async () => {
     const h = mount({game:111,responses:{get_caps:{...noHelper,helper_retry_available:true}}}); await ready(h);
