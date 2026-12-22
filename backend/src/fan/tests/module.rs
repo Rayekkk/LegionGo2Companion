@@ -763,18 +763,19 @@ fn an_unproven_release_is_done_again_and_then_off() {
         test.kill();
         test.wait(60.0).await;
         assert_eq!(test.did(), ["close", "start", "close"]);
-        assert_eq!(
-            test.state().await["error"],
-            format!("{LOST} Firmware automatic restored by a release-only session.")
-        );
+        let released = format!("{LOST} Firmware automatic restored by a release-only session.");
+        assert_eq!(test.state().await["error"], released);
         assert_eq!(test.saved()["enabled"], false);
 
         let test = Test::running().await;
         test.kill();
         test.fake.world().starts = [Err(retry("busy"))].into();
-        test.wait(60.0).await;
+        test.wait(1.0).await;
         let text = format!("{LOST} Leftover fan override release failed: busy");
         assert_eq!(test.state().await["error"], text);
+        test.wait(60.0).await;
+        // the backup did it after all
+        assert_eq!(test.state().await["error"], released);
         assert_eq!(test.saved()["enabled"], false);
         assert!(test.env.diag.find("orphan_release_failed").is_some());
         // turning it off once more tries once more
@@ -802,6 +803,8 @@ fn a_late_proof_ends_what_is_owed() {
             if off {
                 test.disable().await.unwrap();
                 assert_eq!(test.did()[0], "close");
+                let text = format!("{LOST} Firmware automatic restored by a release-only session.");
+                assert_eq!(test.state().await["error"], text);
             }
             test.unload().await;
             test.did();

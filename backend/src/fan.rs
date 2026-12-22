@@ -707,8 +707,11 @@ impl Control {
     /// Nothing is owed any more.
     fn released(&self, freed: bool) {
         let error = self.now.borrow().error.clone();
-        if error.starts_with(LEFTOVER_FAILED) {
-            self.set_error(""); // that was all there was to say
+        if let Some((before, _)) = error.split_once(LEFTOVER_FAILED) {
+            self.set_error(match before {
+                "" => String::new(), // that was all there was to say
+                before => format!("{before}{RELEASED}"),
+            });
         } else if freed && !error.is_empty() {
             self.set_error(format!("{error} {RELEASED}"));
         }
