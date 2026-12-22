@@ -17,9 +17,7 @@ ColumnLayout {
     property string scope:"global"
     property var draft:[]
     property int revision:-1
-    property int unitExpectedRevision:-1
-    property int enableExpectedRevision:-1
-    property string enableCurves:""
+    property string baseCurve:""
     property bool dirty:false
     readonly property bool editing:dirty
     readonly property bool scopeAvailable:availableScope()
@@ -45,10 +43,17 @@ ColumnLayout {
     function clone(points) { return (points || []).map(p=>[p[0],p[1]]); }
     function availableScope() { return scope==="global" || !!settings.assign_tdp_presets && (fanState.presets || []).includes(scope); }
     function load() {
-        if (dirty) return;
+        if (dirty) {
+            // The draft stays saveable while nothing changed its curve (a switch here, a fault that turned the fan off).
+            // One that is what is saved now needs no saving: a curve can be saved although the fan refused it.
+            const saved=savedCurve();
+            if(saved===baseCurve) revision=Number(settings.revision ?? -1);
+            if(saved!==JSON.stringify(draft)) return;
+            dirty=false;
+        }
         if(!availableScope()) scope="global";
         draft=clone(scope==="global"?settings.global_curve:settings.presets?.[scope] || settings.global_curve);
-        revision=Number(settings.revision ?? -1);
+        revision=Number(settings.revision ?? -1); baseCurve=savedCurve();
     }
     function switchScope(value) {
         const go=()=>{ scope=value; load(); };
@@ -69,15 +74,9 @@ ColumnLayout {
         Number(settings.revision)!==revision?"Settings changed in Decky or another window. Your draft is preserved; reload before saving.":"",
         !scopeAvailable?"TDP curve assignments changed. Your draft is preserved. Discard it to return to the global curve.":""].filter(Boolean).join("\n")
     function save() { if(availableScope()) backend.mutate("fan_save_curve",[scope,clone(draft),revision]); }
-    function changeUnit(value) {
-        unitExpectedRevision=Number(settings.revision);
-        backend.mutate("fan_save_unit",[value,unitExpectedRevision]);
-    }
-    function curvesOf(value) { return JSON.stringify([value.global_curve,value.presets]); }
-    function switchControl(value, takeOver) {
-        enableExpectedRevision=Number(settings.revision);enableCurves=curvesOf(settings);
-        backend.mutate("fan_set_enabled",[value,!!takeOver]);
-    }
+    function changeUnit(value) { backend.mutate("fan_save_unit",[value,Number(settings.revision)]); }
+    function savedCurve() { return JSON.stringify(scope==="global"?settings.global_curve:settings.presets?.[scope]) || ""; }
+    function switchControl(value, takeOver) { backend.mutate("fan_set_enabled",[value,!!takeOver]); }
     function speed(rpm) { return Fan.speedText(rpm,unit,limits.max_rpm); }
     onUnitChanged: speedStep=unit==="percent"?Math.max(1,Math.round(Number(limits.max_rpm || 4800)/100)):100
     onSettingsChanged: { tick=backend.now(); load(); }
@@ -86,17 +85,6 @@ ColumnLayout {
         target:panel.backend
         function onMutationDone(method,result,success) {
             if(success && method==="fan_save_curve") { panel.dirty=false; panel.load(); }
-            if(method==="fan_save_unit") {
-                if(success && panel.dirty && panel.revision===panel.unitExpectedRevision) panel.revision=Number(result.settings.revision);
-                panel.unitExpectedRevision=-1;
-            }
-            if(method==="fan_set_enabled") {
-                // fan_set_enabled has no expected revision: rebase only when its own +1 is the sole change.
-                const next=success?result?.settings:null;
-                if(next && panel.dirty && panel.revision===panel.enableExpectedRevision && Number(next.revision)===panel.enableExpectedRevision+1
-                        && panel.curvesOf(next)===panel.enableCurves) panel.revision=Number(next.revision);
-                panel.enableExpectedRevision=-1;
-            }
         }
     }
     Timer { interval:500; repeat:true; running:panel.backend.windowActive; onTriggered:panel.tick=panel.backend.now() }

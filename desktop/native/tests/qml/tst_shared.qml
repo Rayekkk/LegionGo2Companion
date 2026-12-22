@@ -245,9 +245,10 @@ TestCase {
         model.snapshots={fan_get_state:{supported:true,settings:settings,limits:{min_rpm:1500,max_rpm:4800},presets:["silent","custom"],readings:{valid:false}}};
         const fan=createTemporaryObject(fanFactory,this,{backend:model});verify(fan!==null);compare(fan.draft.length,8);
         fan.draft=fan.clone(curve);fan.draft[1][1]=1600;fan.dirty=true;
-        model.snapshots={fan_get_state:{supported:true,settings:Object.assign({},settings,{revision:2}),limits:{min_rpm:1500,max_rpm:4800},presets:["silent","custom"]}};
+        const foreign=curve.map(p=>[p[0],Math.min(4800,p[1]+300)]);
+        model.snapshots={fan_get_state:{supported:true,settings:Object.assign({},settings,{revision:2,global_curve:foreign}),limits:{min_rpm:1500,max_rpm:4800},presets:["silent","custom"]}};
         compare(fan.revision,1);compare(fan.draft[1][1],1600);verify(fan.scopes.some(s=>s.id==="custom"));
-        fan.dirty=false;fan.load();compare(fan.revision,2);compare(fan.draft[1][1],1500);
+        fan.dirty=false;fan.load();compare(fan.revision,2);compare(fan.draft[1][1],1800);
     }
     function test_fanOffInModulesShowsOneCardButNeverHidesADraft() {
         const curve=[[0,0],[45,1500],[55,2000],[65,2600],[75,3200],[85,3900],[95,4500],[100,4800]];
@@ -336,8 +337,8 @@ TestCase {
         response(fake.calls.length-1,{},"The curve changed elsewhere.");
         compare(notice.text,"The curve changed elsewhere.");
         model.refreshNow();
-        const state=model.snapshots.fan_get_state;
-        model.snapshots=Object.assign({},model.snapshots,{fan_get_state:Object.assign({},state,{settings:Object.assign({},state.settings,{revision:2})})});
+        const state=model.snapshots.fan_get_state,other=state.settings.global_curve.map(p=>[p[0],Math.min(4800,p[1]+300)]);
+        model.snapshots=Object.assign({},model.snapshots,{fan_get_state:Object.assign({},state,{settings:Object.assign({},state.settings,{revision:2,global_curve:other})})});
         verify(notice.text.startsWith("Settings changed in Decky"),notice.text);
         page.editor.close();
     }
@@ -487,6 +488,27 @@ TestCase {
         toggle.edited(false);request=fake.calls.length-1;
         response(request,{supported:true,ownership:{blocked:false},presets:[],settings:Object.assign({},initial,{enabled:false,revision:5,global_curve:foreign})});
         compare(fan.revision,4,"Changed curves in the response are never acknowledged");compare(fan.draft[1][1],1600);verify(fan.dirty);
+    }
+    function test_fanDraftStaysSaveableAfterAFaultTurnedTheFanOff() {
+        const curve=[[0,1500],[35,1500],[45,1800],[55,2400],[65,3000],[75,3700],[85,4400],[100,4800]];
+        const initial={revision:3,enabled:true,global_curve:curve,presets:{},assign_tdp_presets:false,display_unit:"rpm"};
+        function publish(settings) {
+            model.snapshots=Object.assign({},model.snapshots,{get_version:{blocked:false,modules:{fan:{ready:true}}},
+                fan_get_state:{supported:true,ownership:{blocked:false},presets:[],settings:settings}});
+        }
+        publish(initial);model.received={get_version:fake.clock,fan_get_state:fake.clock};
+        const fan=createTemporaryObject(fanFactory,this,{backend:model});verify(fan!==null);
+        const draft=fan.clone(curve);draft[1][1]=1600;fan.draft=draft;fan.dirty=true;
+        publish(Object.assign({},initial,{enabled:false,revision:4}));
+        compare(fan.revision,4);compare(fan.draftNotice,"");compare(fan.draft[1][1],1600);verify(fan.dirty);
+        const foreign=curve.map(p=>[p[0],Math.min(4800,p[1]+300)]);
+        publish(Object.assign({},initial,{enabled:false,revision:5,global_curve:foreign}));
+        compare(fan.revision,4,"A curve saved elsewhere is never overwritten");verify(fan.draftNotice!=="");
+        publish(Object.assign({},initial,{enabled:true,revision:6,global_curve:foreign}));
+        compare(fan.revision,4,"Nor after one more change");
+        publish(Object.assign({},initial,{enabled:false,revision:7,global_curve:draft}));
+        verify(!fan.dirty,"What was saved although the fan refused it is no draft");
+        compare(fan.revision,7);compare(fan.draftNotice,"");
     }
     function test_fanToggleTurnsOffWhileResumingButBlockedOwnershipPreventsOn() {
         const curve=[[0,0],[45,1500],[55,2000],[65,2600],[75,3200],[85,3900],[95,4500],[100,4800]];

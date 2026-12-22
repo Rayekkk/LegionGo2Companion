@@ -51,7 +51,7 @@ TestCase {
         rpc.data={get_version:gate(true),desktop_context:{app_id:"",gamescope:false},
             get_settings:{spl:15000,sppt:20000,fppt:25000,enabled:true},
             get_caps:{min:5,std:{spl:30,sppt:35,fppt:40},tdp_available:true,presets:{}},
-            fan_get_state:{supported:true,ownership:{blocked:false},presets:[],templates:{silent:curve},limits:{min_rpm:1500,max_rpm:4800},
+            fan_get_state:{supported:true,ownership:{blocked:false},presets:[],templates:{silent:curve.map(p=>[p[0],Math.min(4800,p[1]+100)])},limits:{min_rpm:1500,max_rpm:4800},
                 settings:{revision:1,enabled:false,global_curve:curve,presets:{},display_unit:"rpm"}}};
         main=createTemporaryObject(factory,this);verify(main!==null);
         tryVerify(()=>nav("fan")?.visible===true);
