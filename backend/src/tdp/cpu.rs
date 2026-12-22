@@ -425,7 +425,10 @@ pub(crate) struct WriteOutcome {
     pub restored: bool,
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one transaction for the CPU Boost and the EPP"
+)]
 fn transactional_write<EqFn, ResFn>(
     root: &Root,
     io: &dyn Io,

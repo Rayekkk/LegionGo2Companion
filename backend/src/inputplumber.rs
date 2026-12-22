@@ -733,7 +733,6 @@ pub async fn watch(core: Rc<Core>) {
 }
 
 /// Whether an event says that a controller came or went, or may have said it.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn is_controller_event(event: &Uevent) -> bool {
     *event == Uevent::lost()
         || event.subsystem() == "hid"
@@ -741,7 +740,6 @@ fn is_controller_event(event: &Uevent) -> bool {
 }
 
 /// Whether InputPlumber's virtual pad got its node.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn is_virtual_pad_event(event: &Uevent) -> bool {
     let device = event.path.strip_prefix(UHID);
     event.action == "add"

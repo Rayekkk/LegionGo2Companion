@@ -6,9 +6,8 @@
 The Rust twin of test_rpc_contract.py, for plugins whose backend is in backend/ (main.py is only DeckyKit-RS's shim,
 which forwards any name). The panel side is read by the same code: test_rpc_contract.py ships to these plugins as
 tests/rpc_contract.py, a name unittest does not run. The backend side is every
-`.rpc(&boundary, "name", &["required", ...], &[("optional", default), ...], ...)` (dk::rpc::Methods, whose binding
-gives Python's TypeError for a wrong count) and every `.method("name", ...)` (dk::plugin, any count) in
-backend/src/**/*.rs.
+`.rpc(&boundary, "name", &["required", ...], &[("optional", default), ...], ...)` (dk::rpc::Methods or
+TypedMethods, which refuse a wrong count) and every `.method("name", ...)` (dk::plugin, any count) in backend/src/**/*.rs.
 Guarantees: as test_rpc_contract.py (unknown names, a count the method cannot take and an unreadable argument list
 fail; at least one call must be found), and a backend with no method fails too.
 Deliberately not here: argument types, methods registered with a computed name.

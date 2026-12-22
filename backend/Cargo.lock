@@ -140,7 +140,7 @@ dependencies = [
 [[package]]
 name = "deckykit"
 version = "0.5.0"
-source = "git+https://github.com/Rayekkk/DeckyKit-RS?tag=v0.5.0#427ed516d5feb7d532a2b3b6381e55e7746477c5"
+source = "git+https://github.com/Rayekkk/DeckyKit-RS?branch=next#c4c099cdf79a038c001b0ea33bfe55c1bf5dc3fe"
 dependencies = [
  "bytes",
  "dk-plugin",
@@ -172,7 +172,7 @@ dependencies = [
 [[package]]
 name = "dk-plugin"
 version = "0.5.0"
-source = "git+https://github.com/Rayekkk/DeckyKit-RS?tag=v0.5.0#427ed516d5feb7d532a2b3b6381e55e7746477c5"
+source = "git+https://github.com/Rayekkk/DeckyKit-RS?branch=next#c4c099cdf79a038c001b0ea33bfe55c1bf5dc3fe"
 dependencies = [
  "libc",
  "serde_json",
@@ -613,6 +613,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
 dependencies = [
  "serde_core",
+ "serde_derive",
 ]
 
 [[package]]

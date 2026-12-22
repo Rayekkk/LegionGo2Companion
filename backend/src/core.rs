@@ -13,7 +13,7 @@
 //! `restore`, `unload`, `uninstall` and `withdraw` at once (controller and remap share one queue); monitors run beside
 //! them. A `call` gets its arguments with the defaults filled in, unchecked: check them. It answers a D2 answer
 //! (`dk::rpc::ok`/`fail`) or a plain value, which becomes the state. An error made with [`dk::Error::refusal`] shows
-//! its text to the user; any other is "Unexpected error (...)", so use the first for what the user can act on.
+//! its text to the user; any other is [`dk::rpc::UNEXPECTED`], so use the first for what the user can act on.
 //! `unload` may come after a failed start, without one, and twice. `withdraw` follows `unload`.
 //!
 //! **Work and locks.** Each call carries an [`Op`]. Files and devices: `op.blocking(|op| ...)`, a thread that always

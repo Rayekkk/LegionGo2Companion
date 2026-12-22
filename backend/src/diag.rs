@@ -43,7 +43,7 @@ macro_rules! keys {
     ($($key:ident = $name:literal),* $(,)?) => {
         /// A field of an event.
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        #[allow(dead_code)] // the reader also takes the fields only 2.5.0 wrote
+        #[allow(dead_code, reason = "the reader also takes the fields only 2.5.0 wrote")]
         pub enum Key { $(#[doc = $name] $key),* }
 
         impl Key {
@@ -213,8 +213,9 @@ pub(crate) fn quoted(text: &str) -> String {
 
 /// Whether an error's class is this plugin's (or DeckyKit's) own, so its text was written there.
 fn ours(error: &Error) -> bool {
-    const FOREIGN: [&str; 13] = [
+    const FOREIGN: [&str; 14] = [
         "AttributeError",
+        dk::args::BAD_ARGUMENTS,
         "EOFError",
         "Exception",
         "IndexError",

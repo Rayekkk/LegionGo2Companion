@@ -12,7 +12,6 @@
 mod backup;
 #[cfg(target_os = "linux")]
 mod client;
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod ec;
 #[cfg(target_os = "linux")]
 mod guardian;

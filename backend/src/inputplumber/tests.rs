@@ -117,7 +117,6 @@ struct Watched {
     wake: Arc<Notify>,
     pads: Arc<Notify>,
     task: tokio::task::JoinHandle<()>,
-    #[cfg_attr(not(unix), allow(dead_code))]
     scratch: Scratch,
 }
 

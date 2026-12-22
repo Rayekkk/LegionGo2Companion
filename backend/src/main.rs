@@ -9,8 +9,14 @@
 //! root by Decky. [`core`] starts, stops and admits the modules (how to write one is at its top), [`rpcs`] lists the
 //! calls, [`diag`] is the event log; every other file is one part of the plugin.
 
-// the fan, its processes and much of the sysfs work are Linux only; on Windows only the tests run
-#![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_imports))]
+#![cfg_attr(
+    not(target_os = "linux"),
+    allow(
+        dead_code,
+        unused_imports,
+        reason = "the fan, its processes and much of the sysfs work are Linux only; on Windows only the tests run"
+    )
+)]
 
 mod battery;
 mod controller;

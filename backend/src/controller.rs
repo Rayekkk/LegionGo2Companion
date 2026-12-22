@@ -755,7 +755,10 @@ impl Worker {
     }
 
     /// Put back what a failed change did. Where that fails too, the journal stays and the next check goes on from it.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "all that the failed change had at hand"
+    )]
     fn undo(
         &self,
         op: &Op,

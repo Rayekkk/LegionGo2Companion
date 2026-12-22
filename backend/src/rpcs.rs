@@ -240,10 +240,12 @@ impl Table {
     ) -> Self {
         let handlers = [Source::Decky, Source::Desktop].map(|source| {
             let core = self.core.clone();
-            handler(boundary, name, required, optional, move |args| {
+            // the modules read the arguments: how many there are is known only from the lists
+            let handler = boundary.handler(name, required, optional, move |args: Vec<Value>| {
                 let core = core.clone();
-                Box::pin(async move { core.call(source, name, args).await })
-            })
+                async move { core.call(source, name, args).await }
+            });
+            Rc::new(handler) as Handler
         });
         self.calls.insert(name, handlers);
         self
@@ -270,27 +272,6 @@ impl Table {
     }
 }
 
-/// dk binds a fixed number of arguments at compile time; here it is only known from the lists.
-fn handler(
-    boundary: &Boundary,
-    name: &str,
-    required: &[&str],
-    optional: &[(&str, Value)],
-    call: impl Fn(Vec<Value>) -> Pin<Box<dyn Future<Output = Result<Value, dk::Error>>>> + 'static,
-) -> Handler {
-    macro_rules! bound {
-        ($($count:literal)*) => {
-            match required.len() + optional.len() {
-                $($count => Rc::new(boundary.wrap::<$count, _, _>(
-                    name, required, optional, move |args| call(args.to_vec()),
-                )),)*
-                more => unreachable!("{name}: {more} arguments"),
-            }
-        };
-    }
-    bound!(0 1 2 3 4 5 6 7)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -309,10 +290,7 @@ mod tests {
             assert!(table.answer(Source::Desktop, "nothing", vec![]).is_none());
             let answer = table.answer(Source::Desktop, "rgb_set_color", vec![json!(1)]);
             let answer = answer.unwrap().await.unwrap();
-            assert_eq!(
-                answer["error"],
-                "Unexpected error (TypeError). Details are in the Decky log."
-            );
+            assert_eq!(answer["error"], dk::rpc::UNEXPECTED);
         });
     }
 

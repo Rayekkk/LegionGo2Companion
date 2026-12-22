@@ -1,5 +1,5 @@
 # Legion Go 2 Companion's backend, built by DeckyKit-RS's build/build-backend.sh. The shared code (dk, with the runtime as
-# dk::plugin) comes from one DeckyKit-RS tag, the same in package.json and the workflows.
+# dk::plugin) comes from one DeckyKit-RS version, the same in package.json and the workflows.
 [workspace]
 members = ["sys"]
 resolver = "3"
@@ -18,7 +18,7 @@ license = "GPL-3.0-or-later"
 publish = false
 
 [dependencies]
-deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", tag = "v0.5.0", version = "=0.5.0", features = ["update"] }
+deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", branch = "next", version = "=0.5.0", features = ["update"] }
 # the RyzenAdj archive; the same crate and backend dk reads updates with
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 # the signature of Lenovo's controller firmware; dk's TLS is built on the same crate
@@ -36,7 +36,7 @@ nix = { version = "0.30", default-features = false, features = ["dir", "fs", "po
 
 [dev-dependencies]
 # dk::fs::fault
-deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", tag = "v0.5.0", version = "=0.5.0", features = ["testing"] }
+deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", branch = "next", version = "=0.5.0", features = ["testing"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 tokio = { version = "1", default-features = false, features = ["test-util"] }
 
