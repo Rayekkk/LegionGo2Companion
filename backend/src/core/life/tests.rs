@@ -721,6 +721,24 @@ mod switching {
                 false,
                 "off until the next start"
             );
+
+            // damaged as well, which shows only now: nothing the user had turned off comes back
+            for damaged in ["{\"modules\": {\"tdp\"", "{\"modules\": []}"] {
+                let fakes = Fakes::new();
+                fakes.save_choices(json!({"tdp": {"enabled": false}}));
+                let file = fakes.root.0.join("settings/module_settings.json");
+                let mode = |mode| std::fs::Permissions::from_mode(mode);
+                std::fs::set_permissions(&file, mode(0o000)).unwrap();
+                fakes.core.start().await;
+                std::fs::set_permissions(&file, mode(0o600)).unwrap();
+                std::fs::write(&file, damaged).unwrap();
+                fakes.switch("battery", true).await.unwrap();
+                assert_eq!(fakes.saved("battery"), json!({"enabled": true}));
+                for name in ["tdp", "fan", "wifi"] {
+                    let off = json!({"enabled": false, "error": LOST_CHOICES});
+                    assert_eq!(fakes.saved(name), off, "{name} {damaged}");
+                }
+            }
         });
     }
 }

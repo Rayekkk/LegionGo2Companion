@@ -643,16 +643,22 @@ impl Core {
             .filter_map(|slot| Some((slot.name.as_str(), slot.choice.borrow().clone()?)))
             .collect();
         dk::blocking(move || {
-            let mut saved = match choices.iter().any(|(_, choice)| choice.unread) {
+            let saved = match choices.iter().any(|(_, choice)| choice.unread) {
                 true => store.get("modules")?,
                 false => None,
+            };
+            // lost after all, or senseless: as at a start, what is not known stays off
+            let mut saved = match saved {
+                None if store.lost().is_none() => Some(Map::new()),
+                Some(Value::Object(saved)) => Some(saved),
+                _ => None,
             };
             let modules: Map<String, Value> = choices
                 .into_iter()
                 .filter_map(|(name, choice)| {
-                    let entry = match choice.unread {
-                        true => saved.as_mut()?.get_mut(name)?.take(),
-                        false => choice.to_json(),
+                    let entry = match &mut saved {
+                        Some(saved) if choice.unread => saved.get_mut(name)?.take(),
+                        _ => choice.to_json(),
                     };
                     Some((name.to_owned(), entry))
                 })
