@@ -79,10 +79,10 @@ struct Behaviour {
     info: Option<(i32, &'static str)>,
     /// RyzenAdj cannot even be started.
     unstartable: bool,
-    /// RyzenAdj hangs, and this stop comes meanwhile.
+    /// RyzenAdj hangs after it set the limits, and this stop comes meanwhile.
     hangs: Option<Stop>,
-    /// How long it may hang.
-    given: Vec<Duration>,
+    /// Its next run takes a moment, in which this stop comes; ended before, it sets only the first limit.
+    slow: Option<Stop>,
     infos: usize,
     archive: Archive,
     downloads: usize,
@@ -226,13 +226,31 @@ impl Io for Machine {
         if self.state.lock().unwrap().unstartable {
             return Err(io::Error::from(io::ErrorKind::PermissionDenied).into());
         }
-        let hangs = self.state.lock().unwrap().hangs.clone();
-        if let Some(stop) = hangs {
-            stop.request();
+        let set = |count: usize| {
+            let watts = |arg: &&str| arg.split('=').nth(1)?.parse::<f64>().ok();
+            let mut limits = self.smu();
+            for (limit, arg) in limits.iter_mut().zip(args).take(count) {
+                *limit = watts(arg).map_or(*limit, |milliwatts| milliwatts / 1e3);
+            }
+            self.state.lock().unwrap().smu = Some((self.clock.now(), limits));
+        };
+        let (hangs, slow) = {
             let mut state = self.state.lock().unwrap();
-            state.log.push(format!("ryzenadj {}", args.join(" ")));
-            // a stop it does not see is waited out
-            state.given.extend((!stopped()).then_some(limit));
+            (state.hangs.clone(), state.slow.take())
+        };
+        if let Some(stop) = hangs.as_ref().or(slow.as_ref()) {
+            let began = std::time::Instant::now();
+            stop.request();
+            let log = format!("ryzenadj {}", args.join(" "));
+            self.state.lock().unwrap().log.push(log);
+            set(if hangs.is_some() { 3 } else { 1 });
+            while began.elapsed() < limit && !stopped() {
+                if hangs.is_none() && began.elapsed() > Duration::from_millis(100) {
+                    set(3);
+                    return ran(0, String::new());
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
             return ran(-1, String::new());
         }
         if args == ["--info"] {
@@ -392,7 +410,7 @@ impl Bench {
                 info: None,
                 unstartable: false,
                 hangs: None,
-                given: vec![],
+                slow: None,
                 infos: 0,
                 archive: Archive::Offline,
                 downloads: 0,

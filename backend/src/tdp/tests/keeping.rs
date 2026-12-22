@@ -1172,13 +1172,13 @@ fn turning_tdp_off_gives_the_limits_back_and_on_takes_them_again() {
     });
 }
 
-/// A stop has 5 s in all: a RyzenAdj that hangs must leave time to give the console back.
+/// A stop has 4 s in all: a RyzenAdj that hangs must leave time to give the console back, and the limits it set
+/// meanwhile are undone. A healthy one is not cut in the middle.
 #[test]
 fn a_stop_ends_a_ryzenadj_that_hangs_and_the_console_is_given_back() {
-    // the firmware holds the nearest limits already: nothing was written, so nothing is undone
-    let extras = values([35, 50, 50], "custom");
+    let extras = values([35, 46, 46], "custom"); // the firmware holds the nearest limits already
     let global = values([16, 25, 30], "balanced");
-    for (before, undone) in [(&extras, false), (&global, true)] {
+    for (before, hangs) in [(&extras, false), (&extras, true), (&global, true)] {
         run(async {
             let mut saved = before.clone();
             saved["extras_unlocked"] = json!(true);
@@ -1189,18 +1189,33 @@ fn a_stop_ends_a_ryzenadj_that_hangs_and_the_console_is_given_back() {
             let bench = Bench::new("83N0").with_helper();
             let bench = bench.saved_as(json!({"settings": saved, "baseline": baseline}));
             let bench = bench.started().await;
-            let firmware = bench.firmware();
+            let limits_before = (bench.firmware(), bench.machine.smu());
             bench.wrote();
             let (op, stop) = op(&bench.env, Name::Tdp, Kind::Work);
-            bench.state().hangs = Some(stop);
+            match hangs {
+                true => bench.state().hangs = Some(stop),
+                false => bench.state().slow = Some(stop),
+            }
             let args = limits("", [35, 49, 50], "").as_array().unwrap().clone();
+            let began = std::time::Instant::now();
             let answer = bench.tdp.call(op, "apply_tdp", args).await;
-            assert_eq!(answer.unwrap_err().name(), crate::core::work::STOPPED);
-            assert_eq!(bench.firmware(), firmware);
-            let wrote = bench.wrote();
-            assert_eq!(wrote.len() > 1, undone, "{wrote:?}");
-            assert_eq!(bench.state().given, [], "it was waited for: {wrote:?}");
+            let after = (bench.firmware(), bench.machine.smu());
+            match hangs {
+                true => {
+                    assert_eq!(answer.unwrap_err().name(), crate::core::work::STOPPED);
+                    assert_eq!(after, limits_before, "{:?}", bench.wrote());
+                }
+                // it was let finish, and what it set is what is saved
+                false => {
+                    assert_eq!(answer.unwrap()["ok"], true);
+                    assert_eq!(after.1, [35.0, 49.0, 50.0]);
+                    let saved = bench.file()["settings"].clone();
+                    let limits = ["spl", "sppt", "fppt"].map(|key| saved[key].clone());
+                    assert_eq!(json!(limits), json!([35000, 49000, 50000]));
+                }
+            }
             bench.uninstall().await.unwrap();
+            assert!(began.elapsed() < Duration::from_secs(3));
             assert_eq!(bench.mode(), "balanced");
             assert_eq!(bench.cpu(), ("1".into(), "balance_performance".into()));
         });
@@ -1221,9 +1236,10 @@ fn an_uninstall_gives_a_hanging_ryzenadj_a_short_time() {
         let (op, stop) = op(&bench.env, Name::Tdp, Kind::Cleanup);
         stop.request();
         bench.state().hangs = Some(stop);
+        let began = std::time::Instant::now();
         let error = bench.tdp.uninstall(op).await.unwrap_err();
         assert_eq!(error.message(), "TDP: timeout");
-        assert_eq!(bench.state().given, [Duration::from_secs(2)]);
+        assert!(began.elapsed() < Duration::from_secs(3));
         assert_eq!(bench.cpu().1, "balance_performance");
     });
 }

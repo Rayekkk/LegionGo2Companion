@@ -3,17 +3,19 @@
 
 //! RyzenAdj: one pinned binary in a folder only root can change, checked before every run.
 
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use dk::Error;
 use dk::net::Cancel;
 
+use super::control::locked;
 use super::hw::Applied;
 use super::io::{Io, Ran};
 use super::presets::{Mw, parse_ryzenadj_output};
@@ -28,9 +30,11 @@ pub(crate) const BINARY_SHA256: &str =
 pub(crate) const CANCELLED: &str = "RyzenAdj download was cancelled";
 pub(crate) const UNAVAILABLE: &str = "verified ryzenadj is unavailable";
 
-/// How long a run may take once the plugin is stopping: it answers within milliseconds or hangs, and the rest of the
-/// hardware has to be given back in the same 5 s.
+/// How long all runs together may take once the plugin is stopping: each answers within milliseconds or hangs, and the
+/// rest of the hardware has to be given back in the same 5 s.
 const STOPPING: Duration = Duration::from_secs(2);
+/// What each run gets even then, also the one a stop meets: cut short, it leaves only some of the limits.
+const AT_LEAST: Duration = Duration::from_millis(500);
 
 /// One RyzenAdj at a time in the whole process: it talks to the SMU.
 static RUNNING: Mutex<()> = Mutex::new(());
@@ -86,6 +90,8 @@ pub(crate) struct Ryzenadj {
     sha256: String,
     /// Shared with [`super::control::Control`].
     writes: Arc<AtomicU64>,
+    /// When the time of a stop is over.
+    ends: Arc<Mutex<Option<Instant>>>,
 }
 
 impl Ryzenadj {
@@ -95,6 +101,7 @@ impl Ryzenadj {
             folder: root.path(FOLDER),
             sha256: sha256.to_owned(),
             writes,
+            ends: Arc::default(),
         }
     }
 
@@ -182,12 +189,30 @@ impl Ryzenadj {
         Ok(())
     }
 
+    /// What is left of the time of a stop, which begins with the first run that asks.
+    fn left(&self) -> Duration {
+        let now = Instant::now();
+        let ends = *locked(&self.ends).get_or_insert(now + STOPPING);
+        ends.saturating_duration_since(now).max(AT_LEAST)
+    }
+
     fn run(&self, op: &Op, args: &[&str], limit: Duration) -> Result<Ran, Error> {
         let limit = match op.stopping() {
-            true => limit.min(STOPPING),
-            false => limit,
+            true => limit.min(self.left()),
+            false => {
+                *locked(&self.ends) = None;
+                limit
+            }
         };
-        let stopped = || op.stopped();
+        let met = OnceCell::new();
+        let stopped = || {
+            let since = |met: &Instant| met.elapsed() >= AT_LEAST;
+            op.stopped()
+                && since(met.get_or_init(|| {
+                    self.left();
+                    Instant::now()
+                }))
+        };
         let ran = self.io.ryzenadj(&self.path(), args, limit, &stopped)?;
         if ran.code == -1 && ran.stderr == "timeout" {
             op.check()?;
@@ -251,8 +276,8 @@ impl Ryzenadj {
             });
         }
         drop(op.firmware()?); // a stopped start writes nothing more, also not here
+        self.writes.fetch_add(1, Ordering::SeqCst); // also one that is ended: it may have set some
         let ran = self.run(op, args, Duration::from_secs(5))?;
-        self.writes.fetch_add(1, Ordering::SeqCst);
         Ok(Applied {
             success: ran.code == 0,
             code: Some(ran.code),
