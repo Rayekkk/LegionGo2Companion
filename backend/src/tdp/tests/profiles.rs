@@ -296,6 +296,65 @@ fn a_profile_is_turned_on_and_off_where_nothing_sets_limits() {
     });
 }
 
+/// The firmware gave its range before and not now: the limits could not follow, and nobody would try again.
+#[test]
+fn a_switch_while_the_firmware_does_not_answer_is_refused() {
+    let silent = |bench: &Bench| bench.state().unreadable = vec![("ppt_pl1_spl/max_value", 5)];
+    run(async {
+        let bench = with_profile().await;
+        bench.play("7");
+        bench.pass_after(5).await;
+        for on in [false, true] {
+            let (before, runs) = (bench.file(), bench.firmware());
+            silent(&bench);
+            let text = bench
+                .refusal("set_game_profile_active", json!(["7", on]))
+                .await;
+            assert!(!text.is_empty());
+            bench.state().unreadable.clear();
+            assert_eq!((bench.file(), bench.firmware()), (before, runs), "{text}");
+            bench
+                .call("set_game_profile_active", json!(["7", on]))
+                .await;
+        }
+        assert_eq!(bench.firmware(), SILENT);
+        bench.unload().await;
+    });
+    // 40/43/53 W is above what is assumed without an answer
+    let own = [40, 43, 53];
+    for playing in ["7", ""] {
+        run(async {
+            let saved = json!({"inactive_game_profiles": {"7": values(own, "custom")}});
+            let bench = Bench::new("83N6").saved_as(saved).started().await;
+            bench.play(playing);
+            bench.pass_after(5).await;
+            let before = bench.file();
+            silent(&bench);
+            let why = "the firmware did not answer with its TDP limits; try again";
+            let args = json!(["7", true]);
+            let text = bench.refusal("set_game_profile_active", args.clone()).await;
+            assert_eq!(text, why);
+            assert_eq!(
+                bench.refusal("set_extras_unlocked", json!([false])).await,
+                why
+            );
+            assert_eq!(bench.file(), before);
+            bench.state().unreadable.clear();
+            bench.call("set_game_profile_active", args).await;
+            assert_eq!(bench.file()["game_profiles"]["7"]["spl"], 40_000);
+            // a game that does not run is turned off without its limits
+            if playing.is_empty() {
+                silent(&bench);
+                let args = json!(["7", false]);
+                bench.call("set_game_profile_active", args).await;
+                let kept = &bench.file()["inactive_game_profiles"]["7"];
+                assert_eq!(kept["fppt"], 53_000);
+            }
+            bench.unload().await;
+        });
+    }
+}
+
 /// A change that raced the switch would make a second profile, and the tuned one would be lost.
 #[test]
 fn a_change_for_a_profile_that_was_just_turned_off_is_refused() {

@@ -119,6 +119,11 @@ impl Limits {
         preset(&self.presets(false), "balanced").unwrap_or((16_000, 25_000, 30_000))
     }
 
+    /// The firmware gave its range before and not now: a failed read, not a console without one.
+    pub(crate) fn silent(&self) -> bool {
+        self.live.is_none() && self.caps.is_some()
+    }
+
     pub(crate) fn std(&self) -> Mw {
         ceilings_mw(self.live)
     }

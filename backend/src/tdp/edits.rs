@@ -14,7 +14,7 @@ use super::cpu::{
 };
 use super::hw::Applied;
 use super::limits::{
-    CPU_FIELDS, Cpu, FIELD_CPU_BOOST, FIELD_EPP, Object, flag, on_ac, profile_of, put,
+    CPU_FIELDS, Cpu, FIELD_CPU_BOOST, FIELD_EPP, Limits, Object, flag, on_ac, profile_of, put,
     room_for_profile, scope_refusal, text,
 };
 use super::presets::{
@@ -65,6 +65,16 @@ fn cpu_answer(mut status: Value) -> Value {
     fail(error, Some(status))
 }
 
+/// Saved limits are never lowered to a range that is only assumed.
+fn certain(limits: &Limits) -> Result<(), Halt> {
+    match limits.silent() {
+        true => Err(Halt::Refused(
+            "the firmware did not answer with its TDP limits; try again".into(),
+        )),
+        false => Ok(()),
+    }
+}
+
 impl Control {
     // ---- reads ----
 
@@ -90,13 +100,18 @@ impl Control {
     }
 
     /// Whether RyzenAdj may be used here, whether it is there, and whether anything can set the limits.
-    fn providers(&self, op: &Op, limits: &super::limits::Limits) -> (bool, bool, bool) {
+    fn providers(&self, op: &Op, limits: &Limits) -> (bool, bool, bool) {
         let wmi = limits.live.is_some();
         // only a Go 2 runs RyzenAdj without the firmware's attributes; a Go S never does
         let usable =
             extras_supported(limits.console) && (wmi || limits.console == Some(Console::Go2));
         let helper = usable && limits.helper && self.helper.path().is_file();
         (usable, helper, helper || (wmi && self.hw(op).has_profile()))
+    }
+
+    /// Whether anything here sets limits, so that a change of them has to work.
+    pub(crate) fn sets_limits(&self, op: &Op, limits: &Limits) -> bool {
+        limits.silent() || self.providers(op, limits).2
     }
 
     /// The sliders' range in watts: `std` is what the firmware accepts, `max` with Extras, which RyzenAdj writes.
@@ -319,6 +334,7 @@ impl Control {
                 self.save(&op.env, &[(SETTINGS, &state)])?;
                 return Ok(Object::new());
             }
+            certain(&limits)?;
             let mut profiles = self.profiles(&op.env, PROFILES)?;
             let before = limits.base(&state);
             let after = limits.clamp(before, limits.std());
@@ -618,6 +634,7 @@ impl Control {
                         && let Some(profile) = profile.as_object_mut()
                     {
                         let limits = self.live(op)?;
+                        certain(&limits)?;
                         limits.lower_profile(profile, limits.std());
                     }
                     profiles.insert(app.into(), profile);
@@ -625,7 +642,7 @@ impl Control {
             } else {
                 self.prepare_profile(op, &mut state, &mut profiles, app, None, false)?;
             }
-            if self.providers(op, &self.live(op)?).2 {
+            if self.sets_limits(op, &self.live(op)?) {
                 self.follow(op, &mut state, &profiles, app)?;
             } else if flag(&state, "enabled") && self.game(&op.env) == app {
                 // nothing sets the limits here, but a profile has CPU settings too; what fails is only logged
