@@ -43,6 +43,8 @@ const RETRY_LIMIT: usize = 3;
 const RETRY_WINDOW: Duration = Duration::from_secs(600);
 const BACKOFF_S: [u64; 5] = [1, 2, 5, 10, 30];
 const POLL: Duration = Duration::from_millis(500);
+const LEFTOVER_FAILED: &str = "Leftover fan override release failed: ";
+const RELEASED: &str = "Firmware automatic restored by a release-only session.";
 const READING_MAX_AGE_S: f64 = 2.5;
 
 /// The process that drives the fan (`fan-guardian <fd>`): its own session, so it survives the plugin and gives the fan
@@ -76,6 +78,8 @@ trait Hardware: Send + Sync {
     fn platform(&self) -> Result<bool, Error>;
     /// What the latest session of this boot left behind.
     fn last_session(&self) -> Map<String, Value>;
+    /// Whether a session of this boot set a speed and nobody has proven its release.
+    fn unproven(&self) -> bool;
     /// One look at the fan without a session: readings and who owns it.
     fn read_automatic(&self, diag: &Diag) -> Value;
     /// A guardian that is not started yet.
@@ -119,6 +123,9 @@ fn console() -> Arc<dyn Hardware> {
         }
         fn last_session(&self) -> Map<String, Value> {
             Map::new()
+        }
+        fn unproven(&self) -> bool {
+            false
         }
         fn read_automatic(&self, _diag: &Diag) -> Value {
             json!({"valid": false, "error": "Fresh fan reading unavailable."})
@@ -401,7 +408,11 @@ impl Control {
                     _ => format!("Fan Control kept failing and was turned off: {reason}"),
                 };
                 self.save_off(&op, reason).await;
-                return Ok(());
+                drop(_changing);
+                return match self.unproven(&op).await {
+                    true => self.keep_releasing(op).await,
+                    false => Ok(()),
+                };
             }
             let note = match outcome.as_str() {
                 "pause" => "Fan Control paused; resuming automatically.",
@@ -445,14 +456,12 @@ impl Control {
         let error = shown(&error);
         if let Err(failed) = self.release_orphan(op, "session_end").await {
             return Err(refuse(&format!(
-                "{error} Leftover fan override release failed: {}",
+                "{error} {LEFTOVER_FAILED}{}",
                 shown(&failed)
             )));
         }
         *self.client.borrow_mut() = None;
-        Ok(Some(format!(
-            "{error} Firmware automatic restored by a release-only session."
-        )))
+        Ok(Some(format!("{error} {RELEASED}")))
     }
 
     /// A session that only releases: its start takes the override back, its end proves it.
@@ -642,23 +651,65 @@ impl Control {
         if self.closing.get() || self.enabled() {
             return Ok(());
         }
-        if let Err(error) = self.release_leftover(op, "startup").await {
+        if let Err(error) = self.release_leftover(op, "startup", false).await {
             let error = shown(&error);
-            self.set_error(format!("Leftover fan override release failed: {error}"));
+            self.set_error(format!("{LEFTOVER_FAILED}{error}"));
+            self.begin_releasing(op);
         }
         Ok(())
     }
 
-    /// Free the fan once from what a killed session left.
-    async fn release_leftover(&self, op: &Op, stage: &str) -> Result<(), Error> {
+    async fn unproven(&self, op: &Op) -> bool {
+        let hardware = self.hardware.clone();
+        let unproven = op.blocking(move |_| Ok(hardware.unproven())).await;
+        unproven.unwrap_or(false)
+    }
+
+    /// Free the fan from what a killed session left, or one whose release the EC refused. `ours`: known to be left by
+    /// us. `true`: it had to be freed.
+    async fn release_leftover(&self, op: &Op, stage: &str, ours: bool) -> Result<bool, Error> {
+        let ours = ours || self.unproven(op).await; // first: a new session removes that record
         let Ok(seen) = self.read_automatic(op).await else {
-            return Ok(());
+            return Ok(false);
         };
-        // nobody holds the owner's lock or the ports, and yet there is an override
-        if seen.pointer("/ownership/state") != Some(&json!("external_override")) {
-            return Ok(());
+        let state = seen.pointer("/ownership/state").and_then(Value::as_str);
+        let left = match state.unwrap_or("unavailable") {
+            // nobody holds the owner's lock or the ports, and yet there is an override
+            "external_override" => true,
+            // one failed look says nothing about the fan
+            "unavailable" => ours,
+            _ => false,
+        };
+        if left {
+            self.release_orphan(op, stage).await?;
         }
-        self.release_orphan(op, stage).await
+        Ok(left)
+    }
+
+    fn begin_releasing(self: &Rc<Self>, op: &Op) {
+        let me = self.clone();
+        *self.monitor.borrow_mut() = Some(op.monitor(move |op| me.keep_releasing(op)));
+    }
+
+    /// The fan is off, and yet it may still run at an old speed: a few more tries.
+    async fn keep_releasing(self: Rc<Self>, op: Op) -> Result<(), Error> {
+        for seconds in BACKOFF_S {
+            op.wait_stop(Duration::from_secs(seconds)).await?;
+            let _changing = self.changing.lock().await;
+            if self.closing.get() || self.enabled() {
+                return Ok(());
+            }
+            if let Ok(freed) = self.release_leftover(&op, "retry", true).await {
+                let error = self.now.borrow().error.clone();
+                if error.starts_with(LEFTOVER_FAILED) {
+                    self.set_error(""); // that was all there was to say
+                } else if freed {
+                    self.set_error(format!("{error} {RELEASED}"));
+                }
+                return Ok(());
+            }
+        }
+        Ok(())
     }
 
     async fn read_automatic(&self, op: &Op) -> Result<Value, Error> {
@@ -781,6 +832,16 @@ impl Control {
             return Ok(());
         };
         self.set_error(shown(&error));
+        let ended = self.end_failed(op, enabled).await;
+        if self.monitor.borrow().is_none() && self.unproven(op).await {
+            self.begin_releasing(op);
+        }
+        ended?;
+        Err(error)
+    }
+
+    /// What is left of a change that failed: no session, and the fan off.
+    async fn end_failed(&self, op: &Op, enabled: bool) -> Result<(), Error> {
         if enabled {
             self.now.borrow_mut().settings.enabled = false;
             self.forget_applied();
@@ -795,7 +856,7 @@ impl Control {
             let text = format!(" {}", open.message());
             self.now.borrow_mut().error.push_str(&text);
         }
-        Err(error)
+        Ok(())
     }
 
     async fn may_enable(&self, op: &Op, take_over: bool) -> Result<(), Error> {
@@ -1057,7 +1118,10 @@ impl Module for Fan {
     /// `unload` gave the fan back, unless both processes had been killed: then nothing else would any more. The choice
     /// stays saved.
     fn uninstall(&self, op: Op) -> Fut<'_, ()> {
-        Box::pin(async move { self.0.release_leftover(&op, "uninstall").await })
+        Box::pin(async move {
+            self.0.release_leftover(&op, "uninstall", false).await?;
+            Ok(())
+        })
     }
 
     /// Turned on again, the module never starts the fan by itself.

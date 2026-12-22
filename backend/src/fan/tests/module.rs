@@ -26,6 +26,7 @@ struct World {
     platform: Result<bool, Error>,
     last: Value,
     seen: Value,
+    unproven: bool,
     starts: VecDeque<Result<(), Error>>,
     /// Taken by the next look at the guardian: its state from then on.
     ending: Option<Value>,
@@ -62,6 +63,10 @@ impl Hardware for Fake {
 
     fn last_session(&self) -> Map<String, Value> {
         self.world().last.as_object().cloned().unwrap_or_default()
+    }
+
+    fn unproven(&self) -> bool {
+        self.world().unproven
     }
 
     fn read_automatic(&self, _diag: &Diag) -> Value {
@@ -197,6 +202,7 @@ impl Test {
             platform: Ok(false),
             last: json!({}),
             seen: seen("firmware_auto", false, ""),
+            unproven: false,
             starts: VecDeque::new(),
             ending: None,
             configures: VecDeque::new(),
@@ -1138,6 +1144,58 @@ fn turned_off_in_the_list_of_modules_the_fan_stays_off_and_the_curves_stay() {
         test.start().await;
         test.wait(60.0).await;
         assert!(!test.did().contains(&"start".to_owned()));
+    });
+}
+
+/// Whatever failed, the fan is off then and must not stay at the old speed.
+#[test]
+fn a_refused_release_is_tried_a_few_more_times() {
+    let released = "Firmware automatic restored by a release-only session.";
+    let busy = |count| (0..count).map(|_| Err(fault("EC busy"))).collect();
+    let starts = |did: Vec<String>| did.iter().filter(|what| *what == "start").count();
+    run(async {
+        // at the start of the plugin
+        let test = Test::new();
+        test.fake.world().seen = seen("unavailable", true, "Implausible EC fan telemetry.");
+        test.start().await;
+        assert_eq!(test.did(), ["look"], "no record of ours, no session");
+        test.fake.world().unproven = true;
+        test.fake.world().starts = busy(3);
+        test.start().await;
+        test.fake.world().unproven = false; // a new session removes that record
+        test.wait(60.0).await;
+        assert_eq!(starts(test.did()), 4);
+        assert_eq!(test.state().await["error"], "");
+
+        // when it was to be turned on
+        let test = Test::new();
+        test.start().await;
+        test.fake.world().unproven = true;
+        test.fake.world().starts = busy(1);
+        test.enable().await.unwrap_err();
+        test.fake.world().seen = seen("external_override", false, "");
+        test.wait(60.0).await;
+        assert_eq!(starts(test.did()), 2);
+        let error = format!("EC busy {released}");
+        assert_eq!(test.state().await["error"], error);
+        assert_eq!(test.saved()["enabled"], false);
+
+        // and never for ever, nor beside a fan that is on again
+        let test = Test::saved_as(json!({"enabled": true}));
+        test.fake.world().unproven = true;
+        test.fake.world().seen = seen("external_override", false, "");
+        test.fake.world().starts = busy(99);
+        test.start().await;
+        test.wait(3600.0).await;
+        assert_eq!(starts(test.did()), 6);
+        assert_eq!(test.state().await["error"], "EC busy");
+        test.enable().await.unwrap_err();
+        test.fake.world().starts.clear();
+        test.enable().await.unwrap();
+        test.did();
+        test.wait(60.0).await;
+        assert_eq!(starts(test.did()), 0);
+        test.unload().await;
     });
 }
 

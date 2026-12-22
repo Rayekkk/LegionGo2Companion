@@ -20,7 +20,7 @@ use crate::core::{Module, Name, Root};
 use crate::fan::client::{Client, Local};
 use crate::fan::ec::{Ports, fault};
 use crate::fan::hw::{Channel, Host, Times, fan_unowned, monotonic, sleep};
-use crate::fan::policy::{BALANCED, HARD_MAX_C};
+use crate::fan::policy::{BALANCED, HARD_MAX_C, Settings};
 use crate::fan::{Fan, Hardware, Watchdog};
 
 const NEW_BIOS: (&str, &str) = ("sys/class/dmi/id/bios_version", "RRCN17WW");
@@ -192,6 +192,65 @@ fn a_leftover_is_released_also_without_a_temperature() {
             bench.released(0.5);
             assert!(env.diag.find("orphan_release_failed").is_none());
         }
+    }
+}
+
+/// Whoever holds the ports too long for a look: that says nothing about the fan, and our record says it is ours.
+#[test]
+fn a_leftover_is_released_also_when_the_look_at_it_failed() {
+    for removed in [false, true] {
+        let bench = Bench::new();
+        killed_together(&bench, ["guardian_pid", "backup_pid"]);
+        let env = env(&bench.scratch);
+        let fan = Fan::with(Arc::new(Local(bench.host())));
+        let ports = std::fs::File::open(bench.path("ec")).unwrap();
+        ports.lock().unwrap();
+        let busy = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(450));
+            drop(ports);
+        });
+        run(async {
+            match removed {
+                true => fan.uninstall(op(&env, Name::Fan, Kind::Cleanup).0).await,
+                false => fan.start(op(&env, Name::Fan, Kind::Start).0).await,
+            }
+            .unwrap();
+        });
+        busy.join().unwrap();
+        bench.released(0.5);
+    }
+}
+
+/// The EC refuses the release for longer than one session tries it.
+#[test]
+fn a_release_the_ec_refused_at_the_start_is_tried_again() {
+    for on in [false, true] {
+        let bench = Bench::new();
+        killed_together(&bench, ["guardian_pid", "backup_pid"]);
+        let mut saved = Settings::default().to_json();
+        saved["enabled"] = json!(on);
+        let saved = json!({ "state": saved }).to_string();
+        bench.scratch.write("settings/fan_settings.json", &saved);
+        bench.mark("release-fails", "12");
+        let env = env(&bench.scratch);
+        let fan = Fan::with(Arc::new(Local(bench.host())));
+        run(async {
+            fan.start(op(&env, Name::Fan, Kind::Start).0).await.unwrap();
+            for _ in 0..600 {
+                if bench.freed(0.0) {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            bench.released(0.5);
+            let ask = op(&env, Name::Fan, Kind::Work).0;
+            let state = fan.call(ask, "fan_get_state", vec![]).await.unwrap();
+            assert_eq!(state["settings"]["enabled"], false, "{on}: {state}");
+            fan.closing();
+            fan.unload(op(&env, Name::Fan, Kind::Cleanup).0)
+                .await
+                .unwrap();
+        });
     }
 }
 

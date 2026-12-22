@@ -14,7 +14,7 @@ use nix::errno::Errno;
 use super::ec::{Ec, fault, pause, platform_check, retry};
 use super::hw::{
     Channel, Console, Host, Sensors, check_owners, fan_unowned, last_session, monotonic, own_fan,
-    sleep,
+    sleep, unproven,
 };
 use super::policy::Curve;
 use super::{Hardware, Watchdog, measured_readings};
@@ -41,6 +41,10 @@ impl Hardware for Local {
 
     fn last_session(&self) -> Map<String, Value> {
         last_session(&self.0.root())
+    }
+
+    fn unproven(&self) -> bool {
+        unproven(&self.0.root())
     }
 
     fn read_automatic(&self, diag: &Diag) -> Value {

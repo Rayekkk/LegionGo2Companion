@@ -636,6 +636,21 @@ pub fn last_session(root: &Root) -> Map<String, Value> {
     }
 }
 
+/// Whether the files of a session of this boot still say that the override is ours.
+pub fn unproven(root: &Root) -> bool {
+    let last = last_session(root);
+    let sessions = std::fs::read_dir(root.path(RUNTIME));
+    let mut sessions = sessions.into_iter().flatten().flatten();
+    sessions.any(|entry| {
+        let name = entry.file_name();
+        let proven = last.get("automatic") == Some(&Value::Bool(true))
+            && last.get("session").and_then(Value::as_str) == name.to_str();
+        name.to_string_lossy().starts_with("session-")
+            && entry.path().join("armed").exists()
+            && !proven
+    })
+}
+
 type Pairs = BTreeSet<(String, String)>;
 
 /// The folder of the remembered pairs, only when it is ours alone.

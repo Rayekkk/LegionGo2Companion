@@ -807,7 +807,8 @@ activation and are named; a foreign raw-port reader can also block telemetry wit
 active fan override. A passive reading that fails without an owner shows **Fan reading
 unavailable**; **Take over fan control** then starts a session, which still runs every check above. A leftover EC override with no live owner, for example
 after both fan processes were killed, is released to firmware automatic at the next start or when
-Companion is uninstalled; on known BIOS and EC versions also when no temperature can be read.
+Companion is uninstalled; on known BIOS and EC versions also when no temperature can be read. If
+the EC refuses the release, it is tried five more times within about a minute.
 
 Recovery requires a functioning kernel and EC transport. Recovery after a whole-system hang and
 a firmware-enforced lease have not been established. Userspace locks cannot exclude firmware/SMM
