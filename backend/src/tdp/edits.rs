@@ -89,6 +89,16 @@ impl Control {
         Ok(ok(Some(Value::Object(state))))
     }
 
+    /// Whether RyzenAdj may be used here, whether it is there, and whether anything can set the limits.
+    fn providers(&self, op: &Op, limits: &super::limits::Limits) -> (bool, bool, bool) {
+        let wmi = limits.live.is_some();
+        // only a Go 2 runs RyzenAdj without the firmware's attributes; a Go S never does
+        let usable =
+            extras_supported(limits.console) && (wmi || limits.console == Some(Console::Go2));
+        let helper = usable && limits.helper && self.helper.path().is_file();
+        (usable, helper, helper || (wmi && self.hw(op).has_profile()))
+    }
+
     /// The sliders' range in watts: `std` is what the firmware accepts, `max` with Extras, which RyzenAdj writes.
     pub(crate) fn get_caps(&self, op: &Op) -> Result<Value, Error> {
         let supported = self.supported();
@@ -98,11 +108,7 @@ impl Control {
         };
         let wmi = limits.live.is_some();
         let std = limits.std();
-        // only a Go 2 runs RyzenAdj without the firmware's attributes; a Go S never does
-        let usable =
-            extras_supported(limits.console) && (wmi || limits.console == Some(Console::Go2));
-        let helper = usable && limits.helper && self.helper.path().is_file();
-        let available = helper || (wmi && self.hw(op).has_profile());
+        let (usable, helper, available) = self.providers(op, &limits);
         let (why, unsupported) = {
             let inner = self.inner();
             (inner.helper_error.clone(), inner.helper_unsupported)
@@ -619,7 +625,13 @@ impl Control {
             } else {
                 self.prepare_profile(op, &mut state, &mut profiles, app, None, false)?;
             }
-            self.follow(op, &mut state, &profiles, app)?;
+            if self.providers(op, &self.live(op)?).2 {
+                self.follow(op, &mut state, &profiles, app)?;
+            } else if flag(&state, "enabled") && self.game(&op.env) == app {
+                // nothing sets the limits here, but a profile has CPU settings too; what fails is only logged
+                let cpu = self.cpu_for(op, &state, &profiles, app)?;
+                self.apply_cpu(op, &state, Some(cpu))?;
+            }
             self.save_all(op, &state, &profiles, &inactive)
         })?;
         let event = match on {

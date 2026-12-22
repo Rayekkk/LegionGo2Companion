@@ -329,6 +329,18 @@ run(async () => {
     assert.equal(cpu(view).props.acProfile, false); assert.equal(count(h, 'apply_tdp'), 0);
     assert.equal(count(h, 'set_game_ac_profile'), 0); h.unmount();
   });
+  await test('without a TDP provider a profile that is off is turned on to edit its CPU settings', async () => {
+    const h = mount({ game: 111, responses: { get_caps: { ...noHelper, tdp_available: false, wmi: false },
+      get_game_profile: () => ({ ...profile(13), active: false }) } });
+    await ready(h); assert.equal(scopeMenu(h.render()).props.selectedOption, 'global');
+    h.defer('set_game_profile_active', 1); chooseScope(h, 'game'); await settle();
+    assert.equal(cpu(h.render()).props.appId, '', 'not before it is on');
+    const turnedOn = h.pending('set_game_profile_active');
+    assert.equal(JSON.stringify(h.calls.filter(c => c.name === 'set_game_profile_active').map(c => c.args)), '[["111",true]]');
+    h.resolve(turnedOn, {}); await settle();
+    assert.equal(scopeMenu(h.render()).props.selectedOption, 'game'); assert.equal(cpu(h.render()).props.appId, '111');
+    assert.equal(count(h, 'apply_tdp'), 0); h.unmount();
+  });
   await test('the power summary never presents draft limits before profile confirmation', async () => {
     const h = mount({ game: 111 }); h.defer('get_game_profile'); await ready(h);
     assert.equal(enableDescription(h), 'Reading profile…');

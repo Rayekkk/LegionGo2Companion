@@ -256,6 +256,46 @@ fn a_profile_turned_off_is_kept_and_one_deleted_is_gone() {
     });
 }
 
+/// Its CPU settings work without RyzenAdj and the firmware's limits, and only a profile that is on can be changed.
+#[test]
+fn a_profile_is_turned_on_and_off_where_nothing_sets_limits() {
+    run(async {
+        let mut profile = values(SILENT, "silent");
+        profile["epp"] = json!("power");
+        let mut global = values(BALANCED, "balanced");
+        global["epp"] = json!("balance_power");
+        let saved = json!({"settings": global, "inactive_game_profiles": {"7": profile}});
+        let bench = Bench::new("83N0").saved_as(saved);
+        std::fs::remove_dir_all(bench.root.0.join("sys/class/firmware-attributes")).unwrap();
+        let bench = bench.started().await;
+        let caps = bench.call("get_caps", json!([])).await;
+        assert_eq!(caps["tdp_available"], false);
+        bench.play("7");
+        bench.pass_after(5).await;
+        assert_eq!(bench.cpu().1, "balance_power");
+        bench
+            .call("set_game_profile_active", json!(["7", true]))
+            .await;
+        assert_eq!(bench.cpu().1, "power");
+        let file = bench.file();
+        assert_eq!(file["inactive_game_profiles"], json!({}));
+        assert_eq!(file["game_profiles"]["7"]["spl"], profile["spl"]);
+        bench
+            .call(
+                "set_epp",
+                json!(["balance_performance", "7", false, "7", false]),
+            )
+            .await;
+        assert_eq!(bench.cpu().1, "balance_performance");
+        bench
+            .call("set_game_profile_active", json!(["7", false]))
+            .await;
+        assert_eq!(bench.cpu().1, "balance_power");
+        assert_eq!(bench.file()["game_profiles"], json!({}));
+        bench.unload().await;
+    });
+}
+
 /// A change that raced the switch would make a second profile, and the tuned one would be lost.
 #[test]
 fn a_change_for_a_profile_that_was_just_turned_off_is_refused() {
