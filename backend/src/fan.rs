@@ -629,27 +629,28 @@ impl Control {
                 return Ok(()); // its start releases what is left
             }
         }
-        self.release_leftover(op).await;
-        Ok(())
-    }
-
-    /// The fan stays off: free it once from what a killed session left.
-    async fn release_leftover(&self, op: &Op) {
+        // the fan stays off
         let _changing = self.changing.lock().await;
         if self.closing.get() || self.enabled() {
-            return;
+            return Ok(());
         }
-        let Ok(seen) = self.read_automatic(op).await else {
-            return;
-        };
-        // nobody holds the owner's lock or the ports, and yet there is an override
-        if seen.pointer("/ownership/state") != Some(&json!("external_override")) {
-            return;
-        }
-        if let Err(error) = self.release_orphan(op, "startup").await {
+        if let Err(error) = self.release_leftover(op, "startup").await {
             let error = shown(&error);
             self.set_error(format!("Leftover fan override release failed: {error}"));
         }
+        Ok(())
+    }
+
+    /// Free the fan once from what a killed session left.
+    async fn release_leftover(&self, op: &Op, stage: &str) -> Result<(), Error> {
+        let Ok(seen) = self.read_automatic(op).await else {
+            return Ok(());
+        };
+        // nobody holds the owner's lock or the ports, and yet there is an override
+        if seen.pointer("/ownership/state") != Some(&json!("external_override")) {
+            return Ok(());
+        }
+        self.release_orphan(op, stage).await
     }
 
     async fn read_automatic(&self, op: &Op) -> Result<Value, Error> {
@@ -1045,9 +1046,10 @@ impl Module for Fan {
         Box::pin(async move { self.0.unload(&op).await })
     }
 
-    /// `unload` gave the fan back; the choice stays saved.
-    fn uninstall(&self, _op: Op) -> Fut<'_, ()> {
-        Box::pin(async { Ok(()) })
+    /// `unload` gave the fan back, unless both processes had been killed: then nothing else would any more. The choice
+    /// stays saved.
+    fn uninstall(&self, op: Op) -> Fut<'_, ()> {
+        Box::pin(async move { self.0.release_leftover(&op, "uninstall").await })
     }
 
     /// Turned on again, the module never starts the fan by itself.

@@ -1129,6 +1129,26 @@ fn turned_off_in_the_list_of_modules_the_fan_stays_off_and_the_curves_stay() {
     });
 }
 
+/// Nothing is left to give the fan back once the plugin is removed.
+#[test]
+fn an_uninstall_frees_what_two_killed_processes_left() {
+    run(async {
+        for (state, did) in [
+            ("external_override", &["look", "start", "close"][..]),
+            ("firmware_auto", &["look"]),
+        ] {
+            let test = Test::running().await;
+            test.unload().await;
+            test.did();
+            test.fake.world().seen = seen(state, false, "");
+            let end = test.op(Kind::Cleanup);
+            test.fan.uninstall(end).await.unwrap();
+            assert_eq!(test.did(), did);
+            assert_eq!(test.saved()["enabled"], true);
+        }
+    });
+}
+
 // ---- the rest
 
 #[test]
