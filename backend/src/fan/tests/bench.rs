@@ -8,7 +8,7 @@ use std::ffi::CString;
 use std::fs::{File, OpenOptions};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileExt, symlink};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -22,7 +22,7 @@ use crate::fan::client::Client;
 use crate::fan::ec::{Ports, fault, pause};
 use crate::fan::hw::{Host, Times, fan_unowned, monotonic, sleep, try_lock};
 use crate::fan::policy::{BALANCED, Curve};
-use crate::fan::sleep::SleepGuard;
+use crate::fan::sleep::{Login, SleepGuard};
 use crate::fan::{Watchdog, backup, guardian};
 
 /// 1800 RPM at the model's 45 °C.
@@ -145,6 +145,9 @@ impl Host for Fake {
     fn sleep(&self) -> Result<Box<dyn SleepGuard>, Error> {
         if self.marked("sleep-in-progress").is_some() {
             return Err(pause("Sleep is preparing; fan control remains off."));
+        }
+        if self.owner && std::fs::remove_file(self.marker("no-bus-once")).is_ok() {
+            Login::open(Path::new("/nowhere/bus"))?;
         }
         let mine = self.marker(&format!("inhibitor-{}", std::process::id()));
         std::fs::write(&mine, "")?;

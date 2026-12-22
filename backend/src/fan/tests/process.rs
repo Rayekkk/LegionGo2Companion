@@ -545,6 +545,40 @@ fn a_release_that_is_owed_is_never_lost() {
     });
 }
 
+/// login1 restarts, or the bus is away for a moment, just when a session starts.
+#[test]
+fn a_start_without_login1_is_tried_again() {
+    let bench = Bench::new();
+    bench.mark("no-bus-once", "");
+    let error = bench.client().start().unwrap_err();
+    assert_eq!(error.name(), "Retry", "{error}");
+    let text = "Fan suspend protection is unavailable.";
+    assert!(error.message().ends_with(text), "{error}");
+    bench.released(0.5);
+
+    bench.mark("no-bus-once", "");
+    let (env, fan) = module(&bench, true);
+    run(async {
+        fan.start(op(&env, Name::Fan, Kind::Start).0).await.unwrap();
+        let mut state = Value::Null;
+        for _ in 0..20 {
+            wait(1).await;
+            let ask = op(&env, Name::Fan, Kind::Work).0;
+            state = fan.call(ask, "fan_get_state", vec![]).await.unwrap();
+            if state["telemetry"]["active"] == true {
+                break;
+            }
+        }
+        assert!(!bench.marked("no-bus-once"));
+        assert_eq!(state["telemetry"]["active"], true, "{state}");
+        assert_eq!(state["settings"]["enabled"], true, "{state}");
+        assert_eq!(state["error"], "");
+        fan.closing();
+        let end = op(&env, Name::Fan, Kind::Cleanup).0;
+        fan.unload(end).await.unwrap();
+    });
+}
+
 /// What a crash of the console left has no record, and the first session never got as far as writing.
 #[test]
 fn a_first_start_that_fails_does_not_leave_an_old_override() {

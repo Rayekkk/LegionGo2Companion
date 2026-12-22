@@ -880,8 +880,9 @@ fn a_refusal_of_the_bus_keeps_its_cause() {
     ] {
         let bus = FakeBus::new(Odd::Refuses("Inhibit", name));
         let error = bus.open().err().unwrap();
-        let text = format!("[Errno {errno}] Fan suspend protection is unavailable.");
-        assert_eq!((error.message(), outcome_of(&error)), (&*text, outcome));
+        assert_eq!((error.errno(), outcome_of(&error)), (Some(errno), outcome));
+        let text = ": Fan suspend protection is unavailable.";
+        assert!(error.message().ends_with(text), "{error}");
     }
 }
 
