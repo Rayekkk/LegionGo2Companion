@@ -79,6 +79,10 @@ struct Behaviour {
     info: Option<(i32, &'static str)>,
     /// RyzenAdj cannot even be started.
     unstartable: bool,
+    /// RyzenAdj hangs, and this stop comes meanwhile.
+    hangs: Option<Stop>,
+    /// How long it may hang.
+    given: Vec<Duration>,
     infos: usize,
     archive: Archive,
     downloads: usize,
@@ -204,7 +208,13 @@ impl Io for Machine {
         path.exists()
     }
 
-    fn ryzenadj(&self, _binary: &Path, args: &[&str], _limit: Duration) -> Result<Ran, Error> {
+    fn ryzenadj(
+        &self,
+        _binary: &Path,
+        args: &[&str],
+        limit: Duration,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<Ran, Error> {
         let ran = |code: i32, stdout: String| {
             let stderr = if code == -1 { "timeout" } else { "" }.to_owned();
             Ok(Ran {
@@ -215,6 +225,15 @@ impl Io for Machine {
         };
         if self.state.lock().unwrap().unstartable {
             return Err(io::Error::from(io::ErrorKind::PermissionDenied).into());
+        }
+        let hangs = self.state.lock().unwrap().hangs.clone();
+        if let Some(stop) = hangs {
+            stop.request();
+            let mut state = self.state.lock().unwrap();
+            state.log.push(format!("ryzenadj {}", args.join(" ")));
+            // a stop it does not see is waited out
+            state.given.extend((!stopped()).then_some(limit));
+            return ran(-1, String::new());
         }
         if args == ["--info"] {
             let info = {
@@ -369,6 +388,8 @@ impl Bench {
                 smu_code: 0,
                 info: None,
                 unstartable: false,
+                hangs: None,
+                given: vec![],
                 infos: 0,
                 archive: Archive::Offline,
                 downloads: 0,

@@ -37,8 +37,14 @@ pub(crate) trait Io: Send + Sync {
     fn read_text(&self, path: &Path) -> io::Result<String>;
     fn write_text(&self, path: &Path, value: &str) -> io::Result<()>;
     fn exists(&self, path: &Path) -> bool;
-    /// Run RyzenAdj at `binary`, at most `limit`.
-    fn ryzenadj(&self, binary: &Path, args: &[&str], limit: Duration) -> Result<Ran, Error>;
+    /// Run RyzenAdj at `binary`, at most `limit` and until `stopped`.
+    fn ryzenadj(
+        &self,
+        binary: &Path,
+        args: &[&str],
+        limit: Duration,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<Ran, Error>;
     /// RyzenAdj's archive, its checksum confirmed, as a file without a name in `folder`.
     fn archive<'a>(
         &'a self,
@@ -47,7 +53,7 @@ pub(crate) trait Io: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = Result<File, Error>> + 'a>>;
 }
 
-/// What a program said; `code` is -1 when it was ended for taking too long.
+/// What a program said; `code` is -1 when it was ended: it took too long, or a stop came.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Ran {
     pub code: i32,
@@ -83,7 +89,13 @@ impl Io for RealIo {
         path.exists()
     }
 
-    fn ryzenadj(&self, binary: &Path, args: &[&str], limit: Duration) -> Result<Ran, Error> {
+    fn ryzenadj(
+        &self,
+        binary: &Path,
+        args: &[&str],
+        limit: Duration,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<Ran, Error> {
         let mut child = Command::new(binary)
             .args(args)
             .env_clear()
@@ -96,23 +108,25 @@ impl Io for RealIo {
             drain_pipe(child.stdout.take()),
             drain_pipe(child.stderr.take()),
         );
-        let mut ended = |limit: Duration| -> io::Result<Option<std::process::ExitStatus>> {
+        let mut ended = |limit: Duration,
+                         stopped: &dyn Fn() -> bool|
+         -> io::Result<Option<std::process::ExitStatus>> {
             let end = Instant::now() + limit;
             loop {
                 let status = child.try_wait()?;
                 if status.is_some() {
                     return Ok(status);
                 }
-                if Instant::now() >= end {
+                if Instant::now() >= end || stopped() {
                     let _ = child.kill();
                     return Ok(None);
                 }
                 std::thread::sleep(Duration::from_millis(15));
             }
         };
-        let Some(status) = ended(limit)? else {
+        let Some(status) = ended(limit, stopped)? else {
             // a process stuck in the kernel is left behind: its pipes must not be waited for
-            let _ = ended(KILL_TIME);
+            let _ = ended(KILL_TIME, &|| false);
             return Ok(Ran {
                 code: -1,
                 stdout: String::new(),

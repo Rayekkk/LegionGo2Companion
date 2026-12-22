@@ -4,6 +4,7 @@
 //! The firmware's power limits (WMI attributes and the platform profile), the charger and the package's energy counter.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use dk::Error;
@@ -84,6 +85,8 @@ impl RaplTracker {
 pub(crate) struct Hw<'a> {
     pub io: &'a dyn Io,
     pub op: &'a Op,
+    /// Grows with each write.
+    pub writes: &'a AtomicU64,
 }
 
 impl Hw<'_> {
@@ -103,6 +106,7 @@ impl Hw<'_> {
 
     fn write_firmware(&self, path: &Path, value: &str) -> Result<Result<(), Error>, Error> {
         let _held = self.op.firmware()?;
+        self.writes.fetch_add(1, Ordering::SeqCst);
         Ok(self.io.write_text(path, value).map_err(Error::from))
     }
 

@@ -5,6 +5,7 @@
 //! transaction around every user change, and giving the hardware back.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -192,16 +193,20 @@ pub(crate) fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub(crate) struct Control {
     inner: Arc<Mutex<Inner>>,
     changes: Arc<Mutex<()>>,
+    /// Grows with each write to the hardware: a change that made none has nothing to undo.
+    writes: Arc<AtomicU64>,
     pub io: Arc<dyn Io>,
     pub helper: Ryzenadj,
 }
 
 impl Control {
     pub(crate) fn new(env: &Env, io: Arc<dyn Io>, helper_sha256: &str) -> Self {
+        let writes = Arc::<AtomicU64>::default();
         Self {
             inner: Arc::default(),
             changes: Arc::default(),
-            helper: Ryzenadj::new(io.clone(), &env.root, helper_sha256),
+            helper: Ryzenadj::new(io.clone(), &env.root, helper_sha256, writes.clone()),
+            writes,
             io,
         }
     }
@@ -216,7 +221,11 @@ impl Control {
     }
 
     pub(crate) fn hw<'a>(&'a self, op: &'a Op) -> Hw<'a> {
-        Hw { io: &*self.io, op }
+        Hw {
+            io: &*self.io,
+            op,
+            writes: &self.writes,
+        }
     }
 
     // ---- what is saved ----
@@ -540,6 +549,7 @@ impl Control {
     ) -> Result<WriteOutcome, Error> {
         self.capture_baseline(op)?;
         drop(op.firmware()?); // a stopped start writes nothing more
+        self.writes.fetch_add(1, Ordering::SeqCst);
         let (root, supported) = (&op.env.root, self.supported());
         Ok(match field {
             FIELD_CPU_BOOST => {
@@ -1064,8 +1074,10 @@ impl Control {
         if cpu.epp.is_none() {
             cpu.epp = canonical_epp_syntax(Some(&self.cpu_now(&op.env, FIELD_EPP)));
         }
+        let writes = self.writes.load(Ordering::SeqCst);
         let result = edit(op, before.clone());
-        let undo = || match self.undo(&op.rollback(), &before, cpu) {
+        let untouched = || self.writes.load(Ordering::SeqCst) == writes;
+        let undo = || match untouched() || self.undo(&op.rollback(), &before, cpu) {
             true => "previous target restored",
             false => "hardware rollback failed; check limits",
         };

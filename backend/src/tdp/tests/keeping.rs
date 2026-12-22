@@ -1171,3 +1171,59 @@ fn turning_tdp_off_gives_the_limits_back_and_on_takes_them_again() {
         bench.unload().await;
     });
 }
+
+/// A stop has 5 s in all: a RyzenAdj that hangs must leave time to give the console back.
+#[test]
+fn a_stop_ends_a_ryzenadj_that_hangs_and_the_console_is_given_back() {
+    // the firmware holds the nearest limits already: nothing was written, so nothing is undone
+    let extras = values([35, 50, 50], "custom");
+    let global = values([16, 25, 30], "balanced");
+    for (before, undone) in [(&extras, false), (&global, true)] {
+        run(async {
+            let mut saved = before.clone();
+            saved["extras_unlocked"] = json!(true);
+            saved["epp"] = json!("power");
+            let baseline = json!({
+                "platform_profile": "balanced", "cpu_boost_enabled": true, "epp": "balance_performance"
+            });
+            let bench = Bench::new("83N0").with_helper();
+            let bench = bench.saved_as(json!({"settings": saved, "baseline": baseline}));
+            let bench = bench.started().await;
+            let firmware = bench.firmware();
+            bench.wrote();
+            let (op, stop) = op(&bench.env, Name::Tdp, Kind::Work);
+            bench.state().hangs = Some(stop);
+            let args = limits("", [35, 49, 50], "").as_array().unwrap().clone();
+            let answer = bench.tdp.call(op, "apply_tdp", args).await;
+            assert_eq!(answer.unwrap_err().name(), crate::core::work::STOPPED);
+            assert_eq!(bench.firmware(), firmware);
+            let wrote = bench.wrote();
+            assert_eq!(wrote.len() > 1, undone, "{wrote:?}");
+            assert_eq!(bench.state().given, [], "it was waited for: {wrote:?}");
+            bench.uninstall().await.unwrap();
+            assert_eq!(bench.mode(), "balanced");
+            assert_eq!(bench.cpu(), ("1".into(), "balance_performance".into()));
+        });
+    }
+}
+
+/// A Go 2 without a platform profile gets its limits back through RyzenAdj, which must not take the CPU's turn.
+#[test]
+fn an_uninstall_gives_a_hanging_ryzenadj_a_short_time() {
+    run(async {
+        let mut saved = values([16, 25, 30], "balanced");
+        saved["epp"] = json!("power");
+        let bench = Bench::new("83N0")
+            .with_helper()
+            .saved_as(json!({"settings": saved, "baseline": {"epp": "balance_performance"}}));
+        std::fs::remove_dir_all(bench.root.0.join(PROFILE)).unwrap();
+        let bench = bench.started().await;
+        let (op, stop) = op(&bench.env, Name::Tdp, Kind::Cleanup);
+        stop.request();
+        bench.state().hangs = Some(stop);
+        let error = bench.tdp.uninstall(op).await.unwrap_err();
+        assert_eq!(error.message(), "TDP: timeout");
+        assert_eq!(bench.state().given, [Duration::from_secs(2)]);
+        assert_eq!(bench.cpu().1, "balance_performance");
+    });
+}

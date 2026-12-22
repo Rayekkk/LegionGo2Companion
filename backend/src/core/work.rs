@@ -272,6 +272,11 @@ impl Op {
         self.kind != Kind::Cleanup && self.stop.requested()
     }
 
+    /// Whether a stop came, also for a cleanup: what is left has to fit into the 5 s Decky gives it.
+    pub fn stopping(&self) -> bool {
+        self.stop.requested()
+    }
+
     /// For rolling back a half-finished hardware change: a stop does not refuse the restoration.
     pub fn rollback(&self) -> Self {
         Self {

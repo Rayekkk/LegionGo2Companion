@@ -3,6 +3,8 @@
 
 //! The settings, RyzenAdj's table and archive, and the kernel's files, with random data.
 
+use std::sync::atomic::AtomicU64;
+
 use proptest::prelude::*;
 use proptest::sample::{Index, select};
 
@@ -221,7 +223,7 @@ proptest! {
         let root = Scratch::new();
         let env = env(&root);
         let (op, _stop) = op(&env, Name::Tdp, Kind::Work);
-        let hw = Hw { io: &RealIo, op: &op };
+        let hw = Hw { io: &RealIo, op: &op, writes: &AtomicU64::default() };
         prop_assert!(hw.caps().unwrap().is_none() && hw.energy().is_none() && !hw.ac_online().unwrap());
         for (name, (low, high)) in PPT.iter().zip(ranges) {
             root.write(&format!("{WMI}/{name}/min_value"), &format!("{low}\n"));
@@ -263,7 +265,7 @@ proptest! {
         let root = Scratch::new();
         let env = env(&root);
         let (op, _stop) = op(&env, Name::Tdp, Kind::Work);
-        let helper = Ryzenadj::new(Arc::new(RealIo), &env.root, &dk::fs::sha256(&content));
+        let helper = Ryzenadj::new(Arc::new(RealIo), &env.root, &dk::fs::sha256(&content), Arc::default());
         root.write("var/lib/x", "");
         let Archive::Bytes(good) = archive_of(&name, &content) else {
             unreachable!("it makes bytes");
@@ -278,7 +280,7 @@ proptest! {
         helper.prepare().unwrap();
         prop_assert!(helper.install(&op, [&good[..], b"junk"].concat().as_slice(), &Cancel::new()).is_ok());
         prop_assert_eq!(std::fs::read(helper.path()).unwrap(), content);
-        let other = Ryzenadj::new(Arc::new(RealIo), &env.root, &dk::fs::sha256(b"another"));
+        let other = Ryzenadj::new(Arc::new(RealIo), &env.root, &dk::fs::sha256(b"another"), Arc::default());
         other.prepare().unwrap();
         prop_assert!(other.install(&op, &good[..], &Cancel::new()).is_err());
         prop_assert_eq!(left(), 0);

@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::Duration;
 
@@ -26,6 +27,10 @@ pub(crate) const BINARY_SHA256: &str =
     "18a61170efec95d2366355b9dd5c75a961a9e8008d42e3471f4f414a6faec471";
 pub(crate) const CANCELLED: &str = "RyzenAdj download was cancelled";
 pub(crate) const UNAVAILABLE: &str = "verified ryzenadj is unavailable";
+
+/// How long a run may take once the plugin is stopping: it answers within milliseconds or hangs, and the rest of the
+/// hardware has to be given back in the same 5 s.
+const STOPPING: Duration = Duration::from_secs(2);
 
 /// One RyzenAdj at a time in the whole process: it talks to the SMU.
 static RUNNING: Mutex<()> = Mutex::new(());
@@ -79,14 +84,17 @@ pub(crate) struct Ryzenadj {
     io: Arc<dyn Io>,
     folder: PathBuf,
     sha256: String,
+    /// Shared with [`super::control::Control`].
+    writes: Arc<AtomicU64>,
 }
 
 impl Ryzenadj {
-    pub(crate) fn new(io: Arc<dyn Io>, root: &Root, sha256: &str) -> Self {
+    pub(crate) fn new(io: Arc<dyn Io>, root: &Root, sha256: &str, writes: Arc<AtomicU64>) -> Self {
         Self {
             io,
             folder: root.path(FOLDER),
             sha256: sha256.to_owned(),
+            writes,
         }
     }
 
@@ -184,8 +192,14 @@ impl Ryzenadj {
     }
 
     fn run(&self, op: &Op, args: &[&str], limit: Duration) -> Result<Ran, Error> {
-        let ran = self.io.ryzenadj(&self.path(), args, limit)?;
+        let limit = match op.stopping() {
+            true => limit.min(STOPPING),
+            false => limit,
+        };
+        let stopped = || op.stopped();
+        let ran = self.io.ryzenadj(&self.path(), args, limit, &stopped)?;
         if ran.code == -1 && ran.stderr == "timeout" {
+            op.check()?;
             op.event("helper_timeout")
                 .warning()
                 .with(Key::Source, "ryzenadj")
@@ -247,6 +261,7 @@ impl Ryzenadj {
         }
         drop(op.firmware()?); // a stopped start writes nothing more, also not here
         let ran = self.run(op, args, Duration::from_secs(5))?;
+        self.writes.fetch_add(1, Ordering::SeqCst);
         Ok(Applied {
             success: ran.code == 0,
             code: Some(ran.code),
