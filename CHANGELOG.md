@@ -58,6 +58,8 @@ All notable changes to Legion Go 2 Companion, newest first.
 - Unsaved Custom limits stay marked as unsaved when a preset is refused, and changing **Separate boost limits** no
   longer shows them as applied.
 - Controls that would do nothing while another TDP or CPU change is running are greyed out instead of ignoring the press.
+- A change that failed before anything was written shows only the reason; "previous target restored" is added only when
+  something was put back.
 - The page follows the running game also when the backend answered about it late or not at all.
 
 **WiFi**

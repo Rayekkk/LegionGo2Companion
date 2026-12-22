@@ -701,6 +701,38 @@ fn only_the_platform_profile_that_offers_custom_is_written() {
     });
 }
 
+/// "Restored" is told only of what was: see the next tests for a change that had been written.
+#[test]
+fn a_change_that_failed_before_any_write_gives_only_the_reason() {
+    run(async {
+        let profiles = json!({"7": values([8, 15, 20], "silent")});
+        let bench = Bench::new("83N0").saved_as(json!({"game_profiles": profiles}));
+        let bench = bench.started().await;
+        bench.disk_full(true);
+        bench.wrote();
+        // the game does not run, so nothing is applied
+        let args = json!(["7", false]);
+        let text = bench.refusal("set_game_profile_active", args).await;
+        bench.disk_full(false);
+        assert_eq!(bench.wrote(), [""; 0]);
+        let why = "TDP operation failed: tdp_settings.json is not a regular file";
+        assert_eq!(text, why);
+    });
+    run(async {
+        let bench = Bench::new("83N0").with_helper();
+        std::fs::remove_dir_all(bench.root.0.join("sys/class/firmware-attributes")).unwrap();
+        let bench = bench.started().await;
+        for file in bench.helper_files() {
+            std::fs::remove_file(bench.helper_folder().join(file)).unwrap();
+        }
+        bench.wrote();
+        let args = limits("", [20, 32, 35], "performance");
+        let text = bench.refusal("apply_tdp", args).await;
+        assert_eq!(text, "verified ryzenadj is unavailable");
+        assert_eq!(bench.wrote(), [""; 0]);
+    });
+}
+
 #[test]
 fn a_refused_change_is_told_and_the_limits_before_come_back() {
     run(async {

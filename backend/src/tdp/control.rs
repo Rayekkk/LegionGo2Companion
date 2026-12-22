@@ -1077,9 +1077,12 @@ impl Control {
         let writes = self.writes.load(Ordering::SeqCst);
         let result = edit(op, before.clone());
         let untouched = || self.writes.load(Ordering::SeqCst) == writes;
-        let undo = || match untouched() || self.undo(&op.rollback(), &before, cpu) {
-            true => "previous target restored",
-            false => "hardware rollback failed; check limits",
+        let undo = || match untouched() {
+            true => "", // nothing was written, so nothing had to be restored
+            false => match self.undo(&op.rollback(), &before, cpu) {
+                true => "; previous target restored",
+                false => "; hardware rollback failed; check limits",
+            },
         };
         let result = match result {
             Ok(fields) if fields.is_empty() => Ok(ok(None)),
@@ -1090,14 +1093,14 @@ impl Control {
                     "" => "TDP apply failed",
                     text => text,
                 };
-                Ok(fail(format!("{text}; {}", undo()), None))
+                Ok(fail(format!("{text}{}", undo()), None))
             }
             Err(Halt::Failed(error)) => {
                 let undone = undo();
                 Err(match error.name() == STOPPED {
                     true => error,
                     false => {
-                        Error::refusal(format!("TDP operation failed: {}; {undone}", shown(&error)))
+                        Error::refusal(format!("TDP operation failed: {}{undone}", shown(&error)))
                     }
                 })
             }
