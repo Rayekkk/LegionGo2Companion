@@ -459,7 +459,15 @@ impl Control {
     async fn release_orphan(&self, op: &Op, stage: &str) -> Result<(), Error> {
         let client = self.hardware.watchdog();
         let released = op
-            .blocking(move |_| client.start().and_then(|()| client.close()))
+            .blocking(move |_| {
+                let started = client.start();
+                let state = client.snapshot();
+                let last = (state.get("kind"), state.get("automatic"));
+                match last == (Some(&json!("closed")), Some(&json!(true))) {
+                    true => Ok(()), // it could not go on, but gave the fan back
+                    false => started.and_then(|()| client.close()),
+                }
+            })
             .await;
         if let Err(error) = &released {
             op.event("orphan_release_failed")

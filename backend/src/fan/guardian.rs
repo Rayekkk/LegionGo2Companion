@@ -344,7 +344,6 @@ impl Session<'_> {
     fn start(&mut self) -> Result<(), Error> {
         check_owners(&self.root)?;
         self.ec = Some(Ec::new(self.host.ports()?, self.diag, None));
-        self.sensors.insert(Sensors::open(&self.root)?).read()?;
         let known = validated_firmware(&self.root);
         let ec = opened(&mut self.ec)?;
         // only reads come before the first write
@@ -383,6 +382,8 @@ impl Session<'_> {
             self.ec_sample = Some(initial.clone());
             self.files.unmark("armed")?;
         }
+        // only now: a sensor that cannot be read must not keep the fan at what a killed session left
+        self.sensors.insert(Sensors::open(&self.root)?).read()?;
         check_ec_temperature(&initial)?;
         self.files.pulse(false, 0)?;
         self.start_backup()?;

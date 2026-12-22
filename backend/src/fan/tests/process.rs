@@ -14,13 +14,14 @@ use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 
 use super::bench::{Bench, CURVE, flat, stat, until};
-use crate::core::Root;
-use crate::core::testing::env;
+use crate::core::testing::{env, op, run};
+use crate::core::work::Kind;
+use crate::core::{Module, Name, Root};
 use crate::fan::client::{Client, Local};
 use crate::fan::ec::{Ports, fault};
 use crate::fan::hw::{Channel, Host, Times, fan_unowned, monotonic, sleep};
 use crate::fan::policy::{BALANCED, HARD_MAX_C};
-use crate::fan::{Hardware, Watchdog};
+use crate::fan::{Fan, Hardware, Watchdog};
 
 const NEW_BIOS: (&str, &str) = ("sys/class/dmi/id/bios_version", "RRCN17WW");
 const FIRMWARE: &str = "var/lib/legiongo2companion-fan/fan_firmware.json";
@@ -130,6 +131,93 @@ fn a_killed_backup_ends_the_session() {
     assert_eq!(ended(&client, 1.0).0, "retry");
 }
 
+/// A session whose two processes are killed without a release.
+fn killed_together(bench: &Bench, order: [&str; 2]) -> Client {
+    let client = bench.running_at(&flat(0, 4800));
+    for process in order {
+        bench.send(pid(&client, process), Signal::SIGSTOP).unwrap(); // neither sees the end of the other
+    }
+    for process in order {
+        send(&client, process, Signal::SIGKILL);
+    }
+    assert!(until(2.0, || fan_unowned(&bench.root())));
+    assert_eq!(bench.override_(), 256); // a forced stop, the worst to be left with
+    client
+}
+
+/// The graphics driver is not there yet, or the console is too hot: it needs its fan all the more.
+const NO_TEMPERATURE: [fn(&Bench); 2] = [
+    |bench| bench.scratch.write("sys/class/hwmon/hwmon1/name", "late\n"),
+    |bench| bench.heat(106, 44),
+];
+
+#[test]
+fn the_next_session_frees_the_fan_also_without_a_temperature() {
+    let errors = [
+        ("Retry", "Both independent APU sensors are required."),
+        ("RuntimeError", "Invalid APU temperature reading."),
+    ];
+    for (break_it, expected) in NO_TEMPERATURE.into_iter().zip(errors) {
+        let bench = Bench::new();
+        killed_together(&bench, ["guardian_pid", "backup_pid"]);
+        break_it(&bench);
+        let client = bench.client();
+        let error = client.start().unwrap_err();
+        assert_eq!((error.name(), error.message()), expected);
+        assert_eq!(client.snapshot()["automatic"], true);
+        bench.released(0.5);
+    }
+}
+
+/// The plugin starts with the fan off, or is removed: nobody else would give the fan back.
+#[test]
+fn a_leftover_is_released_also_without_a_temperature() {
+    for break_it in NO_TEMPERATURE {
+        for removed in [false, true] {
+            let bench = Bench::new();
+            killed_together(&bench, ["guardian_pid", "backup_pid"]);
+            break_it(&bench);
+            let env = env(&bench.scratch);
+            let fan = Fan::with(Arc::new(Local(bench.host())));
+            run(async {
+                match removed {
+                    true => fan.uninstall(op(&env, Name::Fan, Kind::Cleanup).0).await,
+                    false => fan.start(op(&env, Name::Fan, Kind::Start).0).await,
+                }
+                .unwrap();
+                let ask = op(&env, Name::Fan, Kind::Work).0;
+                let state = fan.call(ask, "fan_get_state", vec![]).await.unwrap();
+                assert_eq!(state["error"], "");
+            });
+            bench.released(0.5);
+            assert!(env.diag.find("orphan_release_failed").is_none());
+        }
+    }
+}
+
+/// A look says why there is no temperature, whoever has the fan, and that an override is left.
+#[test]
+fn a_look_without_a_temperature_still_sees_an_override() {
+    for (left, state) in [(0, "unavailable"), (1800, "external_override")] {
+        let bench = Bench::new();
+        bench.poke_override(left);
+        bench.heat(106, 44);
+        let seen = Local(bench.host()).read_automatic(&env(&bench.scratch).diag);
+        let text = "Invalid APU temperature reading.";
+        assert_eq!(
+            (&seen["valid"], &seen["error"]),
+            (&json!(false), &json!(text))
+        );
+        let ownership = &seen["ownership"];
+        assert_eq!(ownership["state"], state);
+        assert_eq!(
+            (&ownership["blocked"], &ownership["reason"]),
+            (&json!(true), &json!(text))
+        );
+        assert_eq!(bench.override_(), i64::from(left));
+    }
+}
+
 /// Nobody is left to release the fan, so its next session does, whichever of the two died first.
 #[test]
 fn the_next_session_frees_what_two_killed_processes_left() {
@@ -138,16 +226,8 @@ fn the_next_session_frees_what_two_killed_processes_left() {
         ["backup_pid", "guardian_pid"],
     ] {
         let bench = Bench::new();
-        let client = bench.running_at(&flat(0, 4800));
+        let client = killed_together(&bench, order);
         let folder = bench.run(client.snapshot()["session"].as_str().unwrap());
-        for process in order {
-            bench.send(pid(&client, process), Signal::SIGSTOP).unwrap(); // neither sees the end of the other
-        }
-        for process in order {
-            send(&client, process, Signal::SIGKILL);
-        }
-        assert!(until(2.0, || fan_unowned(&bench.root())));
-        assert_eq!(bench.override_(), 256); // a forced stop, the worst to be left with
         let began = monotonic();
         assert!(client.close().is_err()); // no proof
         assert!(monotonic() - began < 1.0, "nobody is left to wait for");

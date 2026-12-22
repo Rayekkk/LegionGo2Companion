@@ -74,11 +74,23 @@ fn read_automatic(host: &dyn Host, diag: &Diag) -> Result<Value, Error> {
         // a scan that was too slow says nothing about an owner
         scan => scan?,
     }
-    let temperatures = Sensors::open(&root)?.read()?;
+    let temperatures = Sensors::open(&root).and_then(|mut sensors| sensors.read());
     let status = Ec::new(host.ports()?, diag, None).transaction(Ec::status)?;
-    if monotonic() - started > 0.75 {
-        return Err(fault("Passive fan reading exceeded its time budget."));
-    }
+    let temperatures = temperatures.and_then(|read| match monotonic() - started > 0.75 {
+        true => Err(fault("Passive fan reading exceeded its time budget.")),
+        false => Ok(read),
+    });
+    let temperatures = match temperatures {
+        // what a killed session left is to be released without a temperature too
+        Err(error) if status.override_ != 0 => {
+            let reason = error.message();
+            return Ok(
+                json!({"valid": false, "error": reason, "ownership": {"blocked": true,
+                "state": "external_override", "reason": reason, "checked_at": monotonic()}}),
+            );
+        }
+        read => read?,
+    };
     let mut sample = status.to_map();
     sample.insert("temperatures".into(), temperatures.to_json());
     sample.insert("sampled_at".into(), started.into());
