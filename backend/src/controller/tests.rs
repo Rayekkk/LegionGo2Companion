@@ -528,7 +528,11 @@ mod a_failed_change {
             // what InputPlumber did although its answer was lost is taken back as well
             rig.state().stubborn = false;
             rig.state().mute = true;
+            rig.writes();
             let error = rig.choose("left").await.unwrap_err();
+            // the pads first: an InputPlumber that hangs uses up the time of a stop
+            let order = ["left=true", "filters=5", "left=false", "filters=1"];
+            assert_eq!(rig.writes(), order);
             let text = "Connection timed out Recovery is pending: Connection timed out";
             assert_eq!(error, text);
             assert_eq!(rig.state().ours(), [FOREIGN]);

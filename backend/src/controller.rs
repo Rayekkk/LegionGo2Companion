@@ -771,6 +771,14 @@ impl Worker {
         error: Error,
     ) -> Error {
         let undo = op.rollback();
+        // the pads first, as in `give_back`
+        let pads = pads.with_op(&undo);
+        let mut left = Vec::new();
+        for (side, before) in tried.into_iter().rev() {
+            if let Err(failed) = put_back(&pads, side, before) {
+                left.push(format!("{side}: {}", shown(&failed)));
+            }
+        }
         let mut failures = Vec::new();
         let previous = imu_values(&device.filters, &device.source);
         let filters = self.filters(&device.path).and_then(|filters| {
@@ -783,12 +791,7 @@ impl Worker {
         if let Err(failed) = filters {
             failures.push(shown(&failed));
         }
-        let pads = pads.with_op(&undo);
-        for (side, before) in tried.into_iter().rev() {
-            if let Err(failed) = put_back(&pads, side, before) {
-                failures.push(format!("{side}: {}", shown(&failed)));
-            }
-        }
+        failures.extend(left);
         if failures.is_empty()
             && let Err(failed) = self.save_key(&op.env, "state", old.to_json())
         {
