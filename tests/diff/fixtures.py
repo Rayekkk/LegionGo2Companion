@@ -193,7 +193,8 @@ def calls(*steps) -> list:
     return [{"call": step} if isinstance(step, str) else {"call": step[0], "args": list(step[1:])} for step in steps]
 
 
-def case(name: str, steps: list, sysfs: str = "go2", of: str = "", root: bool = True, settle: float = 4) -> None:
+# 14 s: the first look at InputPlumber comes 12 s after the start, and it must not fall into the end of a case.
+def case(name: str, steps: list, sysfs: str = "go2", of: str = "", root: bool = True, settle: float = 14) -> None:
     mounts = {"/sys": sysfs, "/run": "empty", "/var/lib": "empty", "/etc/passwd": "passwd", "/etc/resolv.conf": "resolv.conf", "/dev/mem": "mem",
               "/usr/bin": "programs"}  # last: it hides mount
     put(OUT / f"{name}.json", json.dumps({
