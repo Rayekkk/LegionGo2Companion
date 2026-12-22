@@ -135,8 +135,8 @@ export const powerSection = (s: TdpState) => {
         // Hand the stored charger values back unchanged, so splitting again restores them.
         const stored = profile ?? await getGameProfile(app.appId);
         if (!operationCurrent(op)) return;
+        if (!stored.exists || !stored.ac_profile) throw new Error("Game profile data is missing or corrupt.");
         const ac = stored.ac_profile;
-        if (!stored.exists || !ac) throw new Error("Game profile data is missing or corrupt.");
         await setGameAcProfile(app.appId, ac.spl, ac.sppt, ac.fppt, next === "game_ac", "");
         if (!operationCurrent(op)) return;
         const acView = savedTuning(ac, ac.ac_preset, presets, advancedTdpControl, caps, minW);
