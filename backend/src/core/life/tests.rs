@@ -680,6 +680,49 @@ mod switching {
             assert_eq!(fakes.status("tdp")["error"], INVALID_CHOICE);
         });
     }
+
+    /// The file may be fine: switching one module must not turn off the others in it.
+    #[cfg(unix)]
+    #[test]
+    fn choices_that_could_not_be_read_at_the_start_stay_as_saved() {
+        use std::os::unix::fs::PermissionsExt;
+        if nix::unistd::geteuid().is_root() {
+            return;
+        }
+        run(async {
+            let fakes = Fakes::new();
+            let wifi = json!({"enabled": true, "update": true, "resume": {"mode": "6ghz"}});
+            fakes.save_choices(
+                json!({"tdp": {"enabled": true}, "fan": {"enabled": false}, "wifi": wifi}),
+            );
+            let file = fakes.root.0.join("settings/module_settings.json");
+            let allow = |mode| {
+                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+            };
+            allow(0o000);
+            fakes.core.start().await;
+            assert!(fakes.did().is_empty());
+            assert_eq!(fakes.status("wifi")["error"], LOST_CHOICES);
+            fakes.switch("fan", true).await.unwrap_err();
+            assert_eq!(fakes.status("fan")["error"], LOST_CHOICES);
+
+            allow(0o600);
+            fakes.switch("fan", true).await.unwrap();
+            for (name, saved) in [
+                ("tdp", json!({"enabled": true})),
+                ("fan", json!({"enabled": true})),
+                ("wifi", wifi),
+                ("battery", Value::Null),
+            ] {
+                assert_eq!(fakes.saved(name), saved, "{name}");
+            }
+            assert_eq!(
+                fakes.status("tdp")["enabled"],
+                false,
+                "off until the next start"
+            );
+        });
+    }
 }
 
 mod band {

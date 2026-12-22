@@ -60,6 +60,8 @@ struct Choice {
     resume: Map<String, Value>,
     /// Why the last switch failed.
     error: String,
+    /// The file could not be read: what it says of this module stays, until the user switches the module.
+    unread: bool,
 }
 
 impl Choice {
@@ -107,6 +109,7 @@ impl Choice {
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_owned(),
+                unread: false,
             },
             _ => invalid(),
         }
@@ -634,15 +637,26 @@ impl Core {
     async fn write_choices(&self) -> Result<(), Error> {
         let store = self.store.borrow().clone();
         let store = store.ok_or_else(|| Error::refusal(LOST_CHOICES))?;
-        let modules: Map<String, Value> = self
+        let choices: Vec<_> = self
             .slots
             .iter()
-            .filter_map(|slot| {
-                let choice = slot.choice.borrow();
-                Some((slot.name.as_str().to_owned(), choice.as_ref()?.to_json()))
-            })
+            .filter_map(|slot| Some((slot.name.as_str(), slot.choice.borrow().clone()?)))
             .collect();
         dk::blocking(move || {
+            let mut saved = match choices.iter().any(|(_, choice)| choice.unread) {
+                true => store.get("modules")?,
+                false => None,
+            };
+            let modules: Map<String, Value> = choices
+                .into_iter()
+                .filter_map(|(name, choice)| {
+                    let entry = match choice.unread {
+                        true => saved.as_mut()?.get_mut(name)?.take(),
+                        false => choice.to_json(),
+                    };
+                    Some((name.to_owned(), entry))
+                })
+                .collect();
             store.set("modules", Value::Object(modules))?;
             store.commit()
         })
@@ -660,6 +674,10 @@ impl Core {
         let slot = self.slot(name);
         let Some(choice) = change(slot.choice()) else {
             return Ok(());
+        };
+        let choice = Choice {
+            unread: false,
+            ..choice
         };
         let before = slot.choice.replace(Some(choice));
         let saved = self.write_choices().await;
@@ -709,7 +727,13 @@ fn load_choices(env: &Env) -> (Store, Vec<Option<Choice>>) {
     let all = |error: &str| Name::ALL.map(|_| Some(Choice::off(error))).to_vec();
     let choices = match saved {
         _ if store.lost().is_some() => all(LOST_CHOICES),
-        Err(_) => all(LOST_CHOICES),
+        Err(_) => vec![
+            Some(Choice {
+                unread: true,
+                ..Choice::off(LOST_CHOICES)
+            });
+            Name::ALL.len()
+        ],
         Ok(None) => vec![None; Name::ALL.len()],
         Ok(Some(Value::Object(saved))) => Name::ALL
             .map(|name| saved.get(name.as_str()).map(Choice::parse))

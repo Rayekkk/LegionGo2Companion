@@ -19,6 +19,7 @@ fn choice() -> impl Strategy<Value = Choice> {
             update,
             resume: Map::from_iter(resume),
             error,
+            unread: false,
         },
     )
 }
