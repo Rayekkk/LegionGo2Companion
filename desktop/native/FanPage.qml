@@ -48,7 +48,12 @@ ColumnLayout {
             // The draft stays saveable while nothing changed its curve (a switch here, a fault that turned the fan off).
             // One that is what is saved now needs no saving: a curve can be saved although the fan refused it.
             const saved=savedCurve();
-            if(saved===baseCurve || sentCurves.includes(saved)) revision=Number(settings.revision ?? -1);
+            const known=[baseCurve,...sentCurves],seen=known.indexOf(saved);
+            if(seen>=0) {
+                revision=Number(settings.revision ?? -1);
+                // the ones from before it are over: put back elsewhere, they are a change
+                baseCurve=saved; sentCurves=known.slice(seen+1);
+            }
             if(saved!==JSON.stringify(draft)) return;
             dirty=false;
         }

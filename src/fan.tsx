@@ -192,9 +192,13 @@ export const FanPage: FC<{viewVisible?: boolean; isViewVisible?: () => boolean; 
     acceptedRevision.current = next.settings.revision;
     // A draft stays saveable while nothing changed the curve it belongs to (a switch here, a fault that turned the
     // fan off). One that is what is saved now needs no saving: a curve can be saved although the fan refused it.
+    // The ones from before that curve are over: put back elsewhere, they are a change.
+    const from = (known: string[], of: string) => known.slice(Math.max(0,known.indexOf(savedCurve(next,of))));
     if (bases.current.includes(savedCurve(next,scopeRef.current))) baseRevision.current = next.settings.revision;
+    bases.current = from(bases.current,scopeRef.current);
     for (const [of,entry] of Object.entries(drafts.current)) {
       if (entry.bases.includes(savedCurve(next,of))) entry.revision = next.settings.revision;
+      entry.bases = from(entry.bases,of);
       if (JSON.stringify(entry.curve) === savedCurve(next,of)) entry.dirty = false;
     }
     if (dirtyRef.current && JSON.stringify(draftRef.current) === savedCurve(next,scopeRef.current)) {dirtyRef.current=false;setDirty(false);}

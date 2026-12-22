@@ -426,6 +426,16 @@ run(async()=>{
   again.poll();await flush();gt=again.render();
   button(gt,'Save global curve').props.onClick();await flush();
   assert.equal(again.getState().settings.global_curve[0][0],52,'Nobody else changed the curve');again.unmount();
+  // Once the sent curve was seen saved, the one before it, put back elsewhere, is a change that must not be lost.
+  const back=harness();back.render();await flush();let bt=back.render();
+  const point=(tree,t)=>find(tree,n=>n.type===back.exports.CurveGraph).props.edit(0,t,0);
+  point(bt,51);bt=back.render();const mine=json(find(bt,n=>n.type===back.exports.CurveGraph).props.curve);
+  back.failSave(true);button(bt,'Save global curve').props.onClick();await flush();back.failSave(false);
+  point(back.render(),52);back.render();
+  for(const saved of [mine,curve]){back.foreign(s=>{s.settings.global_curve=json(saved);s.settings.revision++;});back.poll();await flush();bt=back.render();}
+  button(bt,'Save global curve').props.onClick();await flush();
+  assert.match(button(back.render(),'Save global curve').props.description,/CAS revision/);
+  assert.equal(back.getState().settings.global_curve[0][0],50);back.unmount();
   // Own ON/OFF bumps the revision without CAS; unsaved drafts (current and other scopes) must stay saveable.
   const on=json(initial);on.settings.enabled=true;on.telemetry={active:true,automatic:false};
   const own=harness(on);own.render();await flush();let ot=own.render();

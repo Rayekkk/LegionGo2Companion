@@ -471,6 +471,8 @@ TestCase {
         compare(fan.revision,2,"Nobody else changed the curve");compare(fan.draft[1][1],1700);verify(fan.dirty);
         publish(Object.assign({},initial,{revision:3,global_curve:curve.map(p=>[p[0],4800])}));
         compare(fan.revision,2,"Another change still needs a reload");
+        publish(Object.assign({},initial,{revision:4}));
+        compare(fan.revision,2,"The curve from before the sent one was put back: a change too");
     }
     function test_fanOwnDisableKeepsDirtyDraftSaveableButNotOverAForeignCurve() {
         const curve=[[0,1500],[35,1500],[45,1800],[55,2400],[65,3000],[75,3700],[85,4400],[100,4800]];
