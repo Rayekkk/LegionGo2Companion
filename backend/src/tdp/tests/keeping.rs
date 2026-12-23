@@ -1330,7 +1330,7 @@ fn a_last_round_that_failed_is_made_up_for_by_the_passes() {
 
 #[test]
 fn a_write_that_works_ends_the_wait_after_the_failed_ones() {
-    for by_the_user in [true, false] {
+    for by in ["a change", "off and on", "a round"] {
         run(async {
             let bench = Bench::new("83N0").started().await;
             bench.unload().await; // the loops: here only the rounds run
@@ -1343,16 +1343,19 @@ fn a_write_that_works_ends_the_wait_after_the_failed_ones() {
                 bench.pass_after(5).await; // the next one is due in a minute
             }
             bench.state().refused.clear();
-            if by_the_user {
-                bench.set("", [16, 25, 30], "balanced").await;
-            } else {
-                tokio::time::sleep(Duration::from_secs(1)).await;
+            match by {
+                "a change" => drop(bench.set("", [16, 25, 30], "balanced").await),
+                "off and on" => {
+                    bench.call("set_plugin_enabled", json!([false])).await;
+                    bench.call("set_plugin_enabled", json!([true])).await;
+                }
+                _ => tokio::time::sleep(Duration::from_secs(1)).await,
             }
-            assert_eq!(bench.firmware(), [16, 25, 30], "{by_the_user}");
+            assert_eq!(bench.firmware(), [16, 25, 30], "{by}");
             bench.machine.put(&sppt, "15");
             bench.pass_after(5).await;
             bench.pass_after(5).await;
-            assert_eq!(bench.firmware(), [16, 25, 30], "{by_the_user}");
+            assert_eq!(bench.firmware(), [16, 25, 30], "{by}");
             bench.unload().await;
         });
     }

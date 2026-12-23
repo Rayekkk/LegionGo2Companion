@@ -934,8 +934,11 @@ impl Control {
         Ok(true)
     }
 
+    /// A change of the user's ends the rounds, and the wait after failed writes.
     pub(crate) fn end_rounds(&self) {
-        self.inner().rounds(None);
+        let mut inner = self.inner();
+        inner.rounds(None);
+        inner.transition = None;
     }
 
     /// Whether a live read disagrees with the attributes, which keep the driver's own writes and not what runs.
@@ -1185,7 +1188,6 @@ impl Control {
         }
         put(state, "active_", target);
         self.end_rounds();
-        self.inner().transition = None;
         Ok(applied)
     }
 
