@@ -81,19 +81,22 @@ Not checked yet: updating the controllers to a newer firmware (I only reinstalle
 | Allow up to 50 W | ✅ | ⚠️ ¹ | ➖ |
 | Separate battery presets | ✅ | ✅ ¹ | ✅ ¹ |
 | Fan Control | ✅ / ⚠️ ² | ❌ | ⚠️ ² |
-| Vibration | ✅ | ✅ ³ | ⚠️ ¹ |
+| Vibration | ✅ | ✅ ³ | ✅ ¹ |
 | Lighting (stick lights) | ✅ | ✅ ³ | ✅ ¹ |
-| Power-button light | ✅ | ⚠️ | ⚠️ |
+| Power-button light | ✅ | ✅ | ✅ |
 | Button mapping | ✅ | ➖ | ➖ |
 | Gyro & touchpad | ✅ | ✅ ³ | ➖ |
-| Controller sleep | ✅ | ⚠️ ³ | ➖ |
+| Controller sleep | ✅ | ✅ ³ | ➖ |
 | Battery protection | ✅ | ✅ ¹ | ✅ ¹ |
 | Display | ✅ | ➖ | ➖ |
 | Wi-Fi band policy | ✅ | ✅ ¹ | ✅ ¹ |
 | Controller firmware | ✅ / ⚠️ ² | ❌ | ❌ |
 | Desktop app, device report | ✅ | ✅ | ✅ |
 
-✅ supported · ⚠️ beta, not tested on this console · ➖ not needed there · ❌ not supported yet
+✅ supported · ⚠️ beta with a higher risk · ➖ not needed there · ❌ not supported yet
+
+The Legion Go and Legion Go S columns are an early beta: ✅ there means supported, not tested. Only Fan Control on one
+Legion Go S 83N6 has been tested, by its owner.
 
 ¹ When SteamOS offers what it needs (firmware power limits, Long Life charging, the MT7922 Wi-Fi driver, the Legion Go S
 controller driver).
@@ -143,7 +146,7 @@ Plugins from the official store stay installed, but get no update offers while t
 |---|---|
 | All modules are paused | Uninstall the three plugins named under [Installation](#installation), then restart Decky or the console |
 | A module is missing | Turn it on in **Manage modules** |
-| **Another app controls the fan** | Uninstall the app the page names. Turning it off in its own panel is not enough |
+| **Another app controls the fan** | Uninstall the app the page names; turning it off in its own panel is not enough. If it names none, turn on **Enable fan control** |
 | The curve is saved, but the fan is on automatic | Turn on **Enable fan control** |
 | A game still reads old HDR values | Turn on **Fix HDR brightness in games** and restart the game |
 

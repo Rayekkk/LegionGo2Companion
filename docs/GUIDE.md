@@ -34,16 +34,16 @@ The overview keeps the last received summaries when reopened. A note about old d
 fresh status could not be confirmed yet. Dropdown selections keep you on the current page.
 Click a screenshot in this guide to open it at full size.
 
-Results appear as short notifications. If something fails, the reason stays under that control;
-**Show details** at the end of each page has the technical facts. Your settings stay saved across
-reboots and come back after sleep. Fan Control resumes your curve after startup and sleep, but stays
-off after a detected fault until you turn it on again. Each page explains when a control is
+Results appear as short notifications. If something fails, the reason stays under that control.
+**Show details** at the end of the TDP, Vibration, Gyro & touchpad, Battery, Display and Wi-Fi pages
+has the technical facts. Your settings stay saved across reboots and come back after sleep.
+Fan Control resumes your curve after startup and sleep, but stays off after a detected fault until you turn it on again. Each page explains when a control is
 unavailable on your console.
 
 ### Manage modules
 
 Turn a module off to stop its work, give its hardware back to the system and hide its page. The console's previous
-settings usually return: with **Battery** off, for example, the 80% limit no longer applies. Your choices are kept for
+settings usually return: with **Battery** off, for example, the previous charging mode returns. Your choices are kept for
 when you turn the module on again. Controller firmware updates stay in the menu with **Gyro & touchpad** off.
 
 <a href="screenshots/manage-modules.png"><img src="screenshots/manage-modules.png" alt="Manage modules switches in the Steam overlay" width="360"></a>
@@ -499,7 +499,7 @@ restarts it in the new version, in the tray when its window was hidden. Logs are
 | A module is missing | Check **Manage modules**: a disabled module is hidden; a failed start or cleanup has a retry button there. |
 | A control is unavailable | Read the reason on the page; some controls need system drivers or a specific model. |
 | Fan Control is not available | Check your model in [Compatibility](#compatibility). |
-| Another app controls the fan | The page names the app or driver. Uninstall that plugin or tool in Decky (turning it off in its own panel is not enough), then turn on Fan Control. |
+| Another app controls the fan | If the page names an app or driver, uninstall that plugin or tool in Decky (turning it off in its own panel is not enough), then turn on Fan Control. If it names none, just turn on Fan Control. |
 | Fan reading unavailable | Press **Take over fan control** for one start attempt; if it fails, the page says why. Save a device report for a bug report. |
 | Fan Control turned off after an error | Read the reason. If it names another app or driver, close or uninstall that first. Then turn Fan Control on again. |
 | Turned off: the BIOS/EC version changed how the fan is controlled | The check after a firmware update failed. Turn Fan Control on again to repeat it; if it keeps failing, report it with your BIOS and EC versions. |
@@ -576,7 +576,7 @@ battery protection, lighting control and Wi-Fi band policy once; set them again 
 
 **Update channel** chooses between **Stable** (finished releases, the default) and **Beta**, which also offers test
 versions such as `3.1.0-pre.1` before the release. Back on **Stable**, a test version stays installed until a newer
-finished release is out. The Desktop app checks finished releases only.
+finished release is out.
 
 <details>
 <summary><b>How updates are checked</b></summary>
@@ -628,15 +628,15 @@ left out on purpose.
 | Feature | Legion Go 2 | Legion Go | Legion Go S |
 |---|:---:|:---:|:---:|
 | TDP & CPU (Boost, EPP) | ✅ | ✅ ¹ | ✅ ¹ |
-| Allow up to 50 W | ✅ | ⚠️ ¹ ⁵ | ➖ |
+| Allow up to 50 W | ✅ | ⚠️ ¹ ⁴ | ➖ |
 | Separate battery presets | ✅ | ✅ ¹ | ✅ ¹ |
 | Fan Control | ✅ / ⚠️ ³ | ❌ | ⚠️ ³ |
-| Vibration | ✅ | ✅ ² | ✅ ⁴ ⁶ |
-| Lighting (stick lights) | ✅ | ✅ ² | ✅ ⁶ |
-| Power-button light | ✅ | ✅ ⁴ | ✅ ⁴ |
+| Vibration | ✅ | ✅ ² | ✅ ⁵ |
+| Lighting (stick lights) | ✅ | ✅ ² | ✅ ⁵ |
+| Power-button light | ✅ | ✅ | ✅ |
 | Button mapping | ✅ | ➖ | ➖ |
 | Gyro & touchpad | ✅ | ✅ ² | ➖ |
-| Controller sleep | ✅ | ✅ ² ⁴ | ➖ |
+| Controller sleep | ✅ | ✅ ² | ➖ |
 | Battery protection | ✅ | ✅ ¹ | ✅ ¹ |
 | Display | ✅ | ➖ | ➖ |
 | Wi-Fi and band policy | ✅ | ✅ ¹ | ✅ ¹ |
@@ -644,7 +644,7 @@ left out on purpose.
 | Device report | ✅ | ✅ | ✅ |
 | Desktop app | ✅ | ✅ | ✅ |
 
-✅ supported · ⚠️ beta with a higher risk · ➖ not needed on this console · ❌ not supported yet
+✅ supported (on the Legion Go and Legion Go S: beta, not tested) · ⚠️ beta with a higher risk · ➖ not needed on this console · ❌ not supported yet
 
 ¹ When SteamOS offers what the feature needs: the firmware's power limits for TDP, the Long
 Life charge mode for Battery, the MT7922 (`mt7921e`) Wi-Fi driver for the band policy.
@@ -656,11 +656,9 @@ driver for these, so Companion hides them; update the controllers in Legion Spac
 been tested yet, and on the Legion Go S 83N6, tested on one owner's console (Fan Control runs its fan
 self-test first, see below).
 
-⁴ Beta: not tested on this console yet.
+⁴ The 50 W boosts go above the firmware's own limits and have not been tested on this console.
 
-⁵ The 50 W boosts go above the firmware's own limits and have not been tested on this console.
-
-⁶ When SteamOS has the Legion Go S controller driver (`hid-lenovo-go-s`); without it Companion hides
+⁵ When SteamOS has the Legion Go S controller driver (`hid-lenovo-go-s`); without it Companion hides
 the module.
 
 Not supported yet on the Legion Go and Legion Go S: controller firmware updates, and on the Legion Go

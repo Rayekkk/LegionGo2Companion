@@ -6,46 +6,28 @@ All notable changes to Legion Go 2 Companion, newest first.
 
 ### ✨ Added
 
-- **Updates:** a choice of the update channel in **About**. **Stable** offers finished releases only, as before; **Beta** also
+- **Updates:** a choice of the update channel in **About**: **Stable** offers finished releases only, as before; **Beta** also
   offers test versions before a release.
 
 ### 🔧 Changed
 
 **Plugin**
 - The license is GPL-3.0-or-later with additional terms instead of BSD 3-Clause; older versions keep theirs.
-- The backend is a native program instead of Python. Your saved settings stay; what works differently is
-  listed below.
-- The message of an unexpected error no longer names an internal error type.
-- **Manage modules** says what returns when a module is turned off, for example that the battery is no longer limited
-  to 80%, and that controller firmware updates stay in the menu without **Gyro & touchpad**.
-- The Desktop app names the easiest way to install an update and says that it checks finished releases only.
+- The backend is a native program instead of Python; your saved settings stay.
+- **Manage modules** says what returns when a module is turned off, for example the previous charging mode, and that
+  controller firmware updates stay in the menu without **Gyro & touchpad**.
 
 **Fan Control**
-- Turned off and on again in **Manage modules**, it resumes your curve if it was on. After an error turned it off, it stays
-  off.
-- The reason an error turned the fan off stays on the page after a restart, until you turn Fan Control on again. When
-  another app holds the fan, the page names it and says to close or uninstall it.
+- Turned off and on again in **Manage modules**, it resumes your curve if it was on, but not after an error.
+- The reason an error turned the fan off stays on the page after a restart, and an app that holds the fan is named.
 - With curves assigned to TDP presets, the page opens on the curve that is running.
-- Clearer texts: what **Automatic** means, that assignments need TDP control, and why a switch waits for your curve.
-
-**Device report**
-- An internal error of the plugin is listed with its place in the code.
-
-**Desktop app**
-- A new look and icon with the same functions: one layout for every setting, choices in one bar, clearer texts, and pages
-  that stay tidy in a small window.
-- Closing the window now returns the app to the tray, where it starts; **Close window to tray** in **About** turns that
-  off. **Quit** in the tray menu ends it.
-- Quitting with an unsaved fan curve or Custom limits asks first. Logging out and returning to Gaming Mode do not wait.
-- The logs page says that an export holds only the events shown.
 
 **TDP**
 - On a new installation TDP control is off until you turn it on. Existing installations keep their setting.
-- **Custom** remembers your own limits while you use a preset, for Global, each game and its charger settings. They come
+- **Custom** remembers your own limits while you use a preset, for Global, each game and its charger settings; they come
   back as unsaved sliders and run after **Apply**.
-- The page says that its limits replace Steam's TDP slider, that **Allow up to 50 W** changes the range of **Custom**
-  only, and that turning it off lowers saved boosts in all game profiles for good.
-- It also says when the firmware does not keep the limits, and that a game's settings are paused while TDP is off.
+- The page says that its limits replace Steam's TDP slider, what **Allow up to 50 W** changes, when the firmware does not
+  keep the limits, and that a game's settings are paused while TDP is off.
 - In Decky, limits you had not applied yet are dropped when the game changes; a message now says so.
 
 **Vibration**
@@ -55,25 +37,30 @@ All notable changes to Legion Go 2 Companion, newest first.
 - Legion Go S: turning the module off no longer sends Medium vibration; the last values stay, as when uninstalling.
 
 **Gyro & touchpad**
-- When a controller sleeps while you change the gyro source, the page says that your choice is saved and finishes when
-  it wakes. It no longer asks you to restore the previous settings, which dropped the choice.
+- A gyro source changed while a controller sleeps is saved and finishes when the controller wakes, and the page says so.
 - After another app's change the text names the button that helps and what to do next.
 
 **Wi-Fi**
-- **Only 6 GHz** says that it limits only the network you are connected to.
-- When no better band is in range, the page says that instead of "could not be verified". When the band setting was
-  changed outside Companion, it says how to bring your choice back.
+- The page says that **Only 6 GHz** limits only the network you are connected to, when no better band is in range, and how
+  to bring back a band setting changed outside Companion.
 
 **Display**
 - A screen that does not need the HDR fix shows **Not needed on this screen** instead of **Not active yet**.
 
 **Controller firmware**
-- A failed check or download is called **Could not complete**, not **Update failed**, and a check older than 15 minutes
-  asks for a new one instead of offering a step that would be refused.
+- A failed check or download is called **Could not complete**, and a check older than 15 minutes asks for a new one.
 
 **Battery**
 - After an interrupted charging change the button **Finish charging change** goes back to your saved protection choice;
   **Restore previous charging mode** used to drop it.
+
+**Desktop app**
+- A new look and icon with the same functions: one layout for every setting, choices in one bar, clearer texts, and pages
+  that stay tidy in a small window.
+- Closing the window returns the app to the tray, where it starts; **Close window to tray** in **About** turns that off, and
+  **Quit** in the tray menu ends it.
+- Quitting with an unsaved fan curve or Custom limits asks first. Logging out and returning to Gaming Mode do not wait.
+- **About** names the easiest way to install an update, and the logs page says that an export holds only the events shown.
 
 ### 🐛 Fixed
 
@@ -81,105 +68,90 @@ All notable changes to Legion Go 2 Companion, newest first.
 - A controller that Steam lost comes back also when the InputPlumber restart it needs fails or comes too soon after the
   last one: it is tried again after 10 minutes.
 - A controller found while the installed plugins could not be checked no longer leaves its module shown as working
-  without having started; it starts after the next successful check.
+  without having started.
 - A damaged settings file or a full disk stops only the module it belongs to, and turning the plugin off no longer waits
-  for a running Wi-Fi change before the fan and the other modules are given back.
+  for a running Wi-Fi change.
 
 **Fan Control**
-- If the full-screen curve editor cannot be shown, only its window closes; Steam stays on screen.
-- An external AMD graphics card no longer turns it off, and it can be turned on again after its background process was
-  killed.
-- A background process that ends while Fan Control is starting is started again instead of turning it off for good, and
-  the reason a start was refused is always shown.
+- An external AMD graphics card no longer turns it off.
+- When its background processes end or are killed, it starts again or gives the fan back, also when a temperature cannot be
+  read, and it can be turned on again.
 - A short wait for the fan controller at 100 °C no longer hands the fan back to the firmware for a moment.
-- After both of its background processes were killed, the fan is given back also when a temperature cannot be read at
-  that moment, when the next start fails, and when the plugin is removed. When the console refuses that at first, it is
-  tried again for a minute.
-- Unsaved curve changes can still be saved after an error turned Fan Control off, and after the full-screen editor was
-  closed while it was saving.
+- Unsaved curve changes can still be saved after an error turned Fan Control off or the full-screen editor was closed while
+  saving, and an editor that cannot be shown closes only its own window.
 
 **TDP**
-- One CPU core that is off no longer disables CPU Boost and EPP, and Extras notices when the firmware lowers the boost
-  limits.
-- Extras limits come back after Steam or another program changes the power mode, also when RyzenAdj cannot read them.
+- One CPU core that is off no longer disables CPU Boost and EPP.
+- Limits that the firmware, Steam or another program changed are set again until it works, also with **Allow up to 50 W**.
 - On the Go S saved limits are no longer lowered when the firmware allows less, or does not answer, for a while.
-- A RyzenAdj that hangs no longer keeps the limits and CPU settings from being given back when the plugin stops.
-- **Retry helper download** fetches RyzenAdj again also when its file disappeared while the plugin ran.
+- A RyzenAdj helper that hangs no longer keeps the limits and CPU settings from being given back when the plugin stops, and
+  **Retry helper download** fetches one whose file disappeared.
 - A change made just as a game's own profile is turned off no longer replaces that profile.
-- Where nothing can set the limits, **This game** and **Global** turn the game's own CPU settings on and off, and the
-  profile of the running game can be deleted.
-- Limits that the firmware lowered are set again until it works. After three failed tries, or a failed last try after
-  a charger change, they could stay lowered until the next change.
-- On a Go 2 whose firmware offers no limits and where RyzenAdj was never downloaded, the TDP module can be turned off.
+- Where nothing can set the limits, a game's CPU settings can be turned on and off, its profile can be deleted, and the TDP
+  module can be turned off if RyzenAdj was never downloaded.
 - With separate limits on the charger, the page shows the preset and limits of the power source in use.
-- Unsaved Custom limits stay marked as unsaved when a preset is refused, and changing **Separate boost limits** no
-  longer shows them as applied.
+- Unsaved Custom limits stay marked as unsaved after a refused preset or a change of **Separate boost limits**, and leaving
+  **Custom** without **Apply** shows the preset that still runs.
 - Controls that would do nothing while another TDP or CPU change is running are greyed out instead of ignoring the press.
-- A change that failed before anything was written shows only the reason; "previous target restored" is added only when
-  something was put back.
-- The page follows the running game also when the backend answered about it late or not at all.
-- Leaving **Custom** without **Apply** shows the preset that still runs again, instead of staying on Custom.
+- "Previous target restored" is shown only when something was put back.
+- The page follows the running game also when the backend answered about it late or not at all, and **Discard** in **Discard
+  unsaved changes?** no longer opens the charger limits of the next game.
 - **CPU Boost** or the energy preference that could not be read at the first start is read later and not changed until
   then, so that uninstalling gives back the system's own value.
-- When the game changes while **Discard unsaved changes?** is open, **Discard** no longer opens the charger limits of the
-  next game.
 
-**WiFi**
-- Band settings work with network names that are not ASCII and with more than 32 saved networks, and undoing a change
-  never drops a network that works.
-- When a network does not come back after a change was undone, the plugin tries again instead of calling it done, and
-  the Wi-Fi settings unlock by themselves once a network works.
+**Wi-Fi**
+- Band settings work with network names that are not ASCII and with more than 32 saved networks.
+- Undoing a change never drops a network that works, tries again when a network does not come back, and unlocks the
+  settings once one works.
 - The module turns on again also when the saved band policy does not apply any more.
 
-**Gyro**
-- It returns at once after a controller is detached and attached, and **System default** works without one.
-- It returns after the console was off, instead of reporting that the motion controls were changed outside Companion.
-- The controllers get their motion settings back before InputPlumber is asked about its own, so one that hangs while the
-  plugin stops no longer uses up their time.
+**Gyro & touchpad**
+- It returns at once after a controller is detached and attached or the console was off, and **System default** works
+  without a controller.
+- The controllers get their motion settings back also when InputPlumber hangs while the plugin stops.
 
 **Button mapping**
 - It returns within seconds after a controller is attached again.
 
-**RGB**
-- A controller with an unknown lighting profile no longer keeps RGB control off.
-- Stick lights that were dark when lighting control was turned on light up when you pick a color or turn them on.
+**Lighting**
+- A controller with an unknown lighting profile no longer keeps lighting control off.
+- Stick lights that were dark when lighting control was turned on light up when you pick a color or an effect, or turn
+  them on.
 
 **Vibration**
 - The settings are no longer sent to a sleeping controller every few seconds.
 - A change is no longer undone with "The change wasn't confirmed" when the controller had accepted it.
-- On a new installation one controller that answers is enough to change the settings; the other follows when it wakes.
-- The module can be turned off and on before a controller has answered for the first time.
+- On a new installation one controller that answers is enough to change the settings, and the module can be turned off
+  and on before any has answered.
 
 **Battery**
 - The protection can be turned off and reset also when the firmware reports two charging modes at once.
 
 **Display**
 - Changing to another screen no longer shows the HDR fix and brightness of the one before.
-- When the HDR fix cannot be switched, the page says why.
-- Turning the module off after the plugin restarted in Desktop Mode asks you to finish in Gaming Mode when the HDR fix
-  could not be undone, instead of saying it was.
+- When the HDR fix cannot be switched, the page says why, and turning the module off in Desktop Mode asks you to finish in
+  Gaming Mode when the fix could not be undone there.
 
 **Controller firmware**
-- RGB, vibration, button mapping and gyro now also wait for a firmware update that Steam or Discover starts while the
-  plugin runs, and a failed check or download says what went wrong.
-- Before the first check the status says **Not checked yet** instead of repeating the title, and its card in the desktop
-  app has its own icon instead of the one of Overview.
+- Lighting, vibration, button mapping and gyro now also wait for a firmware update that Steam or Discover starts while the
+  plugin runs.
+- A failed check or download says what went wrong, and before the first check the status says **Not checked yet**.
 
 **Device report**
-- It says when a module is off or the plugin's log could not be read.
+- It says when a module is off or the plugin's log could not be read, and where in the code an internal error happened.
 - It is saved to Desktop also when the system's record of that folder is damaged.
 
 **Desktop app**
-- An open window waits for the new version during an update instead of closing with unsaved changes.
-- Opening another page with an unsaved fan curve or Custom limits not applied first asks **Discard changes?**.
-- The full-screen fan curve editor asks about unsaved changes in its own window and says why a curve was not saved.
+- During an update an open window waits for the new version instead of closing with unsaved changes, and an app in the
+  tray restarts there.
+- Opening another page with an unsaved fan curve or Custom limits, also in the full-screen curve editor, first asks
+  **Discard changes?**.
 - An error message goes away with **Try again** or on another page.
 - **Global** chosen right after a CPU change made the game's profile turns that profile off; before, **This game** came
   back.
 - Overview no longer shows battery protection as off when its state is not known.
 - Custom limits not applied when their game closed can be discarded, instead of locking the whole TDP page.
-- After an update an app that waited in the tray restarts there instead of opening its window.
-- **Quit** in the tray menu, and the restart after an update, also work when the window has not been opened yet.
+- **Quit** in the tray menu also works when the window has not been opened yet.
 
 ## [2.5.0] - 2026-12-08
 
