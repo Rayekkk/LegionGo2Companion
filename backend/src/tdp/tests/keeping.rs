@@ -781,6 +781,7 @@ fn a_mode_someone_keeps_taking_is_taken_back_three_times() {
             tries
         };
         assert_eq!(tries(1).await, 3);
+        assert!(!held(&bench).await);
         // "custom" for over a minute: the next loss gets all three, also when some passes see "custom" in between
         bench.machine.put(&format!("{PROFILE}/profile"), "custom");
         bench.pass_after(61).await;
@@ -1366,6 +1367,78 @@ fn a_write_that_works_ends_the_wait_after_the_failed_ones() {
 /// Whether the panels may say that the limits run.
 async fn held(bench: &Bench) -> bool {
     bench.call("get_settings", json!([])).await["running"]["held"] == true
+}
+
+/// The same limits applied again after the plugin gave up run again.
+#[test]
+fn limits_applied_again_count_as_held() {
+    for by in ["a change", "a game"] {
+        run(async {
+            let same = json!({"game_profiles": {"7": values([16, 25, 30], "balanced")}});
+            let bench = Bench::new("83N0").saved_as(same).started().await;
+            bench.set("", [16, 25, 30], "balanced").await;
+            let taken = async || {
+                for _ in 0..12 {
+                    bench
+                        .machine
+                        .put(&format!("{PROFILE}/profile"), "performance");
+                    bench.wrote();
+                    bench.pass_after(5).await;
+                }
+            };
+            taken().await;
+            assert!(!held(&bench).await, "{by}");
+            match by {
+                "a change" => drop(bench.set("", [16, 25, 30], "balanced").await),
+                _ => {
+                    bench.play("7");
+                    bench.pass_after(5).await;
+                }
+            }
+            assert_eq!(bench.mode(), "custom", "{by}");
+            assert!(held(&bench).await, "{by}");
+            bench.pass_after(5).await;
+            assert!(held(&bench).await, "{by}");
+            taken().await; // the tries begin anew, and end again
+            assert!(!held(&bench).await, "{by}");
+            bench.unload().await;
+        });
+    }
+}
+
+/// Also limits that never ran: at the start, of a game, after a charger change.
+#[test]
+fn limits_the_firmware_refuses_from_the_start_are_not_held() {
+    for by in ["the start", "a game", "the charger"] {
+        run(async {
+            let silent = json!({"game_profiles": {"7": values([8, 15, 20], "silent")}});
+            let bench = Bench::new("83N0").saved_as(silent);
+            if by == "the start" {
+                bench.state().refused = vec!["ppt"];
+            }
+            let bench = bench.started().await;
+            bench.state().refused = vec!["ppt"];
+            match by {
+                "a game" => bench.play("7"),
+                "the charger" => {
+                    let sppt = format!("{WMI}/{}/current_value", PPT[1]);
+                    bench.machine.put(&sppt, "15");
+                    bench.charger(false);
+                }
+                _ => {}
+            }
+            for _ in 0..24 {
+                bench.pass_after(5).await;
+            }
+            assert!(!held(&bench).await, "{by}");
+            bench.state().refused.clear();
+            for _ in 0..13 {
+                bench.pass_after(5).await;
+            }
+            assert!(held(&bench).await, "{by}");
+            bench.unload().await;
+        });
+    }
 }
 
 /// How often the console went through a low profile.

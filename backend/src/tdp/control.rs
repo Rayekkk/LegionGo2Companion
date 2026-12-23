@@ -582,8 +582,12 @@ impl Control {
         if applied.success {
             let mut inner = self.inner();
             inner.record(source, Some(target), op.env.clock.now());
-            inner.drift.profile_lost = false;
-            (inner.drift.failures, inner.drift.retry_at) = (0, Duration::ZERO);
+            let drift = &mut inner.drift;
+            (drift.profile_lost, drift.gave_up) = (false, false);
+            (drift.failures, drift.retry_at) = (0, Duration::ZERO);
+            if drift.settled.take().is_some() {
+                drift.attempts = 0; // applied anew after the tries had ended
+            }
         }
         Ok(applied)
     }
@@ -907,10 +911,15 @@ impl Control {
         }
         let result = self.apply_and_keep(op, state, target, Some(reason));
         let reached = result.as_ref().is_ok_and(|applied| applied.success);
-        if let Some(transition) = &mut self.inner().transition {
+        // as near as the hardware goes is no refusal
+        let refused = !result.as_ref().is_ok_and(|applied| applied.unreached);
+        let mut inner = self.inner();
+        let inner = &mut *inner;
+        if let Some(transition) = &mut inner.transition {
             // still there: it did not work
             transition.failures += 1;
             transition.retry_at = op.env.clock.now() + retry_wait(transition.failures);
+            inner.drift.gave_up |= refused && transition.failures >= GENTLE_AFTER;
         }
         result.map(|_| reached)
     }
@@ -1078,10 +1087,11 @@ impl Control {
                 {
                     drift.attempts = 0;
                 }
+                drift.gave_up = false;
                 return Ok(());
             }
             if drift.attempts >= DRIFT_ATTEMPTS {
-                drift.profile_lost = false;
+                (drift.profile_lost, drift.gave_up) = (false, lost);
                 return Ok(());
             }
             drift.profile_lost = true;
