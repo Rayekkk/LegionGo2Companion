@@ -829,6 +829,22 @@ fn one_pad_that_answers_is_enough() {
     }
 }
 
+/// The pads are checked again and again: without a new value of theirs nothing is written to the disk.
+#[test]
+fn a_check_that_learns_nothing_saves_nothing() {
+    run(async {
+        let rig = Rig::go2();
+        rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+        assert_eq!(rig.settings_json()["baseline"]["rumble_intensity"], "low");
+        let file = rig.env.settings.join("vibration_settings.json");
+        std::fs::remove_file(&file).unwrap();
+        let (op, _stop) = rig.op(Kind::Work);
+        rig.module.worker().check_profile(&op).unwrap();
+        assert!(!file.exists());
+        rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+    });
+}
+
 /// An uninstall gives back what was read and writes nothing to the pad that never answered.
 #[test]
 fn a_pad_that_never_answered_is_not_written_by_an_uninstall() {

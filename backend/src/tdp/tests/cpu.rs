@@ -732,6 +732,35 @@ fn cpu_choices_follow_limits_the_firmware_refused_and_their_own_failure_is_told(
     });
 }
 
+#[test]
+fn a_choice_that_cannot_be_applied_says_why() {
+    for (boost, text) in [
+        (
+            Some("maybe"),
+            "CPU Boost state unavailable: unexpected CPU Boost value 'maybe'",
+        ),
+        (None, "CPU Boost is unsupported"),
+    ] {
+        run(async {
+            let mut settings = values([16, 25, 30], "balanced");
+            settings["cpu_boost_enabled"] = json!(false);
+            let saved = json!({"settings": settings, "baseline": {"pending": true}});
+            let bench = Bench::new("83N0").saved_as(saved);
+            for policy in 0..2 {
+                let path = format!("{POLICY}{policy}/boost");
+                match boost {
+                    Some(boost) => bench.root.write(&path, boost),
+                    None => std::fs::remove_file(bench.root.0.join(path)).unwrap(),
+                }
+            }
+            let bench = bench.started().await;
+            let state = bench.call("reapply", json!([])).await;
+            assert_eq!(state["cpu_power_errors"], json!([text]));
+            bench.unload().await;
+        });
+    }
+}
+
 /// What an uninstall gives back is the system's own value, also of a control that could not be read at first.
 #[test]
 fn a_cpu_control_that_could_not_be_read_at_first_is_read_before_it_is_written() {

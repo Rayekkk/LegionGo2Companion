@@ -682,6 +682,15 @@ fn a_target_the_hardware_never_reaches_is_accepted_after_three_tries() {
         bench.set("", [16, 27, 30], "custom").await;
         bench.state().ignored = vec!["ppt_pl2"];
         assert_eq!(tries("20", 8).await, 3);
+        // also one that is set while the tries for the last one go on
+        bench.state().ignored.clear();
+        bench.set("", [16, 25, 30], "custom").await;
+        bench.state().ignored = vec!["ppt_pl2"];
+        assert_eq!(tries("20", 2).await, 2);
+        bench.state().ignored.clear();
+        bench.set("", [16, 27, 30], "custom").await;
+        bench.state().ignored = vec!["ppt_pl2"];
+        assert_eq!(tries("20", 8).await, 3);
         bench.unload().await;
     });
 }
@@ -1103,6 +1112,19 @@ fn the_systems_own_values_are_saved_once_before_the_first_write() {
         bench.uninstall().await.unwrap();
         assert_eq!(bench.mode(), "low-power");
     });
+    // one that never read them: what the hardware has may be ours, so the defaults are given back
+    run(async {
+        let mut saved = values([16, 25, 30], "balanced");
+        saved["cpu_boost_enabled"] = json!(false);
+        let bench = Bench::new("83N0").saved_as(json!({"settings": saved, "baseline": {}}));
+        for policy in 0..2 {
+            bench.machine.put(&format!("{POLICY}{policy}/boost"), "0");
+        }
+        let bench = bench.started().await;
+        assert_eq!(bench.file()["baseline"], json!({}));
+        bench.uninstall().await.unwrap();
+        assert_eq!(bench.cpu().0, "1");
+    });
 }
 
 /// Without a boot id nobody knows whether the hardware still holds our own values.
@@ -1431,7 +1453,9 @@ fn limits_the_firmware_refuses_from_the_start_are_not_held() {
                 }
                 _ => {}
             }
-            for _ in 0..24 {
+            bench.pass_after(5).await;
+            assert!(held(&bench).await, "{by}: not given up after one try");
+            for _ in 0..23 {
                 bench.pass_after(5).await;
             }
             assert!(!held(&bench).await, "{by}");

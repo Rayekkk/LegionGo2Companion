@@ -712,6 +712,14 @@ fn why_the_fan_was_turned_off_is_still_known_after_a_restart() {
         let last = Test::saved_as(last.saved());
         last.start().await;
         assert_eq!(last.state().await["error"], "Unknown fan override.");
+
+        // a file that has the fan on has no reason why it is off
+        let on = Test::saved_as(json!({"enabled": true, "stopped": reason}));
+        on.start().await;
+        on.disable().await.unwrap();
+        let last = Test::saved_as(on.saved());
+        last.start().await;
+        assert_eq!(last.state().await["error"], "");
     });
 }
 
@@ -852,7 +860,22 @@ fn a_late_proof_ends_what_is_owed() {
 #[test]
 fn a_receipt_from_after_the_debt_ends_it() {
     run(async {
-        for (at, proves) in [(99.0, false), (101.0, true)] {
+        for (receipt, proves) in [
+            (
+                json!({"automatic": true, "outcome": "retry", "monotonic": 99.0}),
+                false,
+            ),
+            (
+                json!({"automatic": true, "outcome": "retry", "monotonic": 101.0}),
+                true,
+            ),
+            // the end of a session that could not release, and one that had not ended
+            (
+                json!({"automatic": false, "outcome": "fault", "monotonic": 101.0}),
+                false,
+            ),
+            (json!({"automatic": true, "monotonic": 101.0}), false),
+        ] {
             let test = Test::running().await;
             test.fake.world().seen = seen("foreign_owner", true, "Another app");
             test.kill();
@@ -862,11 +885,10 @@ fn a_receipt_from_after_the_debt_ends_it() {
             test.fake.world().gone = true;
             let on = test.call("fan_set_enabled", json!([true, true])).await;
             refused(on, "busy");
-            test.fake.world().last =
-                json!({"automatic": true, "outcome": "retry", "monotonic": at});
+            test.fake.world().last = receipt.clone();
             test.unload().await;
             let end = test.fan.uninstall(test.op(Kind::Cleanup)).await;
-            assert_eq!(end.is_ok(), proves, "{end:?}");
+            assert_eq!(end.is_ok(), proves, "{receipt} {end:?}");
         }
     });
 }
@@ -1147,6 +1169,9 @@ fn an_assignment_that_does_not_arrive_turns_the_fan_off() {
         assert_eq!(state["settings"]["assign_tdp_presets"], false);
         assert_eq!(test.saved()["enabled"], false);
         assert_eq!(test.did()[..2], ["configure true 1500", "close"]);
+        // the session proved its release: nobody looks at the fan again
+        test.wait(60.0).await;
+        assert!(test.did().is_empty());
     });
 }
 
@@ -1208,6 +1233,13 @@ fn a_closing_plugin_leaves_its_session_alone() {
         test.fan.closing();
         test.wait(5.0).await;
         assert_eq!(test.did(), ["withdraw"]);
+        test.unload().await;
+
+        // nor does it begin another release: the next start of the plugin does
+        let test = owing().await;
+        test.fan.closing();
+        test.wait(60.0).await;
+        assert!(test.did().is_empty());
         test.unload().await;
     });
 }

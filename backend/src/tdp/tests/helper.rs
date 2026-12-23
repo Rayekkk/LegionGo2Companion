@@ -299,6 +299,21 @@ fn a_helper_others_could_change_never_runs() {
     });
 }
 
+/// The short time of a stop is only for a stop: without one a slow RyzenAdj is not cut short.
+#[test]
+fn a_ryzenadj_without_a_stop_gets_its_whole_time() {
+    run(async {
+        let bench = Bench::new("83N0").with_helper().started().await;
+        let (_, elsewhere) = op(&bench.env, Name::Tdp, Kind::Work);
+        bench.state().hangs = Some(elsewhere);
+        let helper = &bench.tdp.passes.control.helper;
+        assert!(helper.info(&bench.op).is_ok());
+        assert_eq!(bench.state().hung, [(Duration::from_secs(3), false)]);
+        bench.state().hangs = None;
+        bench.unload().await;
+    });
+}
+
 #[test]
 fn a_processor_ryzenadj_does_not_know_hides_extras_but_a_timeout_does_not() {
     let text = "RyzenAdj does not support this console's processor.";

@@ -722,8 +722,14 @@ mod switching {
                 "off until the next start"
             );
 
-            // damaged as well, which shows only now: nothing the user had turned off comes back
-            for damaged in ["{\"modules\": {\"tdp\"", "{\"modules\": []}"] {
+            // damaged as well, which shows only now: nothing the user had turned off comes back. A good one without
+            // choices is that of a first install: none are made up.
+            let off = json!({"enabled": false, "error": LOST_CHOICES});
+            for (text, others) in [
+                ("{\"modules\": {\"tdp\"", off.clone()),
+                ("{\"modules\": []}", off),
+                ("{}", Value::Null),
+            ] {
                 let fakes = Fakes::new();
                 fakes.save_choices(json!({"tdp": {"enabled": false}}));
                 let file = fakes.root.0.join("settings/module_settings.json");
@@ -731,12 +737,11 @@ mod switching {
                 std::fs::set_permissions(&file, mode(0o000)).unwrap();
                 fakes.core.start().await;
                 std::fs::set_permissions(&file, mode(0o600)).unwrap();
-                std::fs::write(&file, damaged).unwrap();
+                std::fs::write(&file, text).unwrap();
                 fakes.switch("battery", true).await.unwrap();
                 assert_eq!(fakes.saved("battery"), json!({"enabled": true}));
                 for name in ["tdp", "fan", "wifi"] {
-                    let off = json!({"enabled": false, "error": LOST_CHOICES});
-                    assert_eq!(fakes.saved(name), off, "{name} {damaged}");
+                    assert_eq!(fakes.saved(name), others, "{name} {text}");
                 }
             }
         });

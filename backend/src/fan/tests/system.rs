@@ -24,7 +24,7 @@ use crate::fan::ec::{Ec, Ports, outcome_of};
 use crate::fan::guardian::{check_awake, confirm_change, stop_release};
 use crate::fan::hw::{
     Channel, Console, DevPort, Files, Host, Sensors, check_owners, ec_port_claims, fan_unowned,
-    foreign_writers, last_session, own_fan, remember_firmware, validated_firmware,
+    foreign_writers, last_session, own_fan, remember_firmware, unproven, validated_firmware,
 };
 use crate::fan::sleep::{Login, SleepGuard};
 
@@ -402,6 +402,36 @@ fn the_first_cause_of_a_fault_stays() {
     assert!(last_session(&bench.root()).is_empty());
     std::fs::write(bench.run("last.json"), "[]").unwrap();
     assert!(last_session(&bench.root()).is_empty());
+}
+
+/// The folder of a session can outlive it. Only the receipt of its own end says that the fan is back.
+#[test]
+fn a_session_owes_a_release_until_its_own_receipt() {
+    let bench = Bench::new();
+    let _held = own_fan(&bench.root()).unwrap();
+    let files = Files::create(&bench.root()).unwrap();
+    assert!(!unproven(&bench.root()), "it never had the fan");
+    files.mark("armed").unwrap();
+    assert!(unproven(&bench.root()));
+    let own = files.session.as_str();
+    for (receipt, owes) in [
+        (
+            json!({"session": own, "automatic": true, "outcome": "retry"}),
+            false,
+        ),
+        (
+            json!({"session": own, "automatic": false, "outcome": "fault"}),
+            true,
+        ),
+        (json!({"session": own, "automatic": true}), true),
+        (
+            json!({"session": "session-other", "automatic": true, "outcome": "retry"}),
+            true,
+        ),
+    ] {
+        std::fs::write(bench.run("last.json"), receipt.to_string()).unwrap();
+        assert_eq!(unproven(&bench.root()), owes, "{receipt}");
+    }
 }
 
 #[test]

@@ -329,6 +329,7 @@ mod the_watch {
             w.ops.cures.store(true, Ordering::SeqCst);
             w.until(300).await;
             assert_eq!(w.restarts(), [17]);
+            assert_eq!(w.checks(), [12, 17], "nothing is asked meanwhile");
             assert!(!w.logged("restart_did_not_recover_controller"));
             w.ops.fails.store(false, Ordering::SeqCst);
             w.until(3600).await;

@@ -1032,6 +1032,24 @@ fn the_backup_cools_beside_a_frozen_guardian() {
     assert_eq!(client.returncode(), Some(-9));
 }
 
+/// Only a lock that is held is worth another look: an override of somebody else ends the session at once.
+#[test]
+fn a_foreign_override_beside_a_frozen_guardian_is_a_fault() {
+    let bench = Bench::new();
+    let client = bench.running_at(&flat(1500, 2000));
+    bench
+        .send(pid(&client, "guardian_pid"), Signal::SIGSTOP)
+        .unwrap();
+    bench.poke_override(2400);
+    bench.heat(HARD_MAX_C as i64, 60);
+    let receipt = bench.released(6.0);
+    let text = "Fan ownership changed before independent hard maximum.";
+    assert_eq!(
+        (&receipt["outcome"], &receipt["reason"]),
+        (&json!("fault"), &json!(text))
+    );
+}
+
 #[test]
 fn a_fan_that_does_not_turn_is_given_back() {
     for tach in ["0", "800"] {

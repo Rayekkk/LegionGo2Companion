@@ -651,6 +651,30 @@ mod a_failed_change {
         });
     }
 
+    /// The hardware is back, but not on record as such: the panel says why the rest is still pending.
+    #[test]
+    fn whose_end_cannot_be_saved_is_told() {
+        run(async {
+            let rig = Rig::new();
+            let before = rig.hw();
+            rig.start().await;
+            rig.choose("left").await.unwrap();
+            rig.state().hw.pads[0].asleep = true;
+            rig.choose("system").await.unwrap();
+            rig.state().hw.pads[0].asleep = false;
+            let worker = rig.module.worker();
+            fault::fail_after_bytes(0, fault::ENOSPC);
+            let failed = worker.select(&rig.op(), Some("system"));
+            fault::clear();
+            let error = failed.unwrap_err();
+            assert_eq!(rig.hw(), before);
+            let status = rig.status().await;
+            assert_eq!(status["recovery_pending"], true);
+            assert_eq!(status["error"], error.message());
+            rig.unload().await;
+        });
+    }
+
     /// Faults count in the thread that writes, so this one calls the work itself.
     #[test]
     fn that_cannot_be_saved_touches_nothing() {

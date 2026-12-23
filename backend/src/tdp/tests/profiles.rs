@@ -186,6 +186,13 @@ fn a_charger_half_saved_on_battery_runs_on_the_charger() {
         assert_eq!(event["context"]["enabled"], true);
         let saved = &bench.file()["game_profiles"]["7"];
         assert_eq!(saved["ac_preset"], "performance");
+        // without a name the same values keep theirs, and others do not get it
+        for (spl, name) in [(20_000, "performance"), (25_000, "")] {
+            let args = json!(["7", spl, 32_000, 35_000, true, "", false]);
+            bench.call("set_game_ac_profile", args).await;
+            assert_eq!(bench.file()["game_profiles"]["7"]["ac_preset"], name);
+        }
+        bench.call("set_game_ac_profile", own(true)).await;
         // on battery the sliders set what runs, not the charger half
         bench.set("7", BALANCED, "balanced").await;
         assert_eq!(bench.firmware(), BALANCED);
