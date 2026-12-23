@@ -9,12 +9,11 @@ import {
   DropdownOption,
   PanelSection,
   PanelSectionRow,
-  ToggleField,
 } from "@decky/ui";
 import { FC, useCallback, useEffect, useRef, useState } from "react";
 import type { Result } from "@rayek/deckykit/frontend/result";
 import { mutationQueue, rpc } from "./shared";
-import { infoRow, notify as toast, statusPlaceholder } from "@rayek/deckykit/frontend/ui";
+import { infoRow, notify as toast, statusPlaceholder, Switch } from "@rayek/deckykit/frontend/ui";
 import { BUTTONS, enableNote, mappingEditable } from "../desktop/native/remap.mjs";
 
 interface ActionOption {
@@ -177,12 +176,12 @@ export const RemapPage: FC<{ visible?: boolean }> = ({ visible: tabShown = true 
     {!status.supported ? infoRow("Button mapping unavailable", status.reason || "A compatible controller was not detected.")
       : error && infoRow("Button mapping status not updated", error)}
     <PanelSectionRow>
-      <ToggleField
+      <Switch
         label="Enable button mapping"
         description={failure("enabled") ?? enableNote(status)}
         checked={status.enabled}
         disabled={blocked}
-        onChange={(enabled) => void enqueue(
+        onChange={(enabled) => enqueue(
           () => setRemapEnabled(enabled),
           enabled ? "Button mapping on." : "Button mapping off. The previous controller profile is back.",
           "enabled",

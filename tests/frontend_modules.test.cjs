@@ -50,6 +50,14 @@ run(async () => {
     assert.equal(off.props.description, 'Turns off when it has finished starting.');
     h.unmount();
   }
+  {
+    const h = harness('index.tsx', 'ModulesPage'), modules = { rgb: { enabled: true, ready: true } };
+    const lighting = () => find(h.render({ modules }), 'Lighting').props;
+    lighting().onChange(false); assert.equal(lighting().checked, false, 'as pressed until the answer'); await settle();
+    h.respond('modules_set_enabled', { ok: false, error: 'Refused.' }); await settle();
+    assert.deepEqual([lighting().checked, lighting().description], [true, 'Refused.'], 'a refused switch goes back');
+    h.unmount();
+  }
   // The rules both UIs share (src/index.tsx and the Desktop ModulePage.qml import the same module).
   const M = await import(require('node:url').pathToFileURL(require('node:path').join(__dirname, '../desktop/native/modules.mjs')).href);
   assert.equal(M.moduleChecked({ enabled: true, ready: false }), true);

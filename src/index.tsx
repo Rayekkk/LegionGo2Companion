@@ -9,7 +9,6 @@ import {
   PanelSectionRow,
   Spinner,
   staticClasses,
-  ToggleField,
 } from "@decky/ui";
 import { FC, ReactNode, useEffect, useRef, useState } from "react";
 import { DisplayPage } from "./display";
@@ -26,7 +25,7 @@ import { AboutPage, UpdateController, type UpdateChannel, type UpdateCheck, type
 import { FirmwarePanel } from "./firmware";
 import { errorText, rpc } from "./shared";
 import type { Result } from "@rayek/deckykit/frontend/result";
-import { confirmAction, infoRow, notify as toast, PageHeader, PageShell, SectionLink } from "@rayek/deckykit/frontend/ui";
+import { confirmAction, infoRow, notify as toast, PageHeader, PageShell, SectionLink, Switch } from "@rayek/deckykit/frontend/ui";
 import { BumperTabs } from "@rayek/deckykit/frontend/tabs";
 import { configureOverviewModules, currentOverview, displaySummary, EMPTY_MODULES, guardOverview, invalidateOverviewReads,
   moduleEnabled, type ModuleKey, type ModuleStates, type Overview, overviewDescription, overviewNote, pauseOverview,
@@ -157,9 +156,9 @@ const ModulesPage: FC<{ modules: ModuleStates; device: Device }> = ({ modules, d
   return <PanelSection>
     {infoRow("Choose your modules", MODULES_NOTE)}
     {(Object.keys(moduleLabels) as ModuleKey[]).filter(name => moduleShown(modules[name])).map(name => <PanelSectionRow key={name}>
-      <ToggleField label={moduleLabels[name]} checked={moduleChecked(modules[name])} disabled={busy !== null || moduleLocked(modules[name])}
+      <Switch label={moduleLabels[name]} checked={moduleChecked(modules[name])} disabled={busy !== null || moduleLocked(modules[name])}
         description={busy === name ? "Applying…" : (error?.key === name && error.text) || moduleNote(name, modules[name], device)}
-        onChange={enabled => void change(name, enabled)} />
+        onChange={enabled => change(name, enabled)} />
       {cleanupRetryShown(modules[name]) && <ButtonItem layout="below" disabled={busy !== null} onClick={() => void change(name, false)}>Retry {moduleLabels[name]} cleanup</ButtonItem>}
       {startRetryShown(modules[name]) &&
         <ButtonItem layout="below" disabled={busy !== null} onClick={() => void change(name, true)}>Retry {moduleLabels[name]} start</ButtonItem>}

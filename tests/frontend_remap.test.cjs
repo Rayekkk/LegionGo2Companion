@@ -15,7 +15,7 @@ run(async () => {
   }
   {
     const h = harness('remap.tsx', 'RemapPage'); h.render(); h.respond('remap_get_status', remap); await settle();
-    find(h.render(), 'Desktop button').props.onChange({ data: 'f3' }); await settle();
+    find(h.render(), 'Desktop button').props.onChange({ data: 'f3' }); h.render(); await settle();
     h.reject('remap_set_action'); await settle();
     assert.equal(h.calls.filter(c => c.name === 'remap_get_status').length, 2, 'a rejected remap write re-reads the status');
     h.respond('remap_get_status', remap); await settle();
@@ -27,7 +27,7 @@ run(async () => {
     const h = harness('remap.tsx', 'RemapPage'); h.render(); h.respond('remap_get_status', remap); await settle();
     const reads = () => h.calls.filter(c => c.name === 'remap_get_status').length;
     h.advance(10000); h.fire(); await settle(); assert.equal(reads(), 2, 'the poll tick starts a read');
-    find(h.render(), 'Desktop button').props.onChange({ data: 'f3' }); await settle();
+    find(h.render(), 'Desktop button').props.onChange({ data: 'f3' }); h.render(); await settle();
     h.reject('remap_set_action'); await settle();
     h.respond('remap_get_status', remap); await settle();
     assert.equal(reads(), 3, 'the stale poll read is followed by a fresh one');
@@ -40,19 +40,27 @@ run(async () => {
     // any change) shows the generic text and re-reads, as a rejected call does.
     const h = harness('remap.tsx', 'RemapPage'); h.render(); h.respond('remap_get_status', remap); await settle();
     const reads = () => h.calls.filter(c => c.name === 'remap_get_status').length;
-    find(h.render(), 'Desktop button').props.onChange({ data: 'f3' }); await settle();
+    find(h.render(), 'Desktop button').props.onChange({ data: 'f3' }); h.render(); await settle();
     h.respond('remap_set_action', { ok: false, error: 'D-Bus unavailable.', state: remap }); await settle();
     assert.equal(find(h.render(), 'Desktop button').props.description, 'D-Bus unavailable.');
     assert.equal(find(h.render(), 'Desktop button').props.selectedOption, 'f1', 'the refusal status replaces the choice');
     assert.equal(reads(), 1, 'a refusal with its status needs no re-read');
-    find(h.render(), 'Desktop button').props.onChange({ data: 'f3' }); await settle();
+    find(h.render(), 'Desktop button').props.onChange({ data: 'f3' }); h.render(); await settle();
     h.respond('remap_set_action', { ok: false, error: 'This module is disabled. Enable it in Manage modules.' }); await settle();
     assert.match(find(h.render(), 'Desktop button').props.description, /could not be confirmed/);
     assert.equal(reads(), 2, 'a refusal without status re-reads it');
     h.respond('remap_get_status', remap); await settle();
-    find(h.render(), 'Desktop button').props.onChange({ data: 'f3' }); await settle();
+    find(h.render(), 'Desktop button').props.onChange({ data: 'f3' }); h.render(); await settle();
     h.respond('remap_set_action', { ok: true, state: { ...remap, desktop_action: 'f3' } }); await settle();
     assert.equal(h.toasts.at(-1).body, 'Desktop button: F3.');
+    h.unmount();
+  }
+  {
+    const h = harness('remap.tsx', 'RemapPage'); h.render(); h.respond('remap_get_status', remap); await settle();
+    const enable = () => find(h.render(), 'Enable button mapping').props;
+    enable().onChange(false); assert.equal(enable().checked, false, 'as pressed until the answer'); await settle();
+    h.respond('remap_set_enabled', { ok: false, error: 'D-Bus unavailable.', state: remap }); await settle();
+    assert.deepEqual([enable().checked, enable().description], [true, 'D-Bus unavailable.'], 'a refused switch goes back');
     h.unmount();
   }
   const hidden = harness('remap.tsx', 'RemapPage'); hidden.render(); hidden.respond('remap_get_status', remap); await settle();

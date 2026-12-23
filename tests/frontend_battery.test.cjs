@@ -54,7 +54,7 @@ run(async()=>{
     assert.ok(toggle(h),'Console controls must be visible while controller battery sampling is pending.');
     const committed=base({managed:true,requested_enabled:true,enabled:true,current_mode:'Long_Life',baseline:'Fast'});
     h.methods.battery_set_enabled=()=>{h.setResponse(committed);return {ok:true,state:committed};};
-    toggle(h).props.onChange(true);await settle();h.render();
+    toggle(h).props.onChange(true);h.render();await settle();h.render();
     assert.equal(count(h,'battery_set_enabled'),1,'Console protection must not wait for unrelated controller sampling.');
     assert.equal(toggle(h).props.checked,true);
     h.tick();await settle();
@@ -100,14 +100,14 @@ run(async()=>{
   h=harness();await h.ready();
   h.methods.battery_set_enabled=enabled=>{assert.equal(enabled,true);return {
     ok:false,error:'Settings commit failed; previous settings restored.',state:base(),};};
-  toggle(h).props.onChange(true);await settle();h.render();
+  toggle(h).props.onChange(true);h.render();await settle();h.render();
   assert.equal(toggle(h).props.checked,false);assert.equal(toggle(h).props.disabled,false);
   assert.match(toggle(h).props.description,/Settings commit failed/,'the failure stays on the toggle');
   assert.deepEqual(h.toasts.map(t=>t.title),['Battery']);assert.match(h.toasts[0].body,/Settings commit failed/);
   // Retrying remains possible after a recoverable operation error.
   const committed=base({managed:true,enabled:true,requested_enabled:true,current_mode:'Long_Life',baseline:'Fast'});
   h.methods.battery_set_enabled=()=>({ok:true,state:committed});
-  toggle(h).props.onChange(true);await settle();h.render();
+  toggle(h).props.onChange(true);h.render();await settle();h.render();
   assert.equal(toggle(h).props.checked,true);assert.equal(h.toasts.at(-1).body,'Battery protection on.');
   assert.doesNotMatch(toggle(h).props.description,/commit failed/,'success clears the failure');
   h.details();assert.ok(button(h,'Restore previous charging mode'),'managed charging can be handed back from Details');
@@ -117,7 +117,7 @@ run(async()=>{
   // a read that the backend refuses still shows its status and its error.
   h=harness();await h.ready();
   h.methods.battery_set_enabled=()=>({ok:false,error:'This module is disabled. Enable it in Manage modules.'});
-  toggle(h).props.onChange(true);await settle();h.render();
+  toggle(h).props.onChange(true);h.render();await settle();h.render();
   assert.equal(h.toasts.at(-1).body,'The change could not be confirmed. Check the battery state before trying again.');
   h.unmount();h=harness();
   h.methods.battery_get_status=()=>({ok:false,error:'Battery status could not be read.',
@@ -170,7 +170,7 @@ run(async()=>{
   h=harness();await h.ready();const oldRead=deferred(),mutation=deferred();
   h.methods.battery_get_status=()=>oldRead.promise;h.tick();await settle();
   h.methods.battery_set_enabled=()=>mutation.promise;
-  toggle(h).props.onChange(true);toggle(h).props.onChange(false);await settle();
+  toggle(h).props.onChange(true);toggle(h).props.onChange(false);h.render();await settle();
   assert.equal(count(h,'battery_set_enabled'),0,'Earlier read must finish before writing');
   oldRead.resolve(base());await settle();assert.equal(count(h,'battery_set_enabled'),1);
   mutation.resolve({ok:true,state:committed});await settle();h.render();

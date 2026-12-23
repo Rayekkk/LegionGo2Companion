@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 import { useQuickAccessVisible } from "@decky/api";
-import { ButtonItem, PanelSection, PanelSectionRow, ToggleField, Focusable, GamepadButton,
+import { ButtonItem, PanelSection, PanelSectionRow, Focusable, GamepadButton,
   DropdownItem, Dropdown, DialogBody, DialogLabel, DialogFooter, DialogButton, Spinner } from "@decky/ui";
 import { FC, useEffect, useRef, useState } from "react";
 import { CurveAxes, CurveDialog, CurveGraph as Graph, curveLayout, type CurveLayout, type CurveSize, type Point } from "@rayek/deckykit/frontend/curve";
 import { errorText, rpc } from "./shared";
-import { colors, infoRow, notify as toast, openWindow } from "@rayek/deckykit/frontend/ui";
+import { colors, infoRow, notify as toast, openWindow, Switch } from "@rayek/deckykit/frontend/ui";
 import { canTakeOver, curveName as title, editPoint, fanStatus, nudgeSpeed, pointText, saveLabel, speedText,
   TAKE_OVER_NOTE, assignmentNote, curveFirst, openingScope } from "../desktop/native/fan.mjs";
 import { FAN_BETA_TEXT } from "../desktop/native/modules.mjs";
@@ -302,9 +302,9 @@ export const FanPage: FC<{viewVisible?: boolean; isViewVisible?: () => boolean; 
     notify(`${title(name)} loaded. Save to use it.`);
   };
   const displayedStep = speedEditStep(rpmStep,status);
-  const switchUnit = (percent: boolean) => void mutate(() => saveUnit(percent ? "percent" : "rpm", status.settings.revision), "unit");
-  const switchAssignments = (enabled: boolean) => void mutate(() => saveAssignments(enabled, status.settings.revision), "assign");
-  const toggle = (enabled: boolean, takeOver = false) => void mutate(() => setEnabled(enabled, takeOver), "enabled");
+  const switchUnit = (percent: boolean) => mutate(() => saveUnit(percent ? "percent" : "rpm", status.settings.revision), "unit");
+  const switchAssignments = (enabled: boolean) => mutate(() => saveAssignments(enabled, status.settings.revision), "assign");
+  const toggle = (enabled: boolean, takeOver = false) => mutate(() => setEnabled(enabled, takeOver), "enabled");
   const openFull = () => {
     if (busyRef.current || fullscreen) return;
     drafts.current[scope]=draftNow(draft);
@@ -360,12 +360,12 @@ export const FanPage: FC<{viewVisible?: boolean; isViewVisible?: () => boolean; 
         <div style={{fontSize:13,color:colors.muted,marginTop:4}}>{fanState.headline}</div>
       </div>
       {status.beta && infoRow("Beta", FAN_BETA_TEXT)}
-      <PanelSectionRow><ToggleField label="Enable fan control" checked={status.settings.enabled}
+      <PanelSectionRow><Switch label="Enable fan control" checked={status.settings.enabled}
         disabled={busy || !status.settings.enabled && (!status.supported || !!status.ownership?.blocked || dirty || !!status.needs_curve_review)}
         description={enableDescription}
         onChange={enabled=>toggle(enabled)} /></PanelSectionRow>
       {canTakeOver(status) && <PanelSectionRow><ButtonItem layout="below" disabled={busy || dirty || !!status.needs_curve_review}
-        description={TAKE_OVER_NOTE} onClick={()=>toggle(true,true)}>Take over fan control</ButtonItem></PanelSectionRow>}
+        description={TAKE_OVER_NOTE} onClick={()=>void toggle(true,true)}>Take over fan control</ButtonItem></PanelSectionRow>}
     </PanelSection>
     <PanelSection title={dirty ? "Curve · unsaved" : undefined}>
       {assignmentMode && <PanelSectionRow><DropdownItem label="Curve" selectedOption={scope} disabled={busy}
@@ -384,10 +384,10 @@ export const FanPage: FC<{viewVisible?: boolean; isViewVisible?: () => boolean; 
         onClick={useGlobal}>Use global curve for {title(scope)}</ButtonItem></PanelSectionRow>}
     </PanelSection>
     <PanelSection title="Settings">
-      <PanelSectionRow><ToggleField label="Assign curves to TDP presets" checked={assignmentMode} disabled={busy || dirty || !!status.needs_curve_review}
+      <PanelSectionRow><Switch label="Assign curves to TDP presets" checked={assignmentMode} disabled={busy || dirty || !!status.needs_curve_review}
         description={failure("assign") ?? <span data-fan-assignment-note="true">{assignmentNote(dirty, status.needs_curve_review)}</span>} onChange={switchAssignments} /></PanelSectionRow>
       {/* The page's last row is never disabled; mutate() ignores it while another change runs. */}
-      <PanelSectionRow><ToggleField label="Show fan speed as percentage" checked={unit === "percent"}
+      <PanelSectionRow><Switch label="Show fan speed as percentage" checked={unit === "percent"}
         description={failure("unit") ?? "RPM or percent in every fan view."} onChange={switchUnit} /></PanelSectionRow>
     </PanelSection>
   </div>;

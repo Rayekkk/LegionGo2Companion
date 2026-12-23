@@ -341,7 +341,7 @@ run(async () => {
     assert.equal(scopeMenu(h.render()).props.selectedOption, 'game'); assert.equal(cpu(h.render()).props.appId, '111');
     // And off again: until the console has done it, the game does not use Global.
     h.defer('set_game_profile_active', 1); chooseScope(h, 'global'); await settle();
-    assert.equal(scopeMenu(h.render()).props.selectedOption, 'game');
+    assert.equal(cpu(h.render()).props.appId, '111');
     const turnedOff = h.pending('set_game_profile_active');
     assert.equal(JSON.stringify(h.calls.filter(c => c.name === 'set_game_profile_active').at(-1).args), '["111",false]');
     h.resolve(turnedOff, {}); await settle();
@@ -748,9 +748,36 @@ run(async () => {
     pickPreset(h, 'max'); await settle();
     assert.equal(h.toasts.at(-1).body, refused.error);
     assert.equal(presetButton(h.render(), 'custom').props.children, '> Custom');
-    field(h.render(), 'Enable TDP control').props.onChange(false); await settle();
+    field(h.render(), 'Enable TDP control').props.onChange(false); h.render(); await settle();
     assert.equal(h.toasts.at(-1).body, refused.error);
     assert.equal(field(h.render(), 'Enable TDP control').props.checked, true); h.unmount();
+  });
+  await test('a refused or cancelled switch goes back', async () => {
+    const no = { ok: false, error: 'disk full' };
+    for (const [name, call] of [['Enable TDP control', 'set_plugin_enabled'], ['Separate boost limits', 'set_advanced_tdp_control'],
+      ['Allow up to 50 W', 'set_extras_unlocked'], ['Separate battery presets', 'set_separate_battery_presets']]) {
+      const h = mount({ responses: { [call]: no } }); await ready(h);
+      const toggle = () => field(h.render(), name).props, was = toggle().checked;
+      const press = () => { toggle().onChange(!was); assert.equal(toggle().checked, !was, 'as pressed until the answer'); };
+      press(); h.modals.at(-1)?.props.onOK(); await settle();
+      assert.deepEqual([toggle().checked, toggle().description], [was, 'disk full'], name);
+      if (h.modals.length) {
+        press(); h.modals.at(-1).props.onCancel(); await settle();
+        assert.equal(toggle().checked, was, `${name} cancelled`); assert.equal(count(h, call), 1);
+      }
+      h.unmount();
+    }
+  });
+  await test('a refused or cancelled choice leaves the lists of the page', async () => {
+    const h = mount({ game: 222, responses: { set_game_profile_active: { ok: false, error: 'disk full' } } }); await ready(h);
+    const source = () => field(h.render(), 'Edit settings for').props;
+    chooseScope(h, 'global'); await settle();
+    assert.equal(scopeMenu(h.render()).props.selectedOption, 'game_ac', 'refused'); await settle();
+    field(h.render(), 'Sustained power · 22 W').props.onChange(14); h.render();
+    chooseScope(h, 'global'); h.modals.at(-1).props.onCancel(); await settle();
+    assert.equal(scopeMenu(h.render()).props.selectedOption, 'game_ac', 'cancelled');
+    source().onChange({ data: 'charger' }); h.modals.at(-1).props.onCancel(); await settle();
+    assert.equal(source().selectedOption, 'battery'); h.unmount();
   });
   await test('the panel names what runs now from get_settings.running, and falls back without it', async () => {
     const saved = { enabled: true, spl: 16000, sppt: 25000, fppt: 30000, active_preset: 'balanced' };

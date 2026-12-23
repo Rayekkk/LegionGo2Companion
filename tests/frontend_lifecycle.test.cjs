@@ -376,7 +376,7 @@ run(async()=>{
  refusedRead.render();await settle();tree=refusedRead.render();
  assert.equal(find(tree,'CPU Boost').props.description,'EPP read failed');
  assert.equal(find(tree,'CPU Boost').props.checked,true,'A refused read still shows the hardware it read.');
- find(tree,'CPU Boost').props.onChange(false);await settle();tree=refusedRead.render();
+ find(tree,'CPU Boost').props.onChange(false);refusedRead.render();await settle();tree=refusedRead.render();
  assert.equal(find(tree,'CPU Boost').props.description,'foreground game changed');
  assert.equal(find(tree,'CPU Boost').props.checked,true);
  assert.equal(count(refusedRead,'get_cpu_power_controls'),1,'A refusal with its status needs no reread.');
@@ -384,7 +384,7 @@ run(async()=>{
  const guarded=mount('tdp.tsx','CpuPowerControlsSection',{
    get_cpu_power_controls:cpuState(),set_cpu_boost:{ok:false,error:'TDP is turned off.'},
  },{appId:'111',acProfile:false,expectedAppId:'111'});
- guarded.render();await settle();find(guarded.render(),'CPU Boost').props.onChange(false);await settle();
+ guarded.render();await settle();find(guarded.render(),'CPU Boost').props.onChange(false);guarded.render();await settle();
  assert.equal(count(guarded,'get_cpu_power_controls'),2,'A refusal without a status rereads the controls.');
  assert.equal(find(guarded.render(),'CPU Boost').props.checked,true);guarded.unmount();
  // Scope controls cannot delete or change a profile underneath a pending CPU
@@ -406,9 +406,9 @@ run(async()=>{
  const beforeBlocked=page.calls.length;
  await scopeMenu(tree).props.onChange({data:'global'});
  find(tree,'Edit settings for').props.onChange({data:'charger'});
- await find(tree,'Enable TDP control').props.onChange(false);
+ find(tree,'Enable TDP control').props.onChange(false);page.render();await settle();
  assert.equal(page.calls.length,beforeBlocked,'Handlers guard pending saves even before a disabled button repaints.');
- assert.equal(find(page.render(),'Edit settings for').props.selectedOption,'battery');
+ assert.equal(findComponent(page.render(),'CpuPowerControlsSection').props.acProfile,false);
  reportBusy(secondOwner,false);tree=page.render();
  assert.equal(scopeMenu(tree).props.disabled,false);
  await scopeMenu(tree).props.onChange({data:'global'});await settle();

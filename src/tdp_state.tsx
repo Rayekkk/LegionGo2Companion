@@ -123,6 +123,9 @@ export const useTdpState = (tabShown: boolean) => {
   const [failure, setFailure] = useState<{ control: string; text: string } | null>(null);
   const [details, setDetails] = useState(false);
   const [cpuNote, setCpuNote] = useState("");
+  // Steam's dropdown shows what was picked, also when that was refused or cancelled: a new key draws it as it is.
+  const [scopeRedraw, setScopeRedraw] = useState(0);
+  const redrawScope = () => setScopeRedraw(count => count + 1);
 
   const visible = useQuickAccessVisible();
   const info = useTdpInfo({ visible: tabShown && ready && enabled });
@@ -550,7 +553,7 @@ export const useTdpState = (tabShown: boolean) => {
     profileError, setProfileError, setProfileAttempt, loading, cpuBusy, setDirty, dirty, dirtyRef, draftBaseRef,
     setFailure, details, setDetails, cpuNote, setCpuNote, info, cpuBusyOwnersRef, onCpuBusyChange, beginOperation,
     operationCurrent, finishOperation, readCaps, adoptCaps, caps, active, setActive, clearDraft, done,
-    showError, failureFor, showGameProfile, adoptGlobalSettings, capsNow };
+    showError, failureFor, showGameProfile, adoptGlobalSettings, capsNow, scopeRedraw, redrawScope };
 };
 export type TdpState = ReturnType<typeof useTdpState>;
 

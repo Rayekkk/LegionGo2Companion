@@ -10,13 +10,12 @@ import {
   PanelSection,
   PanelSectionRow,
   SliderField,
-  ToggleField,
 } from "@decky/ui";
 import { FC, useCallback, useEffect, useRef, useState } from "react";
 import type { Result } from "@rayek/deckykit/frontend/result";
 import { mutationQueue, rpc } from "./shared";
 import { SLIDER_TRACK } from "@rayek/deckykit/frontend/steamInternals";
-import { infoRow, notify as toast, statusPlaceholder } from "@rayek/deckykit/frontend/ui";
+import { infoRow, notify as toast, statusPlaceholder, Switch } from "@rayek/deckykit/frontend/ui";
 import { controlNote, effectsEditable, POWER_LED_BETA_TEXT, powerChecked as powerShown, powerNote, RESTORE_NOTE, ringsNote, SPEEDS, speedStep,
   usesColor as colorEffect, usesSpeed as speedEffect } from "../desktop/native/rgb.mjs";
 
@@ -327,22 +326,22 @@ export const RgbPage: FC<{ visible?: boolean; powerLight?: boolean }> = ({ visib
         {status.recovery_required ? infoRow("Lighting is restoring its last state", "Controls unlock when it finishes.")
           : error && infoRow("Lighting status not updated", error)}
         <PanelSectionRow>
-          <ToggleField
+          <Switch
             label="Enable lighting control"
             description={failure("enabled") ?? controlNote(status)}
             checked={settings.control_enabled}
             disabled={blocked || rgb?.supported !== true}
-            onChange={(value) => void enqueue(() => setControlEnabled(value), "enabled")}
+            onChange={(value) => enqueue(() => setControlEnabled(value), "enabled")}
           />
         </PanelSectionRow>
         {settings.control_enabled && (
           <PanelSectionRow>
-            <ToggleField
+            <Switch
               label="Stick lights"
               description={failure("rings") ?? (ringsNote(status) || undefined)}
               checked={settings.rings_enabled}
               disabled={blocked}
-              onChange={(value) => void enqueue(() => setRingsEnabled(value), "rings")}
+              onChange={(value) => enqueue(() => setRingsEnabled(value), "rings")}
             />
           </PanelSectionRow>
         )}
@@ -433,12 +432,12 @@ export const RgbPage: FC<{ visible?: boolean; powerLight?: boolean }> = ({ visib
 
       <PanelSection title={powerLight ? "Power button" : undefined}>
         {powerLight && <PanelSectionRow>
-          <ToggleField
+          <Switch
             label="Power button light"
             description={failure("power") ?? powerNote(status)}
             checked={powerChecked}
             disabled={blocked || power?.supported !== true}
-            onChange={(value) => void enqueue(() => setPowerLed(value), "power")}
+            onChange={(value) => enqueue(() => setPowerLed(value), "power")}
           />
         </PanelSectionRow>}
         {powerLight && power?.beta && infoRow("Beta", POWER_LED_BETA_TEXT)}

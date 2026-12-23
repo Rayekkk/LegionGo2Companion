@@ -61,22 +61,26 @@ const text = node => node == null || node === false ? '' : typeof node !== 'obje
 //   modules: {'./x': value} or (name) => value for stubbed relative imports
 //   clock: initial Date.now()/performance.now() value (fake clock), visible: QAM visibility
 function mount(file, options = {}) {
-  const slots = [], effects = new Map(), pendingEffects = [], timers = new Map(), calls = [], deferCounts = new Map();
-  let cursor = 0, nextTimer = 0, writes = 0, changed = false, visible = options.visible !== false;
+  let slots = [];
+  const effects = new Map(), pendingEffects = [], timers = new Map(), calls = [], deferCounts = new Map();
+  const toggles = new Map(), parts = new Map(), drawn = new Set(), page = slots;
+  let cursor = 0, frame = '', nextTimer = 0, writes = 0, changed = false, visible = options.visible !== false;
   const clock = { now: options.clock ?? 0 };
   const same = (a, b) => a && b && a.length === b.length && a.every((value, i) => Object.is(value, b[i]));
   const hooks = {
+    createContext: value => ({ Provider: 'Provider', value }), useContext: context => context.value,
     useState(initial) {
-      const i = cursor++;
-      if (!(i in slots)) slots[i] = typeof initial === 'function' ? initial() : initial;
-      return [slots[i], value => { writes++; const next = typeof value === 'function' ? value(slots[i]) : value;
-        if (!Object.is(next, slots[i])) changed = true; slots[i] = next; }];
+      const i = cursor++, own = slots;
+      if (!(i in own)) own[i] = typeof initial === 'function' ? initial() : initial;
+      // `writes` and `changed` are about the page, not about what such a part keeps for itself.
+      return [own[i], value => { const next = typeof value === 'function' ? value(own[i]) : value;
+        if (own === page) { writes++; if (!Object.is(next, own[i])) changed = true; } own[i] = next; }];
     },
     useRef(value) { const i = cursor++; if (!(i in slots)) slots[i] = { current: value }; return slots[i]; },
     useCallback(fn, deps) { const i = cursor++; if (!slots[i] || !same(slots[i].deps, deps)) slots[i] = { fn, deps }; return slots[i].fn; },
     useMemo(fn, deps) { const i = cursor++; if (!slots[i] || !same(slots[i].deps, deps)) slots[i] = { value: fn(), deps }; return slots[i].value; },
     useEffect(fn, deps) {
-      const i = cursor++, previous = effects.get(i);
+      const i = `${frame}${cursor++}`, previous = effects.get(i);
       if (!previous || !same(previous.deps, deps)) pendingEffects.push(() => {
         previous?.cleanup?.(); effects.set(i, { deps, cleanup: fn() }); });
     },
@@ -107,7 +111,32 @@ function mount(file, options = {}) {
     callable: name => (...args) => Promise.resolve(answers(name)(...args)).then(d2) };
   const ui = new Proxy({ ...options.ui }, { get: (target, key) => key in target ? target[key] : key });
   // ActionButton (@rayek/deckykit/frontend/ui) has no hooks: drawn in place, it is the ButtonItem the pages used to inline.
-  const element = (type, props) => typeof type === 'function' && type.name === 'ActionButton' ? type(props) : { type, props };
+  // Switch and Select (same file) are drawn in place too, with hooks of their own.
+  const drawPart = (type, props) => {
+    const outer = [slots, cursor, frame];
+    drawn.add(props.label);
+    if (!parts.has(props.label)) parts.set(props.label, []);
+    [slots, cursor, frame] = [parts.get(props.label), 0, `${props.label}:`];
+    try { return type(props); } finally { [slots, cursor, frame] = outer; }
+  };
+  // Steam's ToggleField and DropdownItem show by themselves what was picked and follow `checked` or `selectedOption` only
+  // when that changes, until they leave the page or get a new key.
+  const moving = { ToggleField: ['checked', on => on], DropdownItem: ['selectedOption', option => option.data] };
+  const move = (type, props, key) => {
+    const [value, picked] = moving[type], id = `${key ?? ''}/${props.label}`;
+    const t = toggles.get(id) ?? { given: props[value], shown: props[value] };
+    if (t.given !== props[value]) t.given = t.shown = props[value];
+    toggles.set(id, t); drawn.add(id);
+    return { ...props, [value]: t.shown, onChange: choice => { t.shown = picked(choice); return props.onChange?.(choice); } };
+  };
+  const dropGone = () => {
+    for (const kept of [toggles, parts]) for (const id of kept.keys()) if (!drawn.has(id)) kept.delete(id);
+    drawn.clear();
+  };
+  const element = (type, props, key) => typeof type === 'function' && type.name === 'ActionButton' ? type(props)
+    : typeof type === 'function' && ['Switch', 'Select'].includes(type.name) ? drawPart(type, props)
+    : { type, props: type in moving ? move(type, props, key) : props, ...(key === undefined ? {} : { key }) };
+  const forget = () => { page.length = 0; pendingEffects.length = 0; toggles.clear(); parts.clear(); };
   const jsx = { jsx: element, jsxs: element, Fragment: 'Fragment' };
   const timer = (kind, fn, delay) => { const id = ++nextTimer; timers.set(id, { kind, fn, delay }); return id; };
   class FakeDate extends Date { static now() { return clock.now; } }
@@ -147,13 +176,13 @@ function mount(file, options = {}) {
     get writes() { return writes; }, get changed() { return changed; }, set changed(value) { changed = value; },
     render(nextProps = props, fn = exports[options.component]) {
       props = nextProps; cursor = 0; const tree = fn(props);
-      options.onRender?.(tree); pendingEffects.splice(0).forEach(run => run()); return tree;
+      options.onRender?.(tree); dropGone(); pendingEffects.splice(0).forEach(run => run()); return tree;
     },
     setVisible(value) { visible = value; return h.render(); },
     hide() { return h.setVisible(false); }, show() { return h.setVisible(true); },
     unmount() { for (const effect of effects.values()) effect.cleanup?.(); effects.clear(); },
-    reset() { h.unmount(); slots.length = 0; pendingEffects.length = 0; },
-    remount(nextProps) { slots.length = 0; pendingEffects.length = 0; return h.render(nextProps); },
+    reset() { h.unmount(); forget(); },
+    remount(nextProps) { forget(); return h.render(nextProps); },
     count: name => calls.filter(c => c.name === name).length,
     defer(name, count = 1) { deferCounts.set(name, count); },
     pending,

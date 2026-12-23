@@ -99,7 +99,7 @@ run(async () => {
   source.respond('controller_get_status', { ...status, gyro_source: 'combined' }); await settle();
   assert.equal(source.count('controller_set_gyro_source'), 1, 'the write starts once the earlier read has finished');
   assert.equal(source.calls.find(call => call.name === 'controller_set_gyro_source').args[0], 'left');
-  assert.equal(find(source.render(), node => node.type === 'DropdownItem').props.selectedOption, 'system', 'stale read ignored');
+  assert.equal(find(source.render(), node => node.type === 'DropdownItem').props.selectedOption, 'left', 'stale read ignored');
   source.respond('controller_set_gyro_source', { ...status, controlled: true, gyro_source: 'left', applied_source: 'left' });
   await settle(); assert.equal(find(source.render(), node => node.type === 'DropdownItem').props.selectedOption, 'left');
   assert.equal(source.count('controller_start_diagnostics'), 0, 'saving does not start diagnostics');
@@ -151,7 +151,16 @@ run(async () => {
   sleep.respond('controller_set_sleep_time', { ...status, sleep: { available: true, minutes: 30, error: '' } }); await settle();
   assert.equal(sleepRow(sleep).props.selectedOption, 30);
   assert.equal(sleepRow(sleep).props.rgOptions[0].label, 'Never', 'after a choice the default is gone');
+  sleepRow(sleep).props.onChange({ data: 5 }); await settle();
+  sleep.respond('controller_set_sleep_time', { ...status, sleep: { available: true, minutes: 30, error: 'No answer.' } }); await settle();
+  assert.equal(sleepRow(sleep).props.selectedOption, 30, 'a refused time leaves the list');
   sleep.unmount();
+  const refused = harness(); await ready(refused);
+  const gyro = () => find(refused.render(), node => node.type === 'DropdownItem' && node.props.label === 'Gyro source').props;
+  gyro().onChange({ data: 'left' }); await settle();
+  refused.respond('controller_set_gyro_source', { ok: false, error: 'No answer.' }); await settle();
+  assert.deepEqual([gyro().selectedOption, gyro().description], ['system', 'No answer.'], 'a refused source leaves the list');
+  refused.unmount();
   // The rules both UIs share (src/controller.tsx and the Desktop ModulePage.qml import the same module).
   const G = await import(require('node:url').pathToFileURL(require('node:path').join(__dirname, '../desktop/native/controller.mjs')).href);
   assert.match(G.sourceNote({ gyro_source: 'left', applied_source: 'left', controlled: false }), /Not confirmed yet…$/,

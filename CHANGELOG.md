@@ -71,6 +71,9 @@ All notable changes to Legion Go 2 Companion, newest first.
   without having started.
 - A damaged settings file or a full disk stops only the module it belongs to, and turning the plugin off no longer waits
   for a running Wi-Fi change.
+- A switch whose change failed or was cancelled goes back to where it was; it used to stay where it was pressed until
+  the page was opened again. So do the lists **Settings for** a game and **Edit settings for** on the TDP page, **Gyro
+  source** and the controllers' sleep time.
 
 **Fan Control**
 - An external AMD graphics card no longer turns it off.

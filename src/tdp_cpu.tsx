@@ -5,8 +5,9 @@
 // TDP page: CPU Boost and energy preference.
 
 import { useQuickAccessVisible } from "@decky/api";
-import { ButtonItem, PanelSection, PanelSectionRow, SliderField, Spinner, ToggleField } from "@decky/ui";
+import { ButtonItem, PanelSection, PanelSectionRow, SliderField, Spinner } from "@decky/ui";
 import { FC, useCallback, useEffect, useRef, useState } from "react";
+import { Switch } from "@rayek/deckykit/frontend/ui";
 import { errorText } from "./shared";
 import {
   boostNote, boostUsable, editorControls, EPP_NAMED_VALUES, EPP_PREFERENCE, eppLabel, eppNote, eppPercent, eppTitle,
@@ -269,11 +270,11 @@ export const CpuPowerControlsSection: FC<CpuPowerControlsSectionProps> = ({
     }
   };
 
-  const changeBoost = (enabled: boolean) => {
+  const changeBoost = async (enabled: boolean) => {
     const boost = controlsRef.current && editorControls(controlsRef.current).cpu_boost;
     if (!visibleRef.current || !boost?.available || boost.enabled == null ||
         actionRef.current || eppPendingRef.current || enabled === boost.enabled) return;
-    void runAction("boost", () => setCpuBoost(enabled, appId, acProfile, expectedAppId));
+    await runAction("boost", () => setCpuBoost(enabled, appId, acProfile, expectedAppId));
   };
 
   const changeEpp = (value: string) => {
@@ -345,7 +346,7 @@ export const CpuPowerControlsSection: FC<CpuPowerControlsSectionProps> = ({
   return (
     <PanelSection title="CPU">
       <PanelSectionRow>
-        <ToggleField
+        <Switch
           label="CPU Boost"
           description={errorFor("boost") || (
             boostUsable(boost) && changing === "boost" ? "Applying…" : boostNote(boost))}

@@ -89,6 +89,8 @@ export const ControllerPage: FC<{ visible: boolean; firmware?: boolean }> = ({ v
   const [stopping, setStopping] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // Steam's dropdown shows what was picked, also when that was refused: a new key draws it as it is.
+  const [redraw, setRedraw] = useState(0);
   const [testError, setTestError] = useState("");
   const [details, setDetails] = useState(false);
   const mounted = useRef(false);
@@ -247,7 +249,7 @@ export const ControllerPage: FC<{ visible: boolean; firmware?: boolean }> = ({ v
     statusRevision.current += 1;
     setBusy(true);
     setError("");
-    const fail = (text: string) => { setError(text); notify(text); };
+    const fail = (text: string) => { setError(text); setRedraw(count => count + 1); notify(text); };
     const run = async () => {
       try {
         await previousRead?.catch(() => undefined);
@@ -288,6 +290,7 @@ export const ControllerPage: FC<{ visible: boolean; firmware?: boolean }> = ({ v
         : !status.available && infoRow("Gyro not available", status.reason || "The controller was not detected.")}
       <PanelSectionRow>
         <DropdownItem
+          key={redraw}
           label="Gyro source"
           description={busy ? "Applying…" : (error || status.error) ? (error || status.error)
             : sourceNote(status)}
@@ -335,6 +338,7 @@ export const ControllerPage: FC<{ visible: boolean; firmware?: boolean }> = ({ v
     {sleepShown(status) && <PanelSection title={SLEEP_TITLE}>
       <PanelSectionRow>
         <DropdownItem
+          key={redraw}
           label={SLEEP_LABEL}
           description={busy ? "Applying…" : sleepNote(status)}
           strDefaultLabel={SLEEP_DEFAULT}

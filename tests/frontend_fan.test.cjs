@@ -9,7 +9,7 @@ const initial={supported:true,error:'',active_curve:'global',settings:{enabled:f
   readings:{valid:true,rpm:1600,apu_temperature:44.5,age_seconds:0,automatic:true,error:''}};
 const json=x=>JSON.parse(JSON.stringify(x));
 const flush=()=>settle(30);
-function harness(initialState=initial){
+function harness(initialState=initial,refuse=''){
   let state=json(initialState), read=null, failSave=false,modal=null;const toasts=[];
   const h=mount('fan.tsx',{component:'FanPage',clock:100000,
     ui:{GamepadButton:{OK:1,CANCEL:2,BUMPER_LEFT:5,BUMPER_RIGHT:6,DIR_UP:9,DIR_DOWN:10,DIR_LEFT:11,DIR_RIGHT:12},
@@ -17,6 +17,7 @@ function harness(initialState=initial){
     api:{toaster:{toast:t=>toasts.push(t)},callable:name=>async(...args)=>{
         h.calls.push({name,args:json(args)});
         if(name==='fan_get_state')return read?read():json(state);
+        if(name===refuse)throw Error('refused');
         if(name==='fan_set_enabled'){state.settings.enabled=args[0];state.settings.revision++;state.telemetry.active=args[0];state.telemetry.automatic=!args[0];}
         if(name==='fan_save_assignment_mode'){assert.equal(args[1],state.settings.revision);state.settings.assign_tdp_presets=args[0];state.settings.revision++;}
         if(name==='fan_save_unit'){assert.equal(args[1],state.settings.revision);state.settings.display_unit=args[0];state.settings.revision++;}
@@ -489,5 +490,12 @@ run(async()=>{
     assert.match(check(),/unsaved curve changes are lost/,'an unsaved curve makes leaving ask first');
     button(t,'Discard changes').props.onClick();t=g.render(undefined,props);assert.equal(check(),null,'discarded: nothing to ask');
     g.unmount();assert.equal(check,null,'an unmounted page leaves no check behind');}
+  for(const [name,call] of [['Enable fan control','fan_set_enabled'],['Assign curves to TDP presets','fan_save_assignment_mode'],
+    ['Show fan speed as percentage','fan_save_unit']]){
+    const h=harness(initial,call);h.render();await flush();
+    const toggle=()=>label(h.render(),name).props,was=toggle().checked;
+    toggle().onChange(!was);assert.equal(toggle().checked,!was,'as pressed until the answer');await flush();
+    assert.deepEqual([toggle().checked,toggle().description],[was,'refused'],`a refused ${name} goes back`);h.unmount();
+  }
   console.log('Fan v3: eight points, ordered 0–100°C temperatures/monotonic RPM, zero/deadband, units, dirty scopes, CAS/failures/late reads, graph buttons, full-screen parent pause, conflict block, expiry and hidden cleanup passed.');
 });

@@ -125,7 +125,6 @@ run(async () => {
   preflightWifi.respond('wifi_get_status', wifi); await settle();
   assert.equal(band(preflightWifi.render()).props.description, 'No fresh 5 or 6 GHz scan result was verified.', 'the failure stays on the control');
   assert.equal(preflightWifi.toasts.at(-1).body, 'No fresh 5 or 6 GHz scan result was verified.');
-  assert.equal(band(preflightWifi.render()).props.selectedOption, 'five_six_no_24');
   preflightWifi.unmount();
 
   // Native SteamOS switches and failed polls invalidate cached action callbacks.
@@ -180,6 +179,17 @@ run(async () => {
   menu.props.onChange({data:'off'});menu.props.onChange({data:'off'});await settle();
   assert.deepEqual(policyCalls(hiddenMenu).map(c=>c.args[0]),['off'],'Automatic chosen while the menu hid the panel runs once');
   hiddenMenu.unmount();
+
+  // The list is drawn anew with the fresh status, so after Cancel or a refusal it shows the band in use.
+  for (const id of ['five_six_only','off']) {
+    const h=harness('wifi.tsx','WifiPage');h.render();h.respond('wifi_get_status',wifi);await settle();
+    const list=band(h.render());h.visible(false);await settle();
+    list.props.onChange({data:id});await settle();
+    if(id==='off'){h.respond('wifi_set_band_policy',{ok:false,error:'Refused.',state:{message:'Refused.'}});await settle();}
+    else h.modals.at(-1).props.onCancel();
+    h.visible(true);h.respond('wifi_get_status',wifi);await settle();
+    assert.equal(band(h.render()).props.selectedOption,'five_six_no_24',id);h.unmount();
+  }
 
   const changed=harness('wifi.tsx','WifiPage');changed.render();
   changed.respond('wifi_get_status',wifi);await settle();

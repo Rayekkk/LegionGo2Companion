@@ -4,8 +4,8 @@
 // https://github.com/Rayekkk/LeGoTDP
 // TDP page: its sections.
 
-import { ButtonItem, DropdownItem, PanelSection, PanelSectionRow, SliderField, ToggleField } from "@decky/ui";
-import { confirmAction, detailsRows, infoRow } from "@rayek/deckykit/frontend/ui";
+import { ButtonItem, DropdownItem, PanelSection, PanelSectionRow, SliderField } from "@decky/ui";
+import { confirmAction, detailsRows, infoRow, Switch } from "@rayek/deckykit/frontend/ui";
 import {
   absolute, BATTERY_PRESETS_LABEL, BATTERY_PRESETS_NOTE, extrasConfirm, extrasNote, extrasShown, FALLBACK_MAX,
   fromAbsolute, helperRetryShown, limitsText, normalise, offsetMax, ownTuning, powerSummary, PRESET_LABELS, PRESET_ORDER,
@@ -45,7 +45,7 @@ export const powerSection = (s: TdpState) => {
     acSeparate, setAcSeparate, acOnline, tdpAvailable, enabled, setEnabled, setSavedPreset, savedPreset,
     setSavedAcPreset, savedAcPreset, globalProfile, setGlobalProfile, adoptGlobalSettings, showGameProfile,
     setProfileAttempt, profilePending, profileError, info, extrasUnlocked, stdCaps, cpuBusy, loading,
-    cpuBusyOwnersRef, separateBattery, batteryPresets, running: backendRunning } = s;
+    cpuBusyOwnersRef, separateBattery, batteryPresets, running: backendRunning, scopeRedraw, redrawScope } = s;
   /** Run `proceed` now, or after confirming that the unsaved Custom limits are dropped. */
   const askDiscard = (proceed: () => void) => {
     // Custom that was only picked gives way without a question: the preset still runs.
@@ -60,7 +60,8 @@ export const powerSection = (s: TdpState) => {
     confirmAction("Discard unsaved changes?", "Your changes to these limits haven't been applied.", "Discard", () => {
       // The game can change while the dialog is open: that dropped the draft, and this choice was not for the next game.
       if ((AppWatcher.currentGame()?.appId ?? "") === (game?.appId ?? "")) leave();
-    }, { destructive: true });
+      else redrawScope();
+    }, { destructive: true, onCancel: redrawScope });
   };
 
   // ── Preset handler ────────────────────────────────────────────────────────────
@@ -180,6 +181,7 @@ export const powerSection = (s: TdpState) => {
     } catch (e: unknown) {
       if (!operationCurrent(op)) return;
       showError("scope", e);
+      redrawScope();
       // A step may have landed before the failure; show what the backend kept.
       setProfileAttempt(attempt => attempt + 1);
     } finally { finishOperation(op); }
@@ -220,7 +222,7 @@ export const powerSection = (s: TdpState) => {
   return (
     <PanelSection title="Power">
       <PanelSectionRow>
-        <ToggleField
+        <Switch
           label="Enable TDP control"
           description={enableDescription}
           checked={enabled}
@@ -230,6 +232,7 @@ export const powerSection = (s: TdpState) => {
       </PanelSectionRow>
       {enabled && game && <PanelSectionRow>
         <DropdownItem
+          key={scopeRedraw}
           label={`Settings for ${game.name}`}
           description={scopeDescription}
           selectedOption={scope}
@@ -241,6 +244,7 @@ export const powerSection = (s: TdpState) => {
       </PanelSectionRow>}
       {enabled && game && perGame && acSeparate && <PanelSectionRow>
         <DropdownItem
+          key={scopeRedraw}
           label="Edit settings for"
           description={sourceDescription}
           selectedOption={editingAc ? "charger" : "battery"}
@@ -514,7 +518,7 @@ export const moreSection = (s: TdpState) => {
   return (
     <PanelSection title="More">
       <PanelSectionRow>
-        <ToggleField
+        <Switch
           label="Separate boost limits"
           description={failureFor("advanced") ?? "Set slow and fast boost yourself in Custom."}
           checked={advancedTdpControl}
@@ -523,23 +527,23 @@ export const moreSection = (s: TdpState) => {
         />
       </PanelSectionRow>
       {extrasShown(capsNow) && <PanelSectionRow>
-        <ToggleField
+        <Switch
           label={`Allow up to ${FALLBACK_MAX.fppt} W`}
           description={failureFor("extras") ?? extrasNote(extrasUnlocked, capsNow, stdCaps)}
           checked={extrasUnlocked}
           disabled={cpuBusy || loading || !tdpAvailable}
-          onChange={checked => checked ? confirmAction(extrasConfirm(capsNow).title, extrasConfirm(capsNow).text,
-            extrasConfirm(capsNow).ok, () => void handleExtrasUnlockedToggle(true))
-            : void handleExtrasUnlockedToggle(false)}
+          onChange={checked => !checked ? handleExtrasUnlockedToggle(false)
+            : new Promise(done => confirmAction(extrasConfirm(capsNow).title, extrasConfirm(capsNow).text,
+              extrasConfirm(capsNow).ok, () => done(handleExtrasUnlockedToggle(true)), { onCancel: () => done(null) }))}
         />
       </PanelSectionRow>}
       {tdpAvailable && <PanelSectionRow>
-        <ToggleField
+        <Switch
           label={BATTERY_PRESETS_LABEL}
           description={failureFor("battery") ?? BATTERY_PRESETS_NOTE}
           checked={separateBattery}
           disabled={cpuBusy || loading}
-          onChange={checked => void handleSeparateBatteryToggle(checked)}
+          onChange={handleSeparateBatteryToggle}
         />
       </PanelSectionRow>}
       {enabled && game && profileExists && <PanelSectionRow>

@@ -36,6 +36,16 @@ run(async () => {
     assert.equal(reads(),2,'a refusal without status re-reads it');
     h.unmount();
   }
+  for (const [name, call] of [['Enable lighting control', 'rgb_set_control_enabled'], ['Stick lights', 'rgb_set_rings_enabled'],
+    ['Power button light', 'rgb_set_power_led']]) {
+    const on = { ...rgb, power_led: { supported: true, enabled: true } };
+    const h = harness('rgb.tsx', 'RgbPage'); h.render(); h.respond('rgb_get_status', on); await settle();
+    const toggle = () => find(h.render(), name).props, was = toggle().checked;
+    toggle().onChange(!was); assert.equal(toggle().checked, !was, 'as pressed until the answer'); await settle();
+    h.respond(call, { ok: false, error: 'Refused.', state: on }); await settle();
+    assert.deepEqual([toggle().checked, toggle().description], [was, 'Refused.'], `a refused ${name} goes back`);
+    h.unmount();
+  }
   {
     // A brightness edit survives closing the view before its bounded debounce fires.
     const h=harness('rgb.tsx','RgbPage');h.render();h.respond('rgb_get_status',rgb);await settle();

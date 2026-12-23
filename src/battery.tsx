@@ -7,12 +7,11 @@ import {
   ButtonItem,
   PanelSection,
   PanelSectionRow,
-  ToggleField,
 } from "@decky/ui";
 import { FC, useCallback, useEffect, useRef, useState } from "react";
 import type { Result } from "@rayek/deckykit/frontend/result";
 import { mutationQueue, rpc } from "./shared";
-import { detailsRows, infoRow, notify as toast, statusPlaceholder } from "@rayek/deckykit/frontend/ui";
+import { detailsRows, infoRow, notify as toast, statusPlaceholder, Switch } from "@rayek/deckykit/frontend/ui";
 import { choiceInterrupted, controllersText, FINISH_DONE, FINISH_LABEL, INTERRUPTED_TITLE, interruptedText, levelText, protectionChecked, protectionLocked,
   protectionNote, RESET_DONE, RESET_LABEL, RESET_NOTE, resetShown } from "../desktop/native/battery.mjs";
 
@@ -234,12 +233,12 @@ export const BatteryPage: FC<{ visible?: boolean; controllers?: boolean }> = ({ 
     {infoRow(`Battery ${capacity}${status.charging_status ? ` · ${status.charging_status}` : ""}`,
       controllersShown ? `Controllers: ${controllersText(controllers)}` : undefined)}
     {status.supported && <PanelSectionRow>
-      <ToggleField
+      <Switch
         label="Battery protection"
         description={busy ? "Applying…" : failed?.control === "toggle" ? failed.text : protectionNote(status)}
         checked={protectionChecked(status)}
         disabled={busy || protectionLocked(status)}
-        onChange={(enabled) => void apply(
+        onChange={(enabled) => apply(
           () => setBatteryEnabled(enabled),
           enabled ? "Battery protection on." : "Battery protection off.",
           "toggle",
