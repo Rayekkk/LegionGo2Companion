@@ -228,16 +228,20 @@ impl Hw<'_> {
     /// Set the limits, in watts, and confirm them.
     ///
     /// Measured on a Legion Go 2: the firmware latches them only when the platform profile changes to "custom", and
-    /// that change resets them. So unless a write in place holds, leave "custom", enter it again and write.
-    pub(crate) fn apply(&self, watts: [i64; 3]) -> Result<Applied, Error> {
+    /// that change resets them. So unless a write in place holds, leave "custom", enter it again and write. `gentle`:
+    /// not when the write in place was refused, because each time costs power for a moment.
+    pub(crate) fn apply(&self, watts: [i64; 3], gentle: bool) -> Result<Applied, Error> {
         let Some(dir) = self.profile_dir() else {
             return Ok(Applied::fail("no custom platform profile"));
         };
         let want = watts.map(Some);
         if self.profile()?.as_deref() == Some("custom") {
-            self.write_limits(watts, true)?;
+            let taken = self.write_limits(watts, true)?;
             if self.limits()? == want {
                 return Ok(Applied::ok());
+            }
+            if gentle && !taken {
+                return Ok(Applied::fail("the firmware refuses the limits"));
             }
         }
         // through a low profile, so that the moment between is a dip and never a spike

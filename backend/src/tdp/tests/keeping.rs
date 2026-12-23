@@ -1360,3 +1360,67 @@ fn a_write_that_works_ends_the_wait_after_the_failed_ones() {
         });
     }
 }
+
+/// How often the console went through a low profile.
+fn dips(wrote: &[String]) -> usize {
+    wrote.iter().filter(|w| *w == "profile=low-power").count()
+}
+
+/// Each trip through a low profile costs power for a moment, and a mode somebody chose meanwhile is theirs.
+#[test]
+fn a_firmware_that_refuses_for_good_is_left_in_its_mode_after_three_tries() {
+    // it refuses the limits: in place they are still tried, and held once they are taken
+    run(async {
+        let bench = Bench::new("83N0").started().await;
+        let sppt = format!("{WMI}/{}/current_value", PPT[1]);
+        bench.machine.put(&sppt, "15");
+        bench.state().refused = vec!["ppt"];
+        bench.wrote();
+        for _ in 0..720 {
+            bench.pass_after(5).await;
+        }
+        assert_eq!(dips(&bench.wrote()), 3);
+        assert_eq!(bench.mode(), "custom");
+        bench.state().refused.clear();
+        for _ in 0..12 {
+            bench.pass_after(5).await;
+        }
+        assert_eq!(bench.firmware(), [16, 25, 30]);
+        assert_eq!(dips(&bench.wrote()), 0);
+    });
+    // it refuses "custom", RyzenAdj fails, or the limits are refused: the mode chosen after that stays
+    for fault in ["profile=custom", "ryzenadj", "ppt"] {
+        run(async {
+            let mut bench = Bench::new("83N0");
+            if fault == "ryzenadj" {
+                bench = bench.with_extras([35, 50, 50]);
+                bench.state().info = Some(UNREADABLE);
+            }
+            let bench = bench.started().await;
+            bench.pass_after(5).await;
+            bench.state().refused = vec![fault];
+            bench.state().smu_code = 1;
+            let mode = format!("{PROFILE}/profile");
+            bench.machine.put(&mode, "performance");
+            for _ in 0..12 {
+                bench.pass_after(5).await;
+            }
+            bench.wrote();
+            for minute in 0..60 {
+                bench.machine.put(&mode, "performance");
+                for _ in 0..12 {
+                    bench.pass_after(5).await;
+                }
+                assert_eq!(bench.mode(), "performance", "{fault} {minute}");
+            }
+            assert_eq!(bench.wrote(), [""; 0], "{fault}");
+            // the next change takes the mode again
+            bench.state().refused.clear();
+            bench.state().smu_code = 0;
+            bench.env.clock.sleep_until(Some(Duration::from_secs(9000)));
+            bench.pass_after(5).await;
+            assert_eq!(bench.mode(), "custom", "{fault}");
+            bench.unload().await;
+        });
+    }
+}

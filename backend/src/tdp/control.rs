@@ -58,6 +58,10 @@ pub(crate) const AC_ROUNDS: [Duration; 4] = [
 ];
 const AC_ROUNDS_TIME: Duration = Duration::from_secs(11);
 const DRIFT_ATTEMPTS: u32 = 3;
+/// After this many failed corrections the firmware may refuse for good: they leave its mode alone.
+const GENTLE_AFTER: u32 = 3;
+/// Why [`Control::keep`] writes.
+const DRIFT: &str = "drift";
 /// How long the mode has to stay ours after a try before a loss of it counts as a new one.
 const MODE_HELD: Duration = Duration::from_secs(60);
 /// No game has this id: the next pass applies whatever is wanted.
@@ -119,6 +123,8 @@ struct Drift {
     target: Option<Mw>,
     settled: Option<(f64, f64, f64)>,
     attempts: u32,
+    /// The mode the last failed write left behind.
+    left: Option<String>,
     /// Failed writes in a row, and when the next one is due.
     failures: u32,
     retry_at: Duration,
@@ -503,7 +509,13 @@ impl Control {
 
     /// The firmware inside the range it accepts. RyzenAdj only beyond it (`extras`), or on a Go 2 whose firmware has no
     /// attributes. A refusal inside the range is told as it is: no second way around it.
-    fn apply_limits(&self, op: &Op, target: Mw, extras: bool) -> Result<Applied, Error> {
+    fn apply_limits(
+        &self,
+        op: &Op,
+        target: Mw,
+        extras: bool,
+        gentle: bool,
+    ) -> Result<Applied, Error> {
         if !self.supported() {
             return Ok(Applied::fail(UNSUPPORTED_MODEL));
         }
@@ -517,7 +529,7 @@ impl Control {
         let [spl, sppt, fppt] = [target.0, target.1, target.2].map(|mw| mw / 1000);
         let hw = self.hw(op);
         let firmware = |watts| {
-            let applied = hw.apply(watts);
+            let applied = hw.apply(watts, gentle);
             self.inner().firmware_at = Some(op.env.clock.now());
             applied
         };
@@ -671,7 +683,8 @@ impl Control {
         reason: Option<&str>,
     ) -> Result<Applied, Error> {
         let extras = self.inner().limits.extras(state);
-        let mut applied = self.apply_limits(op, target, extras)?;
+        let gentle = reason == Some(DRIFT) && self.inner().drift.failures > GENTLE_AFTER;
+        let mut applied = self.apply_limits(op, target, extras, gentle)?;
         if applied.success {
             let (source, now) = {
                 let inner = self.inner();
@@ -1063,17 +1076,25 @@ impl Control {
     }
 
     fn apply_again(&self, op: &Op, state: &Object, want: Mw) -> Result<(), Error> {
+        let mode = self.hw(op).profile()?;
         let attempt = {
             let now = op.env.clock.now();
             let drift = &mut self.inner().drift;
             if now < drift.retry_at {
                 return Ok(());
             }
+            let ours = mode.as_deref() == Some("custom") || mode == drift.left;
+            if drift.failures >= GENTLE_AFTER && !ours {
+                return Ok(()); // somebody chose this mode since
+            }
             drift.failures += 1; // until it worked
             drift.retry_at = now + retry_wait(drift.failures);
             drift.attempts + drift.failures
         };
-        let applied = self.apply(op, state, want, None, Some("drift"))?;
+        let applied = self.apply(op, state, want, None, Some(DRIFT));
+        let left = self.hw(op).profile()?;
+        self.inner().drift.left = left;
+        let applied = applied?;
         if applied.success || applied.unreached {
             let drift = &mut self.inner().drift;
             drift.attempts += 1;
