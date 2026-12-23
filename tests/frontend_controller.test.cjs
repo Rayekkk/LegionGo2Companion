@@ -112,6 +112,22 @@ run(async () => {
   assert.equal(overlay.count('controller_set_gyro_source'), 1, 'native dropdown selection must save while QAM is hidden');
   overlay.respond('controller_set_gyro_source', { ...status, controlled: true, gyro_source: 'right', applied_source: 'right' });
   await settle(); overlay.unmount();
+  // A change that waits for a sleeping controller goes on by itself: nothing offers to undo it. An error or another app does.
+  const restore = h => find(h.render(), node => node.type === 'ButtonItem' && node.props.children === 'Restore previous controller settings');
+  const choice = { ...status, gyro_source: 'left', recovery_pending: true };
+  for (const [change, says, summary, button] of [
+    [{}, /Waiting for a controller Your choice is saved/, 'Gyro: Left controller · finishes when a controller wakes', false],
+    [{ error: 'No answer.' }, /A controller change didn't finish/, 'An interrupted gyro change needs recovery', true],
+    [{ conflict: true, reason: 'Changed.' }, /Another app changed the controller settings Changed\./, 'Controller control is in use elsewhere', true],
+    [{ available: false, reason: 'No InputPlumber.' }, /Gyro not available No InputPlumber\./, 'No InputPlumber.', false],
+  ]) {
+    const waiting = harness(); waiting.render();
+    waiting.respond('controller_get_status', { ...choice, ...change }); await settle();
+    assert.match(text(waiting.render()).replace(/\s+/g, " "), says);
+    assert.equal(waiting.exports.controllerSummary({ ...choice, ...change }), summary);
+    assert.equal(!!restore(waiting), button);
+    waiting.unmount();
+  }
   // Controller sleep: only where both pads have the timer, and nothing is written until the user picks a time.
   const sleepRow = h => find(h.render(), node => node.type === 'DropdownItem' && node.props.label === 'Turn off after');
   const noTimer = harness(); noTimer.render();
@@ -140,6 +156,7 @@ run(async () => {
   assert.match(G.sourceNote({ gyro_source: 'left', applied_source: 'left', controlled: false }), /Not confirmed yet…$/,
     'matching filters alone are not confirmed routing');
   assert.doesNotMatch(G.sourceNote({ gyro_source: 'left', controlled: true }), /Not confirmed/);
+  assert.doesNotMatch(G.sourceNote({ gyro_source: 'left', controlled: false, recovery_pending: true }), /Not confirmed/);
   assert.doesNotMatch(G.sourceNote({ gyro_source: 'system', controlled: false }), /Not confirmed/);
   assert.equal(G.sourceLocked({ available: true }, true), true, 'no gyro change during the controller test');
   assert.equal(G.sourceLocked({ available: true, conflict: false }, false), false);

@@ -46,6 +46,11 @@ All notable changes to Legion Go 2 Companion, newest first.
 - **Per-game profile** switched without a connected controller says that the change is saved, not that it failed.
 - Legion Go S: turning the module off no longer sends Medium vibration; the last values stay, as when uninstalling.
 
+**Gyro & touchpad**
+- When a controller sleeps while you change the gyro source, the page says that your choice is saved and finishes when
+  it wakes. It no longer asks you to restore the previous settings, which dropped the choice.
+- After another app's change the text names the button that helps and what to do next.
+
 ### 🐛 Fixed
 
 **Plugin**

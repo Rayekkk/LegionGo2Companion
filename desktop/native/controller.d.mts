@@ -3,6 +3,7 @@
 // Types of controller.mjs for the Decky panel (the Desktop app imports the module from QML).
 type Source = "system" | "combined" | "left" | "right";
 type Status = { available?: boolean; conflict?: boolean; gyro_source?: Source; controlled?: boolean;
+  recovery_pending?: boolean; error?: string;
   imu?: { actual?: { left?: boolean; right?: boolean } | null };
   sleep?: { available?: boolean; minutes?: number | null; error?: string } };
 type Vector = { x: number | null; y: number | null; z: number | null };
@@ -10,6 +11,10 @@ type Touchpad = { x: number | null; y: number | null; is_touching: boolean | nul
 export const SOURCE_LABELS: Record<Source, string>;
 export function sourceLabel(source: Source | null | undefined): string;
 export function sourceNote(status?: Status | null): string;
+export function gyroFinishing(status?: Status | null): boolean;
+export const FINISHING_TITLE: string;
+export const FINISHING_TEXT: string;
+export function restoreShown(status?: Status | null): boolean;
 export function sourceLocked(status: Status | null | undefined, testing: boolean): boolean;
 export function vectorText(value: Vector | null | undefined): string;
 export function touchText(value: Touchpad | null | undefined): string;

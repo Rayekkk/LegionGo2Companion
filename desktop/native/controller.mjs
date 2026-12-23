@@ -5,10 +5,17 @@
 export const SOURCE_LABELS = { system: "System default", combined: "Both controllers", left: "Left controller", right: "Right controller" };
 export const sourceLabel = source => source ? SOURCE_LABELS[source] || "Unknown" : "Not confirmed";
 
+/** A change that waits for a sleeping controller: it goes on by itself, so nothing asks to undo it. */
+export const gyroFinishing = status => !!status?.recovery_pending && status.available !== false && !status.conflict && !status.error;
+export const FINISHING_TITLE = "Waiting for a controller";
+export const FINISHING_TEXT = "Your choice is saved. The rest finishes when the sleeping controller wakes.";
+/** The way out of what does not finish by itself. */
+export const restoreShown = status => !!status?.conflict || !!status?.recovery_pending && !!status.error;
+
 /** "Not confirmed yet…" until the backend verifies Companion's own routing on this controller
  *  (status.controlled: same device, filters and gyro reporting, nothing pending), not only matching filters. */
 export const sourceNote = status => `Which controller's motion Steam uses. System default hands control back to SteamOS.${
-  status?.gyro_source && status.gyro_source !== "system" && !status.controlled ? " Not confirmed yet…" : ""}`;
+  status?.gyro_source && status.gyro_source !== "system" && !status.controlled && !gyroFinishing(status) ? " Not confirmed yet…" : ""}`;
 
 /** The gyro source waits for InputPlumber, for another app to give the controller back, and for the controller test to end. */
 export const sourceLocked = (status, testing) => !status?.available || !!status.conflict || !!testing;

@@ -533,6 +533,16 @@ TestCase {
         verify(slider.available());verify(slider.visible());slider.set(40);
         compare(fake.calls[0].method,"set_epp");compare(fake.calls[0].args.join(","),"102,42,true,42,false");
     }
+    function test_aGyroChangeThatWaitsForASleepingControllerIsNotToBeUndone() {
+        const waits={available:true,gyro_source:"left",controlled:false,recovery_pending:true,conflict:false,error:""};
+        const says=()=>panel.forms().controller[0].fields[0].get(),restore=()=>field("controller","Restore previous controller settings").visible();
+        fake.data=Object.assign({},fake.data,{controller_get_status:waits});
+        compare(says(),"Your choice is saved. The rest finishes when the sleeping controller wakes.");verify(!restore());
+        fake.data=Object.assign({},fake.data,{controller_get_status:Object.assign({},waits,{error:"No answer."})});
+        verify(says().startsWith("A controller change didn't finish."));verify(restore());
+        fake.data=Object.assign({},fake.data,{controller_get_status:Object.assign({},waits,{conflict:true,reason:"Changed."})});
+        compare(says(),"Changed.");verify(restore());
+    }
     function test_controllerTestAndDetailsAreReadableRowsNotJson() {
         fake.data=Object.assign({},fake.data,{controller_get_status:{available:true,gyro_source:"left",applied_source:"left",
             physical:{path:"/dev/hidraw3"},virtual:{path:"/dev/input/event9"},imu:{available:true,actual:{left:true,right:false}}}});

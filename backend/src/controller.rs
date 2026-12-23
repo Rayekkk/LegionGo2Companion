@@ -656,7 +656,7 @@ impl Worker {
         if !owner.ours(&current) && !(returned && current == owner.baseline) {
             self.lock().conflict = true;
             return Err(ctl_err(
-                "Motion settings changed outside Companion. Choose System before taking control again.",
+                "Another app changed the motion settings. Use Restore previous controller settings, then choose the gyro source again.",
             ));
         }
         let mut unfinished = false;
@@ -684,7 +684,7 @@ impl Worker {
             {
                 self.lock().conflict = true;
                 return Err(ctl_err(
-                    "Controller motion controls changed outside Companion. Choose System before taking control again.",
+                    "Another app changed the motion settings. Use Restore previous controller settings, then choose the gyro source again.",
                 ));
             }
             let wanted = selected || owner.imu_baseline.get(side);

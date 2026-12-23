@@ -447,7 +447,7 @@ RowLayout {
                 action("Restore defaults","remap_restore_defaults",null,{button:"Restore",visible:()=>s("remap_get_status").supported===true})
             ]}],
             controller:[{title:"Gyro & touchpad",column:1,barTitle:"Troubleshooting",fields:[
-                notice("",()=>gyro().recovery_pending?"A controller change didn't finish. Restore the previous settings first.":gyro().error || (gyro().available===false || gyro().conflict?gyro().reason || "":"")),
+                notice("",()=>Gyro.gyroFinishing(gyro())?Gyro.FINISHING_TEXT:gyro().recovery_pending && gyro().error && !gyro().conflict?"A controller change didn't finish. Restore the previous settings first.":gyro().error || (gyro().available===false || gyro().conflict?gyro().reason || "":"")),
                 choices("Gyro source",()=>gyro().gyro_source,v=>change("controller_set_gyro_source",[v]),()=>Object.keys(Gyro.SOURCE_LABELS).map(id=>({id:id,label:Gyro.SOURCE_LABELS[id]})),
                     {kind:"options",available:()=>!Gyro.sourceLocked(gyro(),testRunning()),note:()=>Gyro.sourceNote(gyro())}),
                 field("Controller test","button",()=>backend.diagnosticToken?"Stop test · "+Math.max(0,Math.ceil(Number(s("controller_get_diagnostics").remaining_s ?? 30)))+" s left":"Start controller test",
@@ -462,7 +462,7 @@ RowLayout {
                 text("Physical controller",()=>gyro().physical?.path || "—",{visible:()=>controllerDetails}),
                 text("Steam controller",()=>gyro().virtual?.path || "—",{visible:()=>controllerDetails}),
                 text("Gyro reporting",()=>Gyro.reportingText(gyro()),{visible:()=>controllerDetails}),
-                action("Restore previous controller settings","controller_release_control",null,{bar:true,visible:()=>!!gyro().recovery_pending || !!gyro().conflict})
+                action("Restore previous controller settings","controller_release_control",null,{bar:true,visible:()=>Gyro.restoreShown(gyro())})
             ]},{title:Gyro.SLEEP_TITLE,column:1,visible:()=>Gyro.sleepShown(gyro()),fields:[
                 choices(Gyro.SLEEP_LABEL,()=>Gyro.sleepValue(gyro()),v=>{ if(Gyro.sleepChange(gyro(),v))change("controller_set_sleep_time",[v]); },()=>Gyro.sleepOptions(gyro()),
                     {note:()=>Gyro.sleepNote(gyro())})

@@ -7,7 +7,7 @@ import { FC, useCallback, useEffect, useRef, useState } from "react";
 import { FirmwarePanel } from "./firmware";
 import { errorText, mutationQueue, rpc } from "./shared";
 import { detailsRows, infoRow, notify as toast, statusPlaceholder } from "@rayek/deckykit/frontend/ui";
-import { reportingText, SLEEP_DEFAULT, SLEEP_LABEL, SLEEP_TITLE, sleepChange, sleepNote, sleepOptions, sleepShown, sleepText,
+import { FINISHING_TEXT, FINISHING_TITLE, gyroFinishing, reportingText, restoreShown, SLEEP_DEFAULT, SLEEP_LABEL, SLEEP_TITLE, sleepChange, sleepNote, sleepOptions, sleepShown, sleepText,
   sleepValue, SOURCE_LABELS as sourceLabels, sourceLabel, sourceLocked, sourceNote, streamText, touchText,
   vectorText } from "../desktop/native/controller.mjs";
 
@@ -71,7 +71,8 @@ const sourceOptions: DropdownOption[] = Object.entries(sourceLabels).map(([data,
 export const controllerSummary = (status?: ControllerStatus) => {
   if (!status) return "Gyro source and controller diagnostics";
   if (!status.available) return status.reason || "Controller unavailable";
-  if (status.recovery_pending) return "An interrupted gyro change needs recovery";
+  if (gyroFinishing(status)) return `Gyro: ${sourceLabel(status.gyro_source)} · finishes when a controller wakes`;
+  if (status.recovery_pending && status.error && !status.conflict) return "An interrupted gyro change needs recovery";
   if (status.conflict) return "Controller control is in use elsewhere";
   if (status.error) return "Controller setting needs attention";
   return status.controlled ? `Gyro: ${sourceLabel(status.gyro_source)}` : "Enable gyro · test gyro and touchpad";
@@ -281,7 +282,8 @@ export const ControllerPage: FC<{ visible: boolean; firmware?: boolean }> = ({ v
 
   return <>
     <PanelSection title="Gyro & touchpad">
-      {status.recovery_pending ? infoRow("A controller change didn't finish", "Restore the previous settings first.")
+      {gyroFinishing(status) ? infoRow(FINISHING_TITLE, FINISHING_TEXT)
+        : status.recovery_pending && status.error && !status.conflict ? infoRow("A controller change didn't finish", "Restore the previous settings first.")
         : status.conflict ? infoRow("Another app changed the controller settings", status.reason || "Restore the previous settings to take them back.")
         : !status.available && infoRow("Gyro not available", status.reason || "The controller was not detected.")}
       <PanelSectionRow>
@@ -300,7 +302,7 @@ export const ControllerPage: FC<{ visible: boolean; firmware?: boolean }> = ({ v
           }}
         />
       </PanelSectionRow>
-      {(status.recovery_pending || status.conflict) && <PanelSectionRow>
+      {restoreShown(status) && <PanelSectionRow>
         <ButtonItem layout="below" disabled={blocked} onClick={() => void apply(releaseControl, "Previous controller settings restored.")}>
           Restore previous controller settings
         </ButtonItem>

@@ -897,7 +897,7 @@ mod another_application {
             rig.seconds(65).await;
             let status = rig.status().await;
             assert_eq!(status["conflict"], true);
-            let text = "Motion settings changed outside Companion. Choose System before taking control again.";
+            let text = "Another app changed the motion settings. Use Restore previous controller settings, then choose the gyro source again.";
             assert_eq!(status["error"], text);
             assert_eq!(rig.choose("right").await.unwrap_err(), text);
             assert!(rig.writes().is_empty());
@@ -925,7 +925,7 @@ mod another_application {
                 rig.seconds(65).await;
                 let status = rig.status().await;
                 assert_eq!(status["conflict"], true);
-                let text = "Controller motion controls changed outside Companion. Choose System before taking control again.";
+                let text = "Another app changed the motion settings. Use Restore previous controller settings, then choose the gyro source again.";
                 assert_eq!(status["error"], text);
                 assert!(rig.writes().is_empty());
                 rig.unload().await;
