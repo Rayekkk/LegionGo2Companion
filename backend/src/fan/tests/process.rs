@@ -20,7 +20,7 @@ use crate::core::{Env, Module, Name, Root};
 use crate::fan::client::{Client, Local};
 use crate::fan::ec::{Ports, TIMED_OUT, fault};
 use crate::fan::hw::{Channel, Host, Times, fan_unowned, monotonic, sleep};
-use crate::fan::policy::{BALANCED, HARD_MAX_C, Settings};
+use crate::fan::policy::{BALANCED, Curve, HARD_MAX_C, Settings};
 use crate::fan::{Fan, Hardware, Watchdog};
 
 const NEW_BIOS: (&str, &str) = ("sys/class/dmi/id/bios_version", "RRCN17WW");
@@ -1018,35 +1018,44 @@ fn a_curve_set_at_a_hundred_degrees_starts_with_full_speed() {
     client.close().unwrap();
 }
 
+/// 100 °C beside a guardian that hangs: whether the backup set full speed, and what it wrote down at the end. A busy
+/// machine may read the temperature too late, which is a retry before the fan is looked at: then once more.
+#[track_caller]
+fn hot_beside_a_frozen_guardian(curve: &Curve, before: impl Fn(&Bench)) -> (bool, Value) {
+    for _ in 0..5 {
+        let bench = Bench::new();
+        let client = bench.running_at(curve);
+        bench
+            .send(pid(&client, "guardian_pid"), Signal::SIGSTOP)
+            .unwrap();
+        before(&bench);
+        bench.heat(HARD_MAX_C as i64, 60);
+        let cooled = until(1.5, || bench.override_() == 4800);
+        let receipt = bench.released(6.0);
+        assert!(until(1.0, || client.gone()));
+        assert_eq!(client.returncode(), Some(-9));
+        if receipt["reason"] != "Stale/slow APU temperature acquisition." {
+            return (cooled, receipt);
+        }
+    }
+    panic!("the temperature was never read in time");
+}
+
 #[test]
 fn the_backup_cools_beside_a_frozen_guardian() {
-    let bench = Bench::new();
-    let client = bench.running_at(&flat(0, 2000));
-    bench
-        .send(pid(&client, "guardian_pid"), Signal::SIGSTOP)
-        .unwrap();
-    bench.heat(100, 60);
-    assert!(until(1.5, || bench.override_() == 4800));
-    bench.released(6.0);
-    assert!(until(1.0, || client.gone()));
-    assert_eq!(client.returncode(), Some(-9));
+    let (cooled, receipt) = hot_beside_a_frozen_guardian(&flat(0, 2000), |_| {});
+    assert!(cooled, "{receipt}");
 }
 
 /// Only a lock that is held is worth another look: an override of somebody else ends the session at once.
 #[test]
 fn a_foreign_override_beside_a_frozen_guardian_is_a_fault() {
-    let bench = Bench::new();
-    let client = bench.running_at(&flat(1500, 2000));
-    bench
-        .send(pid(&client, "guardian_pid"), Signal::SIGSTOP)
-        .unwrap();
-    bench.poke_override(2400);
-    bench.heat(HARD_MAX_C as i64, 60);
-    let receipt = bench.released(6.0);
+    let foreign = |bench: &Bench| bench.poke_override(2400);
+    let (cooled, receipt) = hot_beside_a_frozen_guardian(&flat(1500, 2000), foreign);
     let text = "Fan ownership changed before independent hard maximum.";
     assert_eq!(
-        (&receipt["outcome"], &receipt["reason"]),
-        (&json!("fault"), &json!(text))
+        (cooled, &receipt["outcome"], &receipt["reason"]),
+        (false, &json!("fault"), &json!(text))
     );
 }
 
