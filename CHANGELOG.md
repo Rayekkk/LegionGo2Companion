@@ -2,7 +2,7 @@
 
 All notable changes to Legion Go 2 Companion, newest first.
 
-## [3.0.0] - 2026-12-15
+## [3.0.0] - Unreleased
 
 ### ✨ Added
 
@@ -30,16 +30,12 @@ All notable changes to Legion Go 2 Companion, newest first.
 ### 🐛 Fixed
 
 **Plugin**
-- It works again after Decky crashes or is killed, without restarting the console.
-- When its backend has stopped, the panel says at once to restart Decky instead of waiting 10 seconds.
-- Controllers that Steam stopped seeing after a wake because of a known InputPlumber bug come back by themselves.
-  When the restart this takes cannot be started, it is tried again after 10 minutes.
+- A controller that Steam lost comes back also when the InputPlumber restart it needs fails or comes too soon after the
+  last one: it is tried again after 10 minutes.
 - A controller found while the installed plugins could not be checked no longer leaves its module shown as working
   without having started; it starts after the next successful check.
 - A damaged settings file or a full disk stops only the module it belongs to, and turning the plugin off no longer waits
   for a running Wi-Fi change before the fan and the other modules are given back.
-- A module turned off while it starts stays off, and of several quick switches the last one counts.
-- Controller modules that a firmware update held up start after it instead of only looking turned on.
 
 **Fan Control**
 - If the full-screen curve editor cannot be shown, only its window closes; Steam stays on screen.
