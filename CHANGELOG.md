@@ -121,6 +121,8 @@ All notable changes to Legion Go 2 Companion, newest first.
 - Leaving **Custom** without **Apply** shows the preset that still runs again, instead of staying on Custom.
 - **CPU Boost** or the energy preference that could not be read at the first start is read later and not changed until
   then, so that uninstalling gives back the system's own value.
+- When the game changes while **Discard unsaved changes?** is open, **Discard** no longer opens the charger limits of the
+  next game.
 
 **WiFi**
 - Band settings work with network names that are not ASCII and with more than 32 saved networks, and undoing a change
@@ -145,6 +147,8 @@ All notable changes to Legion Go 2 Companion, newest first.
 **Vibration**
 - The settings are no longer sent to a sleeping controller every few seconds.
 - A change is no longer undone with "The change wasn't confirmed" when the controller had accepted it.
+- On a new installation one controller that answers is enough to change the settings; the other follows when it wakes.
+- The module can be turned off and on before a controller has answered for the first time.
 
 **Battery**
 - The protection can be turned off and reset also when the firmware reports two charging modes at once.
@@ -173,6 +177,8 @@ All notable changes to Legion Go 2 Companion, newest first.
 - **Global** chosen right after a CPU change made the game's profile turns that profile off; before, **This game** came
   back.
 - Overview no longer shows battery protection as off when its state is not known.
+- Custom limits not applied when their game closed can be discarded, instead of locking the whole TDP page.
+- After an update an app that waited in the tray restarts there instead of opening its window.
 - **Quit** in the tray menu, and the restart after an update, also work when the window has not been opened yet.
 
 ## [2.5.0] - 2026-12-08

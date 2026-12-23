@@ -107,9 +107,9 @@ for slower and shorter bursts. These are APU limits, not the whole console's con
 Custom limits are a draft: the section title shows **· unsaved** until you press **Apply**
 (**Apply for &lt;game&gt;** or **Apply for &lt;game&gt; on charger**, depending on what you edit).
 Picking a preset drops an unsaved draft. So does a change of the game in Decky; the Desktop app keeps the draft until
-you apply or discard it. The limits you applied last in Custom are remembered while a
-preset runs, separately for Global, each game and its charger settings: choose **Custom** again and the
-sliders start from them, unsaved until you press **Apply**.
+you apply or discard it. After its game closed it can only be discarded, and the page then shows Global.
+The limits you applied last in Custom are remembered while a preset runs, separately for Global, each game and
+its charger settings: choose **Custom** again and the sliders start from them, unsaved until you press **Apply**.
 
 **Separate boost limits** (under **More**) is on by default and shows all three limits. Turn it
 off for one **Sustained power** slider: normally 5–35 W, with slow boost following at +10 W up
@@ -227,8 +227,8 @@ Fan Control on again. If the page says **Another app controls the fan**,
 Set **Vibration strength** for both handles (Off, Low, Medium, High) and a **Vibration mode**
 pattern (for example FPS, Racing, Standard, SPG or RPG). **Touchpad vibration** and
 **Touchpad strength** are separate. **Test vibration** plays a short buzz. A new installation starts from the
-values the controllers already have. One controller that is awake is enough; the other one follows when it wakes. On the Legion Go S
-(beta) only **Vibration strength** and **Touchpad vibration** are offered; the controller cannot
+values the controllers already have. One controller that is awake is enough; the other one
+follows when it wakes. On the Legion Go S (beta) only **Vibration strength** and **Touchpad vibration** are offered; the controller cannot
 report them, so the page shows what Companion set. Companion sends that controller only the settings
 you change here, so the values from Legion Space stay for the others.
 
@@ -487,7 +487,7 @@ and offers **Check Decky** and, when the service is stopped, **Start Decky**. Tu
 the app, as it does with **Close window to tray** off. Editing a saved game
 profile never changes the settings running now; they apply when that game starts. Uninstalling
 the plugin closes the app and removes its menu and autostart entries; updating the plugin
-restarts it in the new version. Logs are described in [LOGGING.md](LOGGING.md).
+restarts it in the new version, in the tray when its window was hidden. Logs are described in [LOGGING.md](LOGGING.md).
 
 </details>
 
