@@ -63,6 +63,8 @@ struct Behaviour {
     ignored: Vec<&'static str>,
     /// Reads of paths with these fail with this error number.
     unreadable: Vec<(&'static str, i32)>,
+    /// After so many failed reads they work again.
+    heals: Option<usize>,
     /// From a write that begins like the first on, reads of the second fail too.
     breaks: Vec<(&'static str, &'static str, i32)>,
     /// The limits hold only after a change to "custom".
@@ -136,8 +138,11 @@ impl Io for Machine {
             .unreadable
             .iter()
             .find(|(part, _)| text.contains(part));
-        if let Some((_, errno)) = broken {
-            return Err(io::Error::from_raw_os_error(*errno));
+        if let Some(errno) = broken.map(|(_, errno)| *errno)
+            && state.heals != Some(0)
+        {
+            state.heals = state.heals.map(|left| left - 1);
+            return Err(io::Error::from_raw_os_error(errno));
         }
         state.online_reads += usize::from(text.ends_with("online"));
         if let Some(hook) = &mut state.on_read {
@@ -412,6 +417,7 @@ impl Bench {
                 refused_once: None,
                 ignored: vec![],
                 unreadable: vec![],
+                heals: None,
                 breaks: vec![],
                 needs_profile_change: false,
                 fresh: false,

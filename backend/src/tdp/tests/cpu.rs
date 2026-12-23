@@ -774,6 +774,49 @@ fn a_cpu_control_that_could_not_be_read_at_first_is_read_before_it_is_written() 
     }
 }
 
+/// The next read of the baseline would take the plugin's own value for the system's.
+#[test]
+fn a_cpu_control_that_could_not_be_read_just_before_the_write_is_not_overwritten() {
+    run(async {
+        let mut settings = values([20, 32, 35], "performance");
+        settings["enabled"] = json!(true);
+        settings["cpu_boost_enabled"] = json!(false);
+        let saved = json!({"settings": settings, "baseline": {"pending": true}});
+        let bench = Bench::new("83N0").saved_as(saved);
+        bench.applies().await;
+        // before the limits and before CPU Boost; the write itself would read it again
+        (bench.state().unreadable, bench.state().heals) = (vec![("/boost", 5)], Some(2));
+        bench.start().0.await.unwrap();
+        assert_eq!(bench.state().heals, Some(0));
+        assert_eq!(bench.firmware(), [20, 32, 35], "the limits do not wait");
+        assert_eq!(bench.cpu().0, "1");
+        bench.pass_after(61).await;
+        assert_eq!(bench.cpu().0, "0");
+        assert_eq!(bench.file()["baseline"]["cpu_boost_enabled"], true);
+        bench.uninstall().await.unwrap();
+        assert_eq!(bench.cpu().0, "1");
+    });
+}
+
+/// A control that is read only in the middle of an uninstall was never written, so nothing is given back.
+#[test]
+fn an_uninstall_leaves_a_cpu_control_that_was_never_read() {
+    run(async {
+        let settings = json!({"enabled": false, "cpu_boost_enabled": true});
+        let baseline = json!({"platform_profile": "balanced", "epp": "balance_performance"});
+        let bench =
+            Bench::new("83N0").saved_as(json!({"settings": settings, "baseline": baseline}));
+        for policy in [0, 1] {
+            bench.machine.put(&format!("{POLICY}{policy}/boost"), "0");
+        }
+        bench.state().unreadable = vec![("/boost", 5)];
+        let bench = bench.started().await;
+        bench.state().heals = Some(1);
+        bench.uninstall().await.unwrap();
+        assert_eq!(bench.cpu().0, "0");
+    });
+}
+
 /// Without the system's own values saved nothing is written, and the module starts all the same.
 #[test]
 fn a_start_that_cannot_save_the_systems_values_leaves_the_cpu_alone() {

@@ -119,8 +119,8 @@ All notable changes to Legion Go 2 Companion, newest first.
   something was put back.
 - The page follows the running game also when the backend answered about it late or not at all.
 - Leaving **Custom** without **Apply** shows the preset that still runs again, instead of staying on Custom.
-- **CPU Boost** or the energy preference that could not be read at the first start is read later, so that uninstalling
-  gives back the system's own value.
+- **CPU Boost** or the energy preference that could not be read at the first start is read later and not changed until
+  then, so that uninstalling gives back the system's own value.
 
 **WiFi**
 - Band settings work with network names that are not ASCII and with more than 32 saved networks, and undoing a change

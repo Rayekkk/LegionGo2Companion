@@ -333,30 +333,25 @@ impl Control {
     }
 
     /// Save the system's own power controls once, before the first write to any of them. An error stops that write:
-    /// without them nothing could be given back. A CPU control that cannot be read cannot be written either, so it is
-    /// read later.
-    pub(crate) fn capture_baseline(&self, op: &Op) -> Result<(), Error> {
+    /// without them nothing could be given back. A CPU control that cannot be read now is returned with the reason and
+    /// read later: until then it must not be written, or the next read would take our own value for the system's.
+    pub(crate) fn capture_baseline(&self, op: &Op) -> Result<Vec<(&'static str, String)>, Error> {
         let mut marker = self.read(&op.env, BASELINE)?.unwrap_or_default();
         if !flag(&marker, "pending") {
-            let mut found = false;
-            for field in CPU_FIELDS {
-                if !marker.is_empty()
-                    && !marker.contains_key(field)
-                    && let Some(now) = self.cpu_read(&op.env, field)
-                {
-                    marker.insert(field.into(), now);
-                    found = true;
-                }
-            }
-            return match found {
-                true => self.save(&op.env, &[(BASELINE, &marker)]),
-                false => Ok(()),
+            let known = marker.len();
+            let unread = match known {
+                0 => vec![], // of an old version: never read at all
+                _ => self.read_missing(&op.env, &mut marker),
             };
+            if marker.len() > known {
+                self.save(&op.env, &[(BASELINE, &marker)])?;
+            }
+            return Ok(unread);
         }
         if let Some(after) = marker.get("after_boot") {
             let (after, now) = (after.as_str().unwrap_or_default(), boot_id(&op.env));
             if after.is_empty() || now.is_empty() || after == now {
-                return Ok(());
+                return Ok(vec![]);
             }
         }
         // "custom" is the plugin's own mode
@@ -364,12 +359,24 @@ impl Control {
         let profile = profile.filter(|name| !name.is_empty() && name != "custom");
         let mut baseline = Object::new();
         baseline.insert("platform_profile".into(), json!(profile));
+        let unread = self.read_missing(&op.env, &mut baseline);
+        self.save(&op.env, &[(BASELINE, &baseline)])?;
+        Ok(unread)
+    }
+
+    /// Read the CPU controls the baseline does not have yet; returned are those that cannot be read, and why.
+    fn read_missing(&self, env: &Env, baseline: &mut Object) -> Vec<(&'static str, String)> {
+        let mut unread = vec![];
         for field in CPU_FIELDS {
-            if let Some(now) = self.cpu_read(&op.env, field) {
-                baseline.insert(field.into(), now);
+            if baseline.contains_key(field) {
+                continue;
+            }
+            match self.cpu_read(env, field) {
+                Ok(now) => drop(baseline.insert(field.into(), now)),
+                Err(why) => unread.push((field, why)),
             }
         }
-        self.save(&op.env, &[(BASELINE, &baseline)])
+        unread
     }
 
     /// The system's own values, empty when they were never read.
@@ -449,18 +456,26 @@ impl Control {
         self.cpu_read(env, field).unwrap_or_default()
     }
 
-    /// The same, `None` when it cannot be changed now.
-    fn cpu_read(&self, env: &Env, field: &str) -> Option<Value> {
+    /// The same, or why it cannot be changed now.
+    fn cpu_read(&self, env: &Env, field: &str) -> Result<Value, String> {
         let supported = self.supported();
-        if field == FIELD_CPU_BOOST {
-            let capture = capture_cpu_boost(&env.root, &*self.io, supported);
-            return capture.can_set.then_some(json!(capture.enabled));
+        let (can_set, now, error, otherwise) = match field {
+            FIELD_CPU_BOOST => {
+                let boost = capture_cpu_boost(&env.root, &*self.io, supported);
+                let now = json!(boost.enabled);
+                (boost.can_set, now, boost.error, "CPU Boost is unsupported")
+            }
+            _ => {
+                let epp = capture_epp(&env.root, &*self.io, supported);
+                let now = epp.value.filter(|now| canonical_epp_str(now).is_some());
+                (epp.can_set, json!(now), epp.error, "EPP is unsupported")
+            }
+        };
+        match can_set {
+            true => Ok(now),
+            false if error.is_empty() => Err(otherwise.into()),
+            false => Err(error),
         }
-        let capture = capture_epp(&env.root, &*self.io, supported);
-        let value = capture
-            .value
-            .filter(|value| canonical_epp_str(value).is_some());
-        capture.can_set.then_some(json!(value))
     }
 
     /// The limits in watts, from the way they were last applied: neither sees the other's, so the wrong one would name
@@ -555,7 +570,7 @@ impl Control {
         if !self.supported() {
             return Ok(Applied::fail(UNSUPPORTED_MODEL));
         }
-        self.capture_baseline(op)?;
+        self.capture_baseline(op)?; // an unreadable CPU control holds up only itself
         let limits = self.live(op)?;
         let ceilings = match extras {
             true => extras_ceilings_mw(limits.std()),
@@ -621,8 +636,16 @@ impl Control {
         field: &str,
         value: &Value,
     ) -> Result<WriteOutcome, Error> {
-        self.capture_baseline(op)?;
+        let unread = self.capture_baseline(op)?;
         drop(op.firmware()?); // a stopped start writes nothing more
+        if let Some((_, error)) = unread.into_iter().find(|(unread, _)| *unread == field) {
+            return Ok(WriteOutcome {
+                success: false,
+                error,
+                restored: true,
+                wrote: false,
+            });
+        }
         let (root, supported) = (&op.env.root, self.supported());
         let outcome = match field {
             FIELD_CPU_BOOST => {
@@ -1303,7 +1326,8 @@ impl Control {
         }
         let state = self.settings(&op.env)?;
         let profiles = self.profiles(&op.env, PROFILES)?;
-        self.capture_baseline(op)?; // else the defaults below would replace the system's own values
+        // else the defaults below would replace the system's own values; what was never read was never written either
+        let unread = self.capture_baseline(op)?;
         let baseline = self.baseline(&op.env)?;
         let mut errors = vec![];
         let mut note = |name: &str, done: Result<(bool, String), Error>| match done {
@@ -1335,7 +1359,8 @@ impl Control {
                 .chain([&state]);
             let keys = [field.to_owned(), format!("ac_{field}")];
             let set = |choice: &Object, key: &str| choice.get(key).is_some_and(|v| !v.is_null());
-            if choices.any(|choice| keys.iter().any(|key| set(choice, key))) {
+            let unread = unread.iter().any(|(unread, _)| *unread == field);
+            if !unread && choices.any(|choice| keys.iter().any(|key| set(choice, key))) {
                 let done = self.write_cpu(op, field, &value);
                 note(name, done.map(|done| (done.success, done.error)));
             }
