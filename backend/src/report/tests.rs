@@ -1480,3 +1480,38 @@ fn the_report_is_the_users_file_in_the_folder_the_desktop_uses() {
     other.home = format!("{home}/../deck").into();
     assert!(save("x", &other).unwrap_err().is_refusal());
 }
+
+#[test]
+fn values_are_written_the_way_the_report_always_wrote_them() {
+    for (value, text) in [
+        (json!(7), "7"),
+        (json!(-0.5), "-0.5"),
+        (json!(1.0), "1.0"),
+        (json!(12.0), "12.0"),
+        (json!(1200.0), "1200.0"),
+        (json!(12.5), "12.5"),
+        (json!(123.45), "123.45"),
+        (json!(0.0125), "0.0125"),
+        (json!(0.0001), "0.0001"),
+        (json!(0.00001), "1e-05"),
+        (json!(-1.5e16), "-1.5e+16"),
+        (
+            json!({"spl": [null, true, 1.5]}),
+            "{'spl': [None, True, 1.5]}",
+        ),
+    ] {
+        assert_eq!(collect::shown(&value), text);
+    }
+}
+
+#[test]
+fn an_empty_error_or_status_leaves_no_trace() {
+    let root = console();
+    let mut facts = facts();
+    facts.caps = Ok(json!({"tdp_error": ""}));
+    assert!(!report(&root, facts).contains("TDP error"));
+    let mut record = event(60, "warning", "fan", "slow");
+    record["context"] = json!({"status": ""});
+    write_log(&root, "events.jsonl", &format!("{record}\n"));
+    assert_eq!(events(&root).unwrap(), "fan.slow warning: 1");
+}

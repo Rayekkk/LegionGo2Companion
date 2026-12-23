@@ -1016,6 +1016,35 @@ fn an_interrupted_change_on_a_full_disk_does_not_keep_the_protection_on() {
 }
 
 #[test]
+fn protection_is_never_turned_on_while_the_disk_is_full() {
+    run(async {
+        let rig = Rig::new();
+        rig.call("battery_set_enabled", vec![json!(false)]).await;
+        rig.fill_disk();
+        let on = rig.call("battery_set_enabled", vec![json!(true)]).await;
+        assert_eq!(on["ok"], json!(false));
+        assert!(rig.writes().is_empty(), "{:?}", rig.writes());
+
+        // nor while an interrupted change cannot be settled
+        let rig = Rig::new();
+        rig.call("battery_set_enabled", vec![json!(true)]).await;
+        rig.faults.lock().unwrap().dies_at = Some(("Fast", true));
+        rig.call("battery_set_enabled", vec![json!(false)]).await;
+        let fresh = rig.restarted();
+        fresh.worker().status(&rig.op(Kind::Work).0);
+        rig.fill_disk();
+        let (op, _) = rig.op(Kind::Work);
+        let on = fresh.call(op, "battery_set_enabled", vec![json!(true)]);
+        let on = on.await.unwrap();
+        let error = on["error"].as_str().unwrap();
+        assert!(
+            error.starts_with("Battery recovery could not be saved: "),
+            "{error}"
+        );
+    });
+}
+
+#[test]
 fn a_first_change_on_a_full_disk_writes_nothing() {
     run(async {
         let rig = Rig::new();

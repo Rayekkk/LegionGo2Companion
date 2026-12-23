@@ -573,3 +573,17 @@ fn old_decky_logs_are_removed_but_not_the_current_one_or_links() {
     let file = rotate_decky_logs(&root.0.join("outside"), None, 0);
     assert_eq!(file.unwrap(), 0);
 }
+
+#[test]
+fn quoted_text_escapes_quotes_and_control_characters() {
+    for (text, shown) in [
+        ("plain ~", "'plain ~'"),
+        ("it's", "\"it's\""),
+        ("it's \"so\"", "'it\\'s \"so\"'"),
+        ("a\\b\n\r\t", "'a\\\\b\\n\\r\\t'"),
+        ("\0\x1f \x7f", "'\\x00\\x1f \\x7f'"),
+        ("ż", "'ż'"),
+    ] {
+        assert_eq!(quoted(text), shown);
+    }
+}
