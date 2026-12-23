@@ -134,6 +134,18 @@ TestCase {
         draftLimits();main.showMinimized();appHost.quitAsked();
         compare(appHost.shown,1);tryCompare(find("confirmDialog"),"opened",true);
     }
+    function test_quittingACoveredWindowShowsTheQuestion() {
+        draftLimits();appHost.quitAsked();
+        compare(appHost.shown,1);tryCompare(find("confirmDialog"),"opened",true);
+    }
+    // Started in the tray (--tray): no window was ever shown.
+    function test_quittingWorksBeforeTheWindowWasEverShown_data() { return [
+        {tag:"tray menu",quit:()=>appHost.quitAsked()},{tag:"update or uninstall",quit:()=>appHost.quitRequested()}]; }
+    function test_quittingWorksBeforeTheWindowWasEverShown(data) {
+        main.destroy();
+        main=createTemporaryObject(factory,this,{visible:false});verify(main!==null);
+        data.quit();verify(main.closing);
+    }
     function test_closingToTheTrayKeepsTheDraftAndQuitShowsTheQuestion() {
         appHost.closeToTray=true;appHost.trayVisible=true;draftLimits();
         main.close();compare([main.visible,main.closing,main.editing],[false,false,true]);

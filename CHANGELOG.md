@@ -171,6 +171,7 @@ All notable changes to Legion Go 2 Companion, newest first.
 - **Global** chosen right after a CPU change made the game's profile turns that profile off; before, **This game** came
   back.
 - Overview no longer shows battery protection as off when its state is not known.
+- **Quit** in the tray menu, and the restart after an update, also work when the window has not been opened yet.
 
 ## [2.5.0] - 2026-12-08
 

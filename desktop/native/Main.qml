@@ -25,7 +25,6 @@ ApplicationWindow {
             ["tdp","fan","rgb","battery","display","wifi"].indexOf(id)<0 || shown(id);
     }
     property bool closing:false
-    property bool explicitQuit:false
     // An unsaved draft on the open page; a plugin update waits for it instead of restarting the app.
     readonly property bool editing:!!pageLoader.item && !!pageLoader.item.editing
     // Every page change goes through here: an unsaved draft is dropped only after the page's own question.
@@ -42,11 +41,12 @@ ApplicationWindow {
         else if(!goneAsked || !editing)goneAsked=openPage("overview");
     }
     onPageChanged:Qt.callLater(function(){scroll.contentItem.contentY=0;})
-    function quitApp() { explicitQuit=true;window.close(); }
+    // Not through close(): a window that was never shown (started in the tray) gets no closing event.
+    function quitApp() { if(closing)return;closing=true; bridgeModel.shutdown(); exitTimer.start(); quitWhenSent(); }
     // Quitting asks about an unsaved draft first. A removed plugin cannot save one, and the end of the session never waits.
     function askQuit(ending) {
         if(!editing || !appHost.installed || ending)return false;
-        if(!visible || visibility===Window.Minimized)appHost.showWindow();
+        appHost.showWindow(); // also when another window covers it
         pageLoader.item.confirmLeave(quitApp);return true;
     }
     function leaveApp() { if(!askQuit(editing && appHost.sessionEnding()))quitApp(); }
@@ -61,11 +61,11 @@ ApplicationWindow {
     font.pixelSize:theme.font
     Backend { id:bridgeModel; transport:rpc;host:appHost; page:window.page; windowActive:window.visible && window.visibility!==Window.Minimized && !window.closing }
     onClosing:function(event) {
-        if(!explicitQuit && !closing && (editing || appHost.closeToTray)) {
+        if(!closing && (editing || appHost.closeToTray)) {
             const ending=appHost.sessionEnding();
             if(!ending && appHost.closeToTray && appHost.hideWindow() || askQuit(ending)){event.accepted=false;return;}
         }
-        if(!closing) { event.accepted=false; closing=true; bridgeModel.shutdown(); exitTimer.start(); quitWhenSent(); }
+        if(!closing) { event.accepted=false; quitApp(); }
     }
     // Quit once the cleanup requests are answered; 1.5 s is the upper bound.
     function quitWhenSent() { if(closing && rpc.pending===0)Qt.quit(); }
