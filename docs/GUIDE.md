@@ -707,6 +707,9 @@ Mode, across sleep, restarts, plugin updates and reinstalls, with games and HDR 
 firmware installs were supervised and only reinstalled the version already there; an update to a newer
 version has not been tested yet.
 
+Version 3.0.0 was also checked on the same console with SteamOS 3.9.10 and Decky Loader 4.0.0: the module
+settings, short sleeps, restarts of Decky, and how the Desktop app closes and restarts after an update.
+
 Other consoles rely on reports from their owners:
 
 - **Legion Go 2 Z2 (83N1):** lighting and sleep/wake recovery work
