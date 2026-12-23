@@ -88,6 +88,8 @@ struct Behaviour {
     /// Its next run takes a moment, in which this stop comes; ended before, it sets only the first limit.
     slow: Option<Stop>,
     infos: usize,
+    /// When each run of RyzenAdj began, `--info` too.
+    ran_at: Vec<Duration>,
     archive: Archive,
     downloads: usize,
 }
@@ -233,6 +235,7 @@ impl Io for Machine {
         if self.state.lock().unwrap().unstartable {
             return Err(io::Error::from(io::ErrorKind::PermissionDenied).into());
         }
+        self.state.lock().unwrap().ran_at.push(self.clock.now());
         let set = |count: usize| {
             let watts = |arg: &&str| arg.split('=').nth(1)?.parse::<f64>().ok();
             let mut limits = self.smu();
@@ -433,6 +436,7 @@ impl Bench {
                 hung: vec![],
                 slow: None,
                 infos: 0,
+                ran_at: vec![],
                 archive: Archive::Offline,
                 downloads: 0,
             }),

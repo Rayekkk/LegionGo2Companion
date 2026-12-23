@@ -92,6 +92,8 @@ pub(crate) struct Ryzenadj {
     writes: Arc<AtomicU64>,
     /// When the time of a stop is over.
     ends: Arc<Mutex<Option<Instant>>>,
+    /// No run before this moment of the clock.
+    not_before: Arc<Mutex<Duration>>,
 }
 
 impl Ryzenadj {
@@ -102,7 +104,13 @@ impl Ryzenadj {
             sha256: sha256.to_owned(),
             writes,
             ends: Arc::default(),
+            not_before: Arc::default(),
         }
+    }
+
+    /// Every run, also `--info`, waits for this moment.
+    pub(crate) fn hold_until(&self, at: Duration) {
+        *locked(&self.not_before) = at;
     }
 
     pub(crate) fn folder(&self) -> &Path {
@@ -197,6 +205,11 @@ impl Ryzenadj {
     }
 
     fn run(&self, op: &Op, args: &[&str], limit: Duration) -> Result<Ran, Error> {
+        let not_before = *locked(&self.not_before);
+        let wait = not_before.saturating_sub(op.env.clock.now());
+        if !wait.is_zero() {
+            op.pause(wait)?;
+        }
         let late = op.stopping();
         let limit = match late {
             true => limit.min(self.left()),

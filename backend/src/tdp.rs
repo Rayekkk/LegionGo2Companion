@@ -29,7 +29,7 @@ use crate::core::device::{Console, Device};
 use crate::core::work::{Monitor, Op, STOPPED};
 use crate::core::{Env, Fut, Module};
 use crate::diag::{Key, shown};
-use control::{AC_ROUNDS, Control};
+use control::{AC_ROUNDS, Control, FIRMWARE_SETTLE};
 use edits::{CpuScope, NewLimits};
 use io::{Io, RealIo};
 use limits::{FIELD_CPU_BOOST, FIELD_EPP, flag};
@@ -336,6 +336,7 @@ impl Tdp {
         if extras_supported(limits.console) && control.helper.verified() {
             match control.check_helper(op) {
                 Ok(()) => control.inner().limits.helper = true,
+                Err(error) if error.name() == STOPPED => return Err(error),
                 Err(error) => helper_failed(op, control, &error),
             }
         }
@@ -416,6 +417,9 @@ impl Module for Tdp {
         Box::pin(async move {
             *self.cancels.borrow_mut() = Cancels::default();
             let control = self.control();
+            // the process before this one, or the module's last stop, may have written the firmware's limits until now
+            let settled = op.env.clock.now() + FIRMWARE_SETTLE;
+            control.helper.hold_until(settled);
             {
                 let mut inner = control.inner();
                 inner.ready = false;

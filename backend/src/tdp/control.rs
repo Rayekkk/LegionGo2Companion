@@ -48,7 +48,7 @@ const WMI_VERIFY: Duration = Duration::from_secs(30);
 const AC_CACHE: Duration = Duration::from_secs(60);
 /// Measured on a Legion Go 2: within 0.5 s of a ppt_* write the firmware puts its own limits into the SMU, over what
 /// RyzenAdj wrote meanwhile. Twice that.
-const FIRMWARE_SETTLE: Duration = Duration::from_secs(1);
+pub(crate) const FIRMWARE_SETTLE: Duration = Duration::from_secs(1);
 /// After a charger change the firmware moves the limits again for some seconds: the waits before each look at them.
 pub(crate) const AC_ROUNDS: [Duration; 4] = [
     Duration::from_millis(500),

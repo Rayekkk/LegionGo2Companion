@@ -86,6 +86,8 @@ All notable changes to Legion Go 2 Companion, newest first.
 - On the Go S saved limits are no longer lowered when the firmware allows less, or does not answer, for a while.
 - A RyzenAdj helper that hangs no longer keeps the limits and CPU settings from being given back when the plugin stops, and
   **Retry helper download** fetches one whose file disappeared.
+- RyzenAdj, which **Allow up to 50 W** needs, no longer runs in the first second after a restart or update of the plugin, when
+  the firmware may still be applying its own limits.
 - A change made just as a game's own profile is turned off no longer replaces that profile.
 - Where nothing can set the limits, a game's CPU settings can be turned on and off, its profile can be deleted, and the TDP
   module can be turned off if RyzenAdj was never downloaded.

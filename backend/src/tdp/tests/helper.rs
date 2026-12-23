@@ -48,6 +48,68 @@ fn extras_run_after_the_firmware_took_its_nearest_limits_and_settled() {
     });
 }
 
+/// The process before this one may have written the firmware's limits just before it was stopped.
+#[test]
+fn after_a_reload_ryzenadj_waits_until_the_firmware_has_settled() {
+    let second = Duration::from_secs(1);
+    run(async {
+        let bench = Bench::new("83N0").with_extras([35, 50, 50]);
+        bench.machine.put(&format!("{PROFILE}/profile"), "custom");
+        for (name, watts) in PPT.iter().zip(["35", "37", "45"]) {
+            let path = format!("{WMI}/{name}/current_value");
+            bench.machine.put(&path, watts);
+        }
+        let began = bench.env.clock.now();
+        bench.state().wmi_written = began;
+        let bench = bench.started().await;
+        assert_eq!(bench.wrote(), [FULL], "the firmware has its limits");
+        // the question whether it knows the processor waits too, and what follows does not wait again
+        assert_eq!(bench.state().ran_at, [began + second; 2]);
+        assert_eq!(bench.machine.smu(), [35.0, 50.0, 50.0]);
+
+        // the module turned off and on again: its stop may have written too
+        bench.unload().await;
+        bench.state().ran_at.clear();
+        let again = bench.env.clock.now();
+        let bench = bench.started().await;
+        assert_eq!(bench.state().ran_at[0], again + second);
+
+        // a start that took longer waits no more
+        bench.unload().await;
+        bench.state().ran_at.clear();
+        let (clock, late) = (bench.env.clock.clone(), bench.env.clock.now() + second * 3);
+        bench.state().on_read = Some(Box::new(move |_| {
+            clock.advance(late.saturating_sub(clock.now()))
+        }));
+        let bench = bench.started().await;
+        assert_eq!(bench.state().ran_at[0], late);
+        bench.unload().await;
+    });
+    // a stop meanwhile: it never runs, and that is no failure
+    run(async {
+        let bench = Bench::new("83N0").with_extras([35, 50, 50]);
+        bench.applies().await;
+        let (start, stop) = bench.start();
+        bench.state().on_read = Some(Box::new(move |path| {
+            if path.ends_with("ppt_pl3_fppt/max_value") {
+                stop.request();
+            }
+        }));
+        assert_eq!(start.await.unwrap_err().name(), "StartStopped");
+        assert_eq!(bench.state().ran_at, []);
+        assert_eq!(bench.wrote(), [""; 0]);
+        assert!(bench.env.diag.find("helper_ready").is_none());
+    });
+    // without RyzenAdj nothing waits
+    run(async {
+        let bench = Bench::new("83N0");
+        let began = bench.env.clock.now();
+        let bench = bench.started().await;
+        assert!(bench.env.clock.now() < began + second);
+        bench.unload().await;
+    });
+}
+
 #[test]
 fn inside_the_firmwares_range_ryzenadj_never_writes() {
     run(async {
