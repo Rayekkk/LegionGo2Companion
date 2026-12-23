@@ -828,6 +828,7 @@ impl Worker {
     fn release_locked(&self, op: &Op, persist: bool) -> Result<(), Error> {
         let old = self.load_state(&op.env)?;
         let mut failures = Vec::new();
+        let mut asleep = false;
         if let Some(mut owner) = old.ownership.clone() {
             let chosen = ControllerState::system(Some(owner.clone()));
             if persist && chosen != old {
@@ -841,7 +842,8 @@ impl Worker {
             if owner.filters_changed() || !held.is_empty() {
                 match self.receiver(op, console) {
                     Some(physical) => {
-                        failures = self.give_back(op, console, &physical, &mut owner, &held)
+                        (failures, asleep) =
+                            self.give_back(op, console, &physical, &mut owner, &held)
                     }
                     None => failures.push(
                         "The controller is unavailable; restoration remains pending.".to_owned(),
@@ -866,7 +868,11 @@ impl Worker {
         let mut g = self.lock();
         g.service_watch.clear();
         g.conflict = false;
-        g.error = text.clone();
+        // a pad that only sleeps is no error: `recovery_pending` tells that the rest finishes by itself
+        g.error = match persist && asleep {
+            true => String::new(),
+            false => text.clone(),
+        };
         g.status_cache = None;
         match failures.is_empty() {
             true => Ok(()),
@@ -874,7 +880,7 @@ impl Worker {
         }
     }
 
-    /// What could not be given back; `owner` then says what is left.
+    /// What could not be given back, and whether only because a pad sleeps; `owner` then says what is left.
     fn give_back(
         &self,
         op: &Op,
@@ -882,15 +888,24 @@ impl Worker {
         physical: &HidRecord,
         owner: &mut Ownership,
         held: &[&'static str],
-    ) -> Vec<String> {
+    ) -> (Vec<String>, bool) {
         let mut failures = Vec::new();
+        let mut asleep = 0;
         // the pads first: they answer at once, an InputPlumber that hangs uses up the time of a stop
         if !held.is_empty() {
             match Pads::open(&*self.hw, op, console) {
                 Err(error) => failures.push(shown(&error)),
                 Ok(pads) => {
                     for side in held {
-                        let given = put_back(&pads, side, owner.imu_baseline.get(side));
+                        let own = owner.imu_baseline.get(side);
+                        let given = match pads.read(side) {
+                            Ok(actual) if actual == own => Ok(()),
+                            Ok(_) => pads.change(side, !own, own),
+                            Err(error) => {
+                                asleep += 1;
+                                Err(error)
+                            }
+                        };
                         owner.pad_returns(side, given.is_ok());
                         if let Err(error) = given {
                             failures.push(shown(&error));
@@ -908,10 +923,11 @@ impl Worker {
                 Err(error) => failures.push(shown(&error)),
             }
         }
+        let only_asleep = asleep > 0 && failures.len() == asleep;
         if !failures.is_empty() {
             failures.push("Restoration remains pending.".into());
         }
-        failures
+        (failures, only_asleep)
     }
 
     fn give_back_filters(
@@ -940,7 +956,10 @@ impl Worker {
     fn note(&self, env: &Env, checked: Result<(), Error>) {
         let conflict = {
             let mut g = self.lock();
-            g.error = checked.as_ref().err().map(shown).unwrap_or_default();
+            // what is still to be given back has said so itself
+            if !matches!(&checked, Err(error) if error.name() == RESTORE_PENDING) {
+                g.error = checked.as_ref().err().map(shown).unwrap_or_default();
+            }
             g.status_cache = None;
             g.conflict
         };

@@ -103,6 +103,7 @@ Behaviour that is changed on purpose, with its tests:
 | A firmware check older than 15 minutes still offered Download or Install. | The status shows it as no check, with the reason; a running install is not touched. | `a_step_that_would_be_refused_for_its_age_is_not_offered` |
 | The button after an interrupted charging change dropped the saved protection choice. | It sets the saved choice again, which finishes the change first. | `setting_the_saved_choice_finishes_an_interrupted_change_and_keeps_it` |
 | Lights taken over while black or at brightness 0 stayed dark after a color change or the switch. | A color or turning them on starts at 50% when the brightness is 0. | `dark_lights_that_were_taken_over_light_up_with_a_color_or_the_switch` |
+| Choosing System default while a controller slept showed an error and asked to restore first. | The choice waits like that of one controller, without an error, and finishes when the controller answers. | `holds_up_neither_the_filters_nor_the_choice_of_system_default` |
 
 Differences that are intended:
 

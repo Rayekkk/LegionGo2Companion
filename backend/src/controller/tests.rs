@@ -214,8 +214,12 @@ mod a_pad_that_does_not_answer {
             let status = rig.choose("system").await.unwrap();
             assert_eq!(status["gyro_source"], "system");
             assert_eq!(status["recovery_pending"], true);
-            let text = format!("{SILENT_LEFT} Restoration remains pending.");
-            assert_eq!(status["error"], text);
+            // it waits like the choice of the other pad: no error, also after the checks that find it asleep
+            assert_eq!(status["error"], "");
+            rig.seconds(15).await;
+            let status = rig.status().await;
+            assert_eq!(status["recovery_pending"], true);
+            assert_eq!(status["error"], "");
             assert_eq!(rig.state().ours(), [FOREIGN]);
             assert_eq!(rig.state().bypass(), [true, false]);
             // 2.5.0 can go on from this journal: the pad is at `previous`, on its way to `applied`

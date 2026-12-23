@@ -321,8 +321,9 @@ Turning the module off leaves the controllers at their current time.
 Selecting a controller turns on its gyro reporting and routes its motion through InputPlumber.
 Until the route is confirmed, the description says **Not confirmed yet…**; **Show details**
 shows the current route. **System default** restores the previous settings Companion still
-manages. If a controller sleeps while you change the source, the page says **Waiting for a controller**:
-your choice is saved and the rest finishes when it wakes. If the page reports an error or another app's change,
+manages. If a controller that you did not choose sleeps while you change the source, the page says
+**Waiting for a controller**: your choice is saved and the rest finishes when it wakes. The controller
+you choose has to be awake. If the page reports an error or another app's change,
 use **Restore previous controller settings**, then choose the source again.
 
 The test only reads existing reports: it does not turn on sensors, calibrate the console or
