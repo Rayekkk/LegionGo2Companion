@@ -30,7 +30,7 @@ export function savedTuning(limits: { spl: number; sppt: number; fppt: number },
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 /** One's own limits from before a preset replaced them. */
-export interface OwnLimits { custom_spl?: number; custom_sppt?: number; custom_fppt?: number }
+interface OwnLimits { custom_spl?: number; custom_sppt?: number; custom_fppt?: number }
 export interface Settings extends OwnLimits { spl: number; sppt: number; fppt: number; enabled: boolean;
                        active_preset?: string; advanced_tdp_control?: boolean; separate_battery_presets?: boolean;
                        running?: RunningLimits }

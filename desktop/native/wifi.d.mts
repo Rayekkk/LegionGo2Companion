@@ -26,7 +26,6 @@ export interface WifiStatus {
 export const POLICY_ACTIONS: Record<Policy, WifiAction>;
 export const CONFIRMATIONS: Record<"five_six_only" | "six_ghz_only", { title: string; ok: string; text: string }>;
 export const CHANGED: string;
-export const UNVERIFIED: string;
 export function operationProblem(action: WifiAction, before: WifiStatus | null | undefined, after: WifiStatus | null | undefined,
   answer?: { better_band_found?: boolean; message?: string } | null): string;
 export function savedPolicy(status?: WifiStatus | null): Policy;

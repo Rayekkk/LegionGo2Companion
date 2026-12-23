@@ -12,7 +12,7 @@ export const CONFIRMATIONS = {
     text: "This network will be used only on 6 GHz, also after a restart. Away from its 6 GHz signal it won't connect until you choose Automatic. Other saved networks are not limited." },
 };
 export const CHANGED = "Wi-Fi changed. Choose again.";
-export const UNVERIFIED = "The final connection or setting could not be verified. Check the current Wi-Fi state.";
+const UNVERIFIED = "The final connection or setting could not be verified. Check the current Wi-Fi state.";
 
 function bandName(frequency) {
   const value = Number(frequency);

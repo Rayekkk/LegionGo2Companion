@@ -392,12 +392,6 @@ fn repr(value: &Value) -> String {
 /// A float as the report writes it: the shortest digits that read back the same, plain notation between
 /// 1e-4 and 1e16.
 fn float_text(f: f64) -> String {
-    if f.is_nan() {
-        return "NaN".into();
-    }
-    if f.is_infinite() {
-        return if f > 0.0 { "Infinity" } else { "-Infinity" }.into();
-    }
     let sci = format!("{f:e}");
     let (mantissa, exp) = sci.split_once('e').expect("{:e} has an exponent");
     let exp: i32 = exp.parse().expect("an integer exponent");
