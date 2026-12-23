@@ -342,6 +342,10 @@ fn patching_and_disabling_edid_fix_round_trip() {
         assert_eq!(st["edid_fix"], json!(false));
         assert_eq!(std::fs::read(&rig.edid_file).unwrap(), original);
 
+        // The answer already holds the result: the page never calls the console's own screen one without need.
+        let st = rig.call("display_set_edid_fix", vec![json!(true)]).await;
+        assert_eq!(st["edid_patched"], json!(true));
+
         rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
     });
 }
