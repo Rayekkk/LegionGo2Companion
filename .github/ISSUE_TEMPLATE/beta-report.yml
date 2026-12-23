@@ -35,7 +35,7 @@ body:
     attributes:
       label: Decky version
       description: Shown in Decky under Settings → General.
-      placeholder: "3.3.1"
+      placeholder: "4.0.0"
     validations:
       required: true
   - type: textarea
