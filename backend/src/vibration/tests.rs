@@ -1379,9 +1379,46 @@ fn a_wake_writes_only_what_the_pad_lost() {
             hw.attrs.insert("rumble_intensity".into(), "off".into());
         }
         let op = rig.op(Kind::Work).0;
-        let answer = run_reapply(&op, &rig.module.worker()).await.unwrap();
+        let answer = run_reapply(&op, &rig.module.worker(), true).await.unwrap();
         assert_eq!(answer["ok"], json!(true));
         assert_eq!(rig.writes(), [("rumble_intensity".into(), "medium".into())]);
+        rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+    });
+}
+
+/// The later pad gets its mode when it answers, not at the next check; the button does not wait for one that sleeps.
+#[test]
+fn a_wake_waits_for_the_later_pad_and_the_button_does_not() {
+    run(async {
+        let rig = Rig::used();
+        rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+        let mode = || rig.hw.lock().unwrap().attrs["left_handle/rumble_mode"].clone();
+        let wanted = mode();
+        assert_ne!(wanted, "racing");
+        let worker = rig.module.worker();
+        let op = rig.op(Kind::Work).0;
+
+        set_mode(&rig, "left", "unknown");
+        let began = Instant::now();
+        let answer = run_reapply(&op, &worker, false).await.unwrap();
+        assert_eq!(answer["ok"], json!(true));
+        assert!(began.elapsed() < REAPPLY_STEP, "{:?}", began.elapsed());
+
+        let answers = async {
+            tokio::time::sleep(Duration::from_millis(1200)).await;
+            set_mode(&rig, "left", "racing");
+        };
+        let (answer, ()) = tokio::join!(run_reapply(&op, &worker, true), answers);
+        assert_eq!(answer.unwrap()["ok"], json!(true));
+        assert_eq!(mode(), wanted);
+        assert!(began.elapsed() < Duration::from_secs(3));
+
+        // one that stays asleep ends the wait, and is no failure
+        set_mode(&rig, "left", "unknown");
+        let began = Instant::now();
+        let answer = run_reapply(&op, &worker, true).await.unwrap();
+        assert_eq!(answer["ok"], json!(true));
+        assert!(began.elapsed() < REAPPLY_WAIT + 2 * REAPPLY_STEP);
         rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
     });
 }

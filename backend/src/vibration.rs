@@ -1273,12 +1273,8 @@ impl Worker {
     fn silent_pads(&self, op: &Op, sys_path: &Path) -> Result<Vec<&'static str>, Error> {
         let baseline = self.valid_store(&op.env)?.get(SETTINGS_KEY_BASELINE)?;
         let mut silent = unread_pads(baseline.as_ref());
-        let Ok(_held) = op.controller() else {
-            return Ok(silent);
-        };
-        for attr in PAD_ATTRS {
-            let answer = self.hw.read_attr(&sys_path.join(attr));
-            if !silent.contains(&attr) && answer.is_ok_and(|answer| answer == UNKNOWN) {
+        for attr in self.unknown_pads(op, sys_path) {
+            if !silent.contains(&attr) {
                 silent.push(attr);
             }
         }
@@ -1286,6 +1282,28 @@ impl Worker {
             silent = unread_pads(baseline.as_ref()); // none answers: the write tells
         }
         Ok(silent)
+    }
+
+    /// The mode attributes of the pads that say they have not answered yet.
+    fn unknown_pads(&self, op: &Op, sys_path: &Path) -> Vec<&'static str> {
+        let Ok(_held) = op.controller() else {
+            return vec![];
+        };
+        let mut pads = PAD_ATTRS.to_vec();
+        pads.retain(|attr| {
+            let answer = self.hw.read_attr(&sys_path.join(attr));
+            answer.is_ok_and(|answer| answer == UNKNOWN)
+        });
+        pads
+    }
+
+    /// Whether a change now would leave out a pad that is still to answer.
+    fn pad_missing(&self, op: &Op) -> Result<bool, Error> {
+        let Some(path) = self.get_device_path(&op.env.root) else {
+            return Ok(false);
+        };
+        let baseline = self.valid_store(&op.env)?.get(SETTINGS_KEY_BASELINE)?;
+        Ok(!unread_pads(baseline.as_ref()).is_empty() || !self.unknown_pads(op, &path).is_empty())
     }
 
     /// The text for a change that did not reach the pads.
@@ -1704,23 +1722,27 @@ impl Worker {
     }
 }
 
-async fn run_reapply(op: &Op, worker: &Worker) -> Result<Value, Error> {
+/// After a wake (`woke`) also a pad that answers later than the other is waited for.
+async fn run_reapply(op: &Op, worker: &Worker, woke: bool) -> Result<Value, Error> {
     let deadline = Instant::now() + REAPPLY_WAIT;
     let mut first = true;
     loop {
         let w = worker.clone();
         let do_forget = first || w.is_go_s(&op.env.root);
         first = false;
-        let (applied, values) = op
+        let (applied, values, late) = op
             .blocking(move |op| {
                 if do_forget {
                     w.lock().forget_device();
                 }
-                w.apply_active(op, None)
+                // before the apply: a pad that answers only during it may have been left out
+                let late = woke && w.pad_missing(op)?;
+                let (applied, values) = w.apply_active(op, None)?;
+                Ok((applied, values, late))
             })
             .await?;
         let state = json!({"settings": values.to_json()});
-        if applied || Instant::now() >= deadline {
+        if applied && !late || Instant::now() >= deadline {
             let ev = op
                 .transition(
                     "profile_apply",
@@ -1751,7 +1773,7 @@ async fn drift_loop(op: Op, worker: Worker) -> Result<(), Error> {
             continue;
         }
         if resume.resumed() {
-            match run_reapply(&op, &worker).await {
+            match run_reapply(&op, &worker, true).await {
                 Ok(answer) => {
                     if answer["ok"] == json!(true) {
                         worker.lock().drift_interval = DRIFT_INTERVAL;
@@ -2198,7 +2220,7 @@ impl Module for Vibration {
                     })
                     .await
                 }
-                "vibe_reapply" => run_reapply(&op, &worker).await,
+                "vibe_reapply" => run_reapply(&op, &worker, false).await,
                 "vibe_set_profile_overwrite" => {
                     let app = args.first().cloned();
                     let enabled = args.get(1).cloned();
