@@ -589,6 +589,30 @@ run(async () => {
     assert.ok(field(view, 'Sustained power · 20 W'), 'Discard brings the saved limits back');
     assert.equal(customSection(view).props.title, 'Custom limits'); charger.unmount();
   });
+  const silentGame = { advanced_tdp_control: true, get_game_profile: () => separateProfile(WATTS.silent, 'silent', WATTS.balanced, 'balanced') };
+  const slider = view => find(view, n => /^Sustained power · /.test(n.props?.label));
+  await test('Custom without own limits goes back to the running preset when it is left', async () => {
+    for (const moved of [true, false]) {
+      const h = mount({ game: 222, responses: silentGame }); await ready(h);
+      pickPreset(h, 'custom'); await settle();
+      if (moved) slider(h.render()).props.onChange(12);
+      const target = data => field(h.render(), 'Edit settings for').props.onChange({ data });
+      target('charger');
+      assert.equal(h.modals.length, moved ? 1 : 0); if (moved) h.modals.at(-1).props.onOK();
+      await settle(); h.render(); target('battery'); const view = h.render();
+      assert.equal(presetButton(view, 'silent').props.children, '> Silent');
+      assert.equal(customSection(view), undefined); assert.equal(count(h, 'apply_tdp'), 0); h.unmount();
+    }
+  });
+  await test('Separate boost limits drops a draft to the running preset and keeps Custom that was only picked', async () => {
+    for (const moved of [true, false]) {
+      const h = mount({ responses: withAdvanced({ ...customSettings, spl: 8000, sppt: 15000, fppt: 20000, active_preset: 'silent' }) }); await ready(h);
+      pickPreset(h, 'custom'); await settle();
+      if (moved) slider(h.render()).props.onChange(12);
+      field(h.render(), 'Separate boost limits').props.onChange(false); await settle();
+      assert.equal(presetButton(h.render(), moved ? 'silent' : 'custom').props.children, moved ? '> Silent' : '> Custom'); h.unmount();
+    }
+  });
   await test('a game change says that it dropped an unsaved draft', async () => {
     const h = mount({ game: 111 }); await ready(h);
     const dropped = () => h.toasts.filter(t => t.body === 'Unsaved limits dropped: the game changed.').length;

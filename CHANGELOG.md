@@ -118,6 +118,7 @@ All notable changes to Legion Go 2 Companion, newest first.
 - A change that failed before anything was written shows only the reason; "previous target restored" is added only when
   something was put back.
 - The page follows the running game also when the backend answered about it late or not at all.
+- Leaving **Custom** without **Apply** shows the preset that still runs again, instead of staying on Custom.
 
 **WiFi**
 - Band settings work with network names that are not ASCII and with more than 32 saved networks, and undoing a change

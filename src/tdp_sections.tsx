@@ -47,14 +47,17 @@ export const powerSection = (s: TdpState) => {
     cpuBusyOwnersRef, separateBattery, batteryPresets, running: backendRunning } = s;
   /** Run `proceed` now, or after confirming that the unsaved Custom limits are dropped. */
   const askDiscard = (proceed: () => void) => {
-    if (!dirtyRef.current) return proceed();
-    confirmAction("Discard unsaved changes?", "Your changes to these limits haven't been applied.", "Discard", () => {
+    // Custom that was only picked gives way without a question: the preset still runs.
+    const leave = () => {
       const base = draftBaseRef.current;
       if (base) (base.ac ? setAcTuning : setTuning)(base.tuning);
       if (base?.preset) (base.ac ? setAcPreset : setBatteryPreset)(base.preset);
       clearDraft();
       proceed();
-    }, { destructive: true });
+    };
+    if (!dirtyRef.current) return leave();
+    confirmAction("Discard unsaved changes?", "Your changes to these limits haven't been applied.", "Discard", leave,
+      { destructive: true });
   };
 
   // ── Preset handler ────────────────────────────────────────────────────────────
@@ -73,8 +76,8 @@ export const powerSection = (s: TdpState) => {
         : getSettings()).catch(() => null);
       if (!operationCurrent(scope)) return;
       const own = ownTuning(saved, advancedTdpControl, caps, minW);
+      draftBaseRef.current = { ac: editingAc, tuning: active, preset: prevPreset };
       if (own) {
-        draftBaseRef.current = { ac: editingAc, tuning: active, preset: prevPreset };
         dirtyRef.current = true;
         setDirty(true);
         setActive(own);
@@ -270,7 +273,7 @@ export const customLimitsSection = (s: TdpState) => {
     setSavedAcPreset, setGlobalProfile } = s;
   const om      = offsetMax(active.spl, caps);
   const editActive = (next: Tuning) => {
-    if (!dirtyRef.current) draftBaseRef.current = { ac: editingAc, tuning: active };
+    draftBaseRef.current ??= { ac: editingAc, tuning: active };
     dirtyRef.current = true;
     setDirty(true);
     setActive(next);
@@ -364,7 +367,7 @@ export const moreSection = (s: TdpState) => {
     setPerGame, setProfileExists, profileExists, setAcSeparate, acSeparate, setEditingAc, game, enabled,
     savedPreset, setSavedPreset, savedAcPreset, setSavedAcPreset, globalProfile, setGlobalProfile,
     adoptGlobalSettings, loading, cpuBusy, tdpAvailable, operationLoading, details, setDetails, info, cpuNote,
-    separateBattery, setSeparateBattery, draftBaseRef } = s;
+    separateBattery, setSeparateBattery, draftBaseRef, dirtyRef } = s;
   const deleteProfile = async () => {
     if (!game) return;
     const op = beginOperation(tdpAvailable);
@@ -468,7 +471,11 @@ export const moreSection = (s: TdpState) => {
         setTuning(savedTuning(p, p.preset, presets, checked, caps, minW).tuning);
         setAcTuning(savedTuning(ac, ac.ac_preset, presets, checked, caps, minW).tuning);
       }
+      // A dropped draft gives way to what runs; Custom that was only picked stays open with its new sliders.
+      const base = draftBaseRef.current, dropped = dirtyRef.current;
       clearDraft();
+      if (base?.preset && dropped) (base.ac ? setAcPreset : setBatteryPreset)(base.preset);
+      else if (base?.preset) draftBaseRef.current = base;
     } catch (error) {
       if (operationCurrent(op)) showError("advanced", error);
     }

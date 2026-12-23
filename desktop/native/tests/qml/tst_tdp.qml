@@ -117,6 +117,17 @@ TestCase {
         verify(field("Slow boost").visible());verify(field("Fast boost").visible());
         compare(limits(),[20,21,22],"Separate boost limits starts from the saved values");
     }
+    function test_aDroppedDraftGivesWayToTheRunningPreset() {
+        start(true,8,15,20);
+        fake.data=Object.assign({},fake.data,{get_settings:Object.assign(settings(true,8,15,20),{active_preset:"silent"})});
+        panel.loadPower();compare(panel.powerPreset,"silent");
+        panel.choosePreset("custom");fake.changed("get_settings");compare(panel.powerPreset,"custom","only picked: polling keeps it");
+        fake.mutationDone("set_advanced_tdp_control",null,true);compare(panel.powerPreset,"custom");
+        field("Sustained power").set(12);verify(panel.powerDirty);
+        field("Custom limits").set("discard");compare([panel.powerPreset,panel.powerDirty],["silent",false]);compare(limits(),[8,15,20]);
+        panel.choosePreset("custom");field("Sustained power").set(12);
+        fake.mutationDone("set_advanced_tdp_control",null,true);compare([panel.powerPreset,panel.powerDirty],["silent",false]);
+    }
     function test_separateBatteryPresetsSwitchAndBatteryValues() {
         start(true,16,25,30);
         const caps=fake.data.get_caps;

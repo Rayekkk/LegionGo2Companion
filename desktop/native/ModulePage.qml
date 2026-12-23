@@ -375,7 +375,7 @@ RowLayout {
                     available:()=>boostRoom().sppt>0,note:()=>boostNote(powerDraft.spptOff,boostRoom().sppt)}),
                 number("Fast boost",()=>powerDraft.fpptOff,v=>editPower("fppt",v),0,()=>boostRoom().fppt || 1,{kind:"range",join:true,prefix:"+",suffix:" W",visible:()=>powerLoaded && powerPreset==="custom" && tdpAdvanced(),
                     available:()=>boostRoom().fppt>0,note:()=>boostNote(powerDraft.fpptOff,boostRoom().fppt)}),
-                field("","buttons",()=>powerDirty?"Unsaved changes":"",id=>{ if(id==="apply")applyPower(); else { powerDirty=false; customPicked=powerPreset==="custom"; loadPower(); } },
+                field("","buttons",()=>powerDirty?"Unsaved changes":"",id=>{ if(id==="apply")applyPower(); else { powerDirty=false; customPicked=false; loadPower(); } },
                     {name:"Custom limits",join:true,visible:()=>powerLoaded && powerPreset==="custom",available:()=>profileReady() && !!s("get_caps").tdp_available && !!s("get_settings").enabled,
                      choices:()=>[{id:"apply",label:applyLabel(),tone:"primary",enabled:powerDirty},{id:"discard",label:"Discard",enabled:powerDirty}]}),
                 text("Limits now",()=>Tdp.limitsText(s("get_tdp_info"))),
@@ -562,7 +562,7 @@ RowLayout {
             if(method==="modules_set_enabled")panel.applyingModule="";
             if(method.startsWith("wifi_") && panel.wifiCheck)panel.wifiCheck=success?Object.assign({},panel.wifiCheck,{done:true,answer:result}):null;
             // Switching the boost model drops the draft, as in Decky.
-            if(method==="set_advanced_tdp_control" && success) { panel.powerDirty=false; panel.loadPower(); }
+            if(method==="set_advanced_tdp_control" && success) { if(panel.powerDirty)panel.customPicked=false; panel.powerDirty=false; panel.loadPower(); }
             if(method==="apply_tdp" || method==="set_game_ac_profile") {
                 if(success) { panel.powerDirty=false; panel.customPicked=false; }
                 panel.powerNotice=success && result?.stored ? "Saved for "+panel.gameTitle(panel.editGame)+". It applies when the game starts." :
