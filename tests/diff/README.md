@@ -124,5 +124,6 @@ Differences that are intended:
   unknown version. The panel sends only texts.
 - A module the console does not have is not reported as `ready`; both interfaces hide it either way.
 - A fan reading that fails because `/dev/port` is missing does not name the file: errors in the panel have no paths.
+- Turning the Fan module off while the fan cannot be read is refused once; the same choice again turns it off.
 - An empty `resume` of a module that is off is not saved; 2.5.0 reads a missing one as empty.
 - `nmcli` is asked for more fields at once, and the device report asks `journalctl` in another order. Both only read.

@@ -67,8 +67,8 @@ range unless you turn on **Allow up to 50 W**. Uninstalling hands the hardware b
 | Requirement | Details |
 |---|---|
 | **Device** | Legion Go 2. Tested on the 83N0 model. Legion Go and Legion Go S are an [early beta](docs/GUIDE.md#compatibility) |
-| **System** | SteamOS 3.8 or newer, tested on 3.9.5. Display needs 3.9; on 3.8 it only offers the HDR fix |
-| **Plugin loader** | [Decky Loader](https://decky.xyz) |
+| **System** | SteamOS 3.8 or newer, tested on 3.9.5 and 3.9.10. Display needs 3.9; on 3.8 it only offers the HDR fix |
+| **Plugin loader** | [Decky Loader](https://decky.xyz) 4.0.0 or newer |
 | **Extra packages** | None. The Desktop app uses the Qt that comes with SteamOS |
 
 Not checked yet: updating the controllers to a newer firmware (I only reinstalled the current one). The Legion Go and the Legion Go S 83L3 have not been tested at all, and other models only [in part, by their owners](docs/GUIDE.md#what-was-tested).
