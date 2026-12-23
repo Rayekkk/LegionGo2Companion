@@ -296,6 +296,28 @@ fn a_profile_is_turned_on_and_off_where_nothing_sets_limits() {
     });
 }
 
+/// The game goes on with the CPU settings of Global.
+#[test]
+fn a_profile_is_deleted_where_nothing_sets_limits() {
+    run(async {
+        let mut profile = values(SILENT, "silent");
+        profile["epp"] = json!("power");
+        let mut global = values(BALANCED, "balanced");
+        global["epp"] = json!("balance_power");
+        let saved = json!({"settings": global, "game_profiles": {"7": profile}});
+        let bench = Bench::new("83N0").saved_as(saved);
+        std::fs::remove_dir_all(bench.root.0.join("sys/class/firmware-attributes")).unwrap();
+        let bench = bench.started().await;
+        bench.play("7");
+        bench.pass_after(60).await;
+        assert_eq!(bench.cpu().1, "power");
+        bench.call("delete_game_profile", json!(["7"])).await;
+        assert_eq!(bench.cpu().1, "balance_power");
+        assert_eq!(bench.file()["game_profiles"], json!({}));
+        bench.unload().await;
+    });
+}
+
 /// The firmware gave its range before and not now: the limits could not follow, and nobody would try again.
 #[test]
 fn a_switch_while_the_firmware_does_not_answer_is_refused() {

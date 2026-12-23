@@ -450,13 +450,15 @@ run(async () => {
     assert.equal(button(view, 'Delete profile for Game 111'), undefined);
     assert.equal(scopeMenu(view).props.selectedOption, 'global'); h.unmount();
   });
-  await test('deleting a profile waits for a TDP provider and says why', async () => {
+  await test('a profile is deleted also without a TDP provider', async () => {
     const h = mount({ game: 111, responses: { get_caps: { ...noHelper, wmi: false, tdp_available: false,
       tdp_error: 'helper download failed: offline', helper_retry_available: true } } }); await ready(h);
-    const remove = () => button(h.render(), 'Delete profile for Game 111').props;
-    assert.equal(remove().disabled, true); assert.match(remove().description, /offline/);
-    h.responses.get_caps = caps; button(h.render(), 'Retry helper download').props.onClick(); await settle();
-    assert.equal(remove().disabled, false); assert.equal(remove().description, undefined); h.unmount();
+    const remove = button(h.render(), 'Delete profile for Game 111').props;
+    assert.equal(remove.disabled, false); assert.equal(remove.description, undefined);
+    remove.onClick(); h.modals.at(-1).props.onOK(); await settle();
+    assert.deepEqual(h.calls.filter(c => c.name === 'delete_game_profile').map(c => c.args[0]), ['111']);
+    assert.equal(button(h.render(), 'Delete profile for Game 111'), undefined);
+    assert.equal(cpu(h.render()).props.appId, ''); h.unmount();
   });
   await test('controls that would be ignored during a CPU change are disabled', async () => {
     const h = mount({ game: 111 }); await ready(h);

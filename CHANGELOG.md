@@ -58,7 +58,8 @@ All notable changes to Legion Go 2 Companion, newest first.
 - A RyzenAdj that hangs no longer keeps the limits and CPU settings from being given back when the plugin stops.
 - **Retry helper download** fetches RyzenAdj again also when its file disappeared while the plugin ran.
 - A change made just as a game's own profile is turned off no longer replaces that profile.
-- Where nothing can set the limits, **This game** and **Global** turn the game's own CPU settings on and off.
+- Where nothing can set the limits, **This game** and **Global** turn the game's own CPU settings on and off, and the
+  profile of the running game can be deleted.
 - With separate limits on the charger, the page shows the preset and limits of the power source in use.
 - Unsaved Custom limits stay marked as unsaved when a preset is refused, and changing **Separate boost limits** no
   longer shows them as applied.

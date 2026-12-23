@@ -550,9 +550,15 @@ impl Control {
         app: &str,
     ) -> Result<(), Halt> {
         if flag(state, "enabled") && self.game(&op.env) == app {
-            certain(&self.live(op)?)?;
-            let target = self.wanted(op, state, profile_of(profiles, app))?;
+            let limits = self.live(op)?;
+            certain(&limits)?;
             let cpu = self.cpu_for(op, state, profiles, app)?;
+            if !self.sets_limits(op, &limits) {
+                // a profile has CPU settings too; what fails is only logged
+                self.apply_cpu(op, state, Some(cpu))?;
+                return Ok(());
+            }
+            let target = self.wanted(op, state, profile_of(profiles, app))?;
             self.apply_active(op, state, target, cpu)?;
         }
         Ok(())
@@ -658,13 +664,7 @@ impl Control {
             } else {
                 self.prepare_profile(op, &mut state, &mut profiles, app, None, false)?;
             }
-            if self.sets_limits(op, &self.live(op)?) {
-                self.follow(op, &mut state, &profiles, app)?;
-            } else if flag(&state, "enabled") && self.game(&op.env) == app {
-                // nothing sets the limits here, but a profile has CPU settings too; what fails is only logged
-                let cpu = self.cpu_for(op, &state, &profiles, app)?;
-                self.apply_cpu(op, &state, Some(cpu))?;
-            }
+            self.follow(op, &mut state, &profiles, app)?;
             self.save_all(op, &state, &profiles, &inactive)
         })?;
         let event = match on {

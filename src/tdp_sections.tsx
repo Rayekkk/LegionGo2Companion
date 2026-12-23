@@ -354,7 +354,7 @@ export const moreSection = (s: TdpState) => {
     separateBattery, setSeparateBattery, draftBaseRef } = s;
   const deleteProfile = async () => {
     if (!game) return;
-    const op = beginOperation();
+    const op = beginOperation(tdpAvailable);
     if (!op) return;
     const app = game;
     try {
@@ -520,8 +520,7 @@ export const moreSection = (s: TdpState) => {
         />
       </PanelSectionRow>}
       {enabled && game && profileExists && <PanelSectionRow>
-        <ButtonItem layout="below" disabled={cpuBusy || loading || !tdpAvailable}
-          description={failureFor("delete") ?? (tdpAvailable ? undefined : capsNow.tdpError)}
+        <ButtonItem layout="below" disabled={cpuBusy || loading} description={failureFor("delete")}
           onClick={() => confirmAction(`Delete profile for ${game.name}?`,
             `Its power, CPU Boost and energy settings are removed. ${game.name} will use Global settings.`,
             "Delete", () => void deleteProfile(), { destructive: true })}>
