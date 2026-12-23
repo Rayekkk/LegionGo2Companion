@@ -196,6 +196,27 @@ impl Rig {
         serde_json::from_str(&std::fs::read_to_string(self.settings_path()).unwrap()).unwrap()
     }
 
+    /// Nothing can be saved until [`Self::free_disk`].
+    fn fill_disk(&self) {
+        let folder = &self.env.settings;
+        std::fs::rename(folder, folder.with_extension("old")).unwrap();
+        std::fs::write(folder, "").unwrap();
+    }
+
+    fn free_disk(&self) {
+        let folder = &self.env.settings;
+        std::fs::remove_file(folder).unwrap();
+        std::fs::rename(folder.with_extension("old"), folder).unwrap();
+    }
+
+    /// The monitor looks at the mode meanwhile.
+    async fn wait(&self, seconds: u64) {
+        for _ in 0..seconds {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            self.env.shared.drain(Name::Battery).await;
+        }
+    }
+
     fn settings_path(&self) -> PathBuf {
         self.env.settings.join("battery_settings.json")
     }
@@ -857,17 +878,154 @@ fn a_release_that_fails_keeps_the_protection_and_its_settings() {
         // nor does an update stop for it
         rig.module.uninstall(rig.op(Kind::Cleanup).0).await.unwrap();
         assert!(rig.env.diag.find("restore_failed").is_some());
+    });
+}
 
-        // nothing can be saved: no hardware is written
-        let file = rig.settings_path();
-        rig.faults.lock().unwrap().fail_write_for = None;
-        rig.faults.lock().unwrap().writes.clear();
-        std::fs::remove_file(&file).unwrap();
-        std::fs::create_dir(&file).unwrap();
-        let res = rig.call("battery_release_control", vec![]).await;
-        assert_eq!(res["ok"], json!(false));
-        assert!(rig.writes().is_empty());
+const OFF_UNSAVED: &str = "Battery protection is off, but the choice could not be saved: ";
+const RELEASED_UNSAVED: &str = "Companion no longer limits charging, but this could not be saved: ";
+
+#[test]
+fn protection_is_turned_off_also_while_the_disk_is_full() {
+    run(async {
+        let rig = Rig::new();
+        rig.call("battery_set_enabled", vec![json!(true)]).await;
+        rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+        rig.fill_disk();
+        let off = rig.call("battery_set_enabled", vec![json!(false)]).await;
+        assert_eq!(rig.current(), "Fast");
+        assert_eq!(off["ok"], json!(false));
+        let error = off["error"].as_str().unwrap();
+        assert!(error.starts_with(OFF_UNSAVED), "{error}");
+        assert_eq!(off["state"]["requested_enabled"], json!(false));
+        assert_eq!(off["state"]["recovery_pending"], json!(false));
+        let choice = rig.module.resume(rig.op(Kind::Work).0).await.unwrap();
+        assert_eq!(choice["enabled"], json!(false));
+
+        // on again cannot be saved either, which changes nothing
+        let on = rig.call("battery_set_enabled", vec![json!(true)]).await;
+        assert_eq!(on["ok"], json!(false));
+        rig.wait(130).await;
+        assert_eq!(rig.writes(), ["Long_Life", "Fast"]);
+        let status = rig.call("battery_get_status", vec![]).await;
+        assert_eq!(status["error"], json!(error), "told until it is saved");
+
+        // the firmware's own change is not kept from being turned off
+        rig.externally_select("Long_Life");
+        rig.call("battery_set_enabled", vec![json!(false)]).await;
+        assert_eq!(rig.current(), "Fast");
+
+        rig.free_disk();
+        rig.wait(130).await;
+        assert_eq!(rig.current(), "Fast", "not turned on again");
+        assert_eq!(rig.saved()["state"]["requested_enabled"], json!(false));
+        let status = rig.call("battery_get_status", vec![]).await;
+        assert_eq!(status["ok"], json!(true), "{status}");
+        let on = rig.call("battery_set_enabled", vec![json!(true)]).await;
+        assert_eq!(on["ok"], json!(true), "{on}");
         assert_eq!(rig.current(), "Long_Life");
+        rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+    });
+}
+
+#[test]
+fn a_full_disk_never_keeps_the_mode_from_being_given_back() {
+    run(async {
+        for conflict in [false, true] {
+            let ready = async || {
+                let rig = Rig::new();
+                rig.call("battery_set_enabled", vec![json!(true)]).await;
+                rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+                rig.faults.lock().unwrap().conflict = conflict;
+                rig.fill_disk();
+                rig
+            };
+            let rig = ready().await;
+            let res = rig.call("battery_release_control", vec![]).await;
+            assert_eq!(rig.current(), "Fast", "{conflict}");
+            let error = res["error"].as_str().unwrap();
+            assert!(error.starts_with(RELEASED_UNSAVED), "{error}");
+            assert_eq!(res["state"]["managed"], json!(false));
+            rig.free_disk();
+            rig.wait(130).await;
+            assert_eq!(rig.current(), "Fast", "{conflict}");
+            assert_eq!(rig.saved()["state"]["managed"], json!(false));
+            rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+
+            let rig = ready().await;
+            let withdrawn = rig.module.withdraw(rig.op(Kind::Cleanup).0).await;
+            let error = withdrawn.unwrap_err();
+            assert!(error.message().starts_with(RELEASED_UNSAVED), "{error}");
+            assert_eq!(rig.current(), "Fast", "{conflict}");
+            rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+
+            // the choice stays, so nothing is left to save
+            let rig = ready().await;
+            rig.module.uninstall(rig.op(Kind::Cleanup).0).await.unwrap();
+            assert_eq!(rig.current(), "Fast", "{conflict}");
+            assert!(rig.env.diag.find("restore_failed").is_none());
+        }
+
+        // a conflict that comes after the unsaved choice
+        let rig = Rig::new();
+        rig.call("battery_set_enabled", vec![json!(true)]).await;
+        rig.fill_disk();
+        rig.call("battery_set_enabled", vec![json!(false)]).await;
+        rig.free_disk();
+        rig.faults.lock().unwrap().conflict = true;
+        rig.module.withdraw(rig.op(Kind::Cleanup).0).await.unwrap();
+        assert_eq!(rig.current(), "Fast");
+
+        // protection that is off goes back to Fast after a reset
+        let rig = Rig::new();
+        rig.call("battery_set_enabled", vec![json!(false)]).await;
+        rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+        rig.faults.lock().unwrap().conflict = true;
+        rig.fill_disk();
+        let res = rig.call("battery_reset_charging_mode", vec![]).await;
+        assert_eq!(res["state"]["error"], json!(""), "{res}");
+        assert_eq!(rig.current(), "Fast");
+        rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+    });
+}
+
+#[test]
+fn an_interrupted_change_on_a_full_disk_does_not_keep_the_protection_on() {
+    run(async {
+        let rig = Rig::new();
+        rig.call("battery_set_enabled", vec![json!(true)]).await;
+        rig.faults.lock().unwrap().dies_at = Some(("Fast", true));
+        rig.call("battery_set_enabled", vec![json!(false)]).await;
+        let fresh = rig.restarted();
+        fresh.worker().status(&rig.op(Kind::Work).0); // the settings are read, which a full disk allows
+        rig.fill_disk();
+        fresh.start(rig.op(Kind::Start).0).await.unwrap();
+        let args = vec![json!(false)];
+        let (op, _) = rig.op(Kind::Work);
+        let off = fresh.call(op, "battery_set_enabled", args).await.unwrap();
+        let error = off["error"].as_str().unwrap();
+        assert!(error.starts_with(OFF_UNSAVED), "{error}");
+        assert_eq!(off["state"]["recovery_pending"], json!(false));
+        assert_eq!(rig.current(), "Fast");
+        rig.free_disk();
+        rig.wait(130).await;
+        assert_eq!(rig.current(), "Fast");
+        assert!(rig.saved().get("pending").is_none());
+        assert_eq!(rig.saved()["state"]["requested_enabled"], json!(false));
+        fresh.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+    });
+}
+
+#[test]
+fn a_first_change_on_a_full_disk_writes_nothing() {
+    run(async {
+        let rig = Rig::new();
+        rig.externally_select("Long_Life");
+        std::fs::create_dir_all(&rig.env.settings).unwrap();
+        rig.fill_disk();
+        let off = rig.call("battery_set_enabled", vec![json!(false)]).await;
+        assert_eq!(off["ok"], json!(false));
+        assert!(rig.writes().is_empty(), "the mode before is saved nowhere");
+        assert_eq!(off["state"]["managed"], json!(false));
     });
 }
 
@@ -1044,6 +1202,61 @@ fn a_disk_that_stops_taking_writes_leaves_a_mode_the_next_start_can_settle() {
             fresh.unload(rig.op(Kind::Cleanup).0).await.unwrap();
         }
         assert!(journals > 0, "some steps are after the journal");
+    });
+}
+
+/// The same with turning off and giving back: the mode is the normal one after every step and stays so in this run, and
+/// the next start agrees with what was saved.
+#[test]
+fn a_disk_that_stops_taking_writes_never_keeps_the_protection_on() {
+    use dk::fs::fault;
+    run(async {
+        for release in [false, true] {
+            let turn_off = |rig: &Rig| {
+                let (op, _) = rig.op(Kind::Work);
+                match release {
+                    true => rig.module.worker().release(&op, false),
+                    false => rig.module.worker().set_enabled(&op, Some(&json!(false))),
+                }
+            };
+            let turned_on = async || {
+                let rig = Rig::new();
+                rig.call("battery_set_enabled", vec![json!(true)]).await;
+                rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+                rig
+            };
+            let rig = turned_on().await;
+            fault::record();
+            turn_off(&rig).unwrap();
+            let steps = fault::steps().len();
+            fault::clear();
+            rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+            for step in 0..steps {
+                for restart in [false, true] {
+                    let rig = turned_on().await;
+                    fault::kill_at_step(step);
+                    let done = turn_off(&rig);
+                    fault::clear();
+                    assert_eq!(rig.current(), "Fast", "{step}: {done:?}");
+                    let fresh = rig.restarted();
+                    if restart {
+                        rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+                        fresh.start(rig.op(Kind::Start).0).await.unwrap();
+                        assert!(!fresh.worker().has_error(), "{step}");
+                    } else {
+                        rig.wait(65).await;
+                        assert_eq!(rig.current(), "Fast", "{step}");
+                    }
+                    assert!(rig.saved().get("pending").is_none(), "{step}");
+                    let on = rig.saved()["state"]["requested_enabled"] == json!(true);
+                    assert!(restart || !on, "{step}: saved as soon as it can be");
+                    let mode = if on { "Long_Life" } else { "Fast" };
+                    assert_eq!(rig.current(), mode, "{step}");
+                    let last = if restart { &fresh } else { &rig.module };
+                    last.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+                }
+            }
+        }
     });
 }
 

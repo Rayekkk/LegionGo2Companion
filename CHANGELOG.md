@@ -126,6 +126,7 @@ All notable changes to Legion Go 2 Companion, newest first.
 
 **Battery**
 - The protection can be turned off and reset also when the firmware reports two charging modes at once.
+- The protection can be turned off also when the disk is full; a message says that the choice could not be saved.
 
 **Display**
 - Changing to another screen no longer shows the HDR fix and brightness of the one before.

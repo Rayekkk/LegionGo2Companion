@@ -30,6 +30,8 @@ const ALLOWED_MODES: [&str; 3] = ["Standard", "Fast", "Long_Life"];
 const MODE_CONFLICT: &str = "The firmware reports fast charging and battery protection as both on, \
 so the charging mode cannot be read.";
 const EINVAL: i32 = 22;
+/// The class of a mode that is given back while the settings cannot be saved.
+const UNSAVED: &str = "BatteryUnsaved";
 
 fn battery_err(message: impl Into<String>) -> Error {
     Error::new("BatteryError", message).into_refusal()
@@ -37,6 +39,14 @@ fn battery_err(message: impl Into<String>) -> Error {
 
 fn conflict_err() -> Error {
     Error::new("ModeConflict", MODE_CONFLICT).into_refusal()
+}
+
+fn unsaved_err(state: &BatteryState, error: &Error) -> Error {
+    let done = match state.managed {
+        true => "Battery protection is off, but the choice could not be saved",
+        false => "Companion no longer limits charging, but this could not be saved",
+    };
+    Error::new(UNSAVED, format!("{done}: {}", shown(error))).into_refusal()
 }
 
 /// Pure parsing of `charge_types`: returns `(options, active_mode)`.
@@ -394,6 +404,9 @@ struct Inner {
     store: Option<Store>,
     running: bool,
     error: String,
+    /// What holds in place of the saved state since the mode was given back, until it can be saved: else the monitor
+    /// would turn the protection on again.
+    unsaved: Option<BatteryState>,
 }
 
 impl Inner {
@@ -426,6 +439,7 @@ impl Battery {
                 store: None,
                 running: false,
                 error: String::new(),
+                unsaved: None,
             })),
             op_lock: Arc::new(Mutex::new(())),
             sysfs,
@@ -469,17 +483,26 @@ impl Worker {
                 "Saved battery ownership could not be recovered. {lost}"
             )));
         }
+        if let Some(state) = self.unsaved() {
+            return Ok(state);
+        }
         let raw = store
             .get("state")?
             .unwrap_or_else(|| BatteryState::default().to_json());
         BatteryState::parse(&raw)
     }
 
+    fn unsaved(&self) -> Option<BatteryState> {
+        self.lock().unsaved.clone()
+    }
+
     fn save(&self, store: &Store, state: &BatteryState) -> Result<(), Error> {
         let mut payload = store.all()?;
         payload.remove("pending");
         payload.insert("state".into(), state.to_json());
-        store.replace(payload)
+        store.replace(payload)?;
+        self.lock().unsaved = None;
+        Ok(())
     }
 
     /// The record of an interrupted change, checked.
@@ -521,6 +544,11 @@ impl Worker {
 
     fn recover_pending(&self, op: &Op) -> Result<(), Error> {
         let store = self.store(&op.env);
+        if let Some(state) = self.unsaved() {
+            // a record left on the disk is of the change that gave the mode back: it is not undone
+            let saved = self.save(&store, &state);
+            return saved.map_err(|exc| unsaved_err(&state, &exc));
+        }
         let Some(Pending {
             before,
             target,
@@ -549,13 +577,21 @@ impl Worker {
             }
         }
         store.replace(previous).map_err(|exc| {
-            battery_err(format!(
-                "Battery recovery could not be saved: {}",
-                shown(&exc)
-            ))
+            let text = format!("Battery recovery could not be saved: {}", shown(&exc));
+            Error::new(UNSAVED, text).into_refusal()
         })?;
         self.lock().error.clear();
         Ok(())
+    }
+
+    /// The state after [`Self::recover_pending`]. Giving a managed mode `back` goes on when that cannot be saved.
+    fn recovered(&self, op: &Op, back: bool) -> Result<BatteryState, Error> {
+        let recovered = self.recover_pending(op);
+        let state = self.load(&op.env)?;
+        match recovered {
+            Err(exc) if !(back && state.managed && exc.name() == UNSAVED) => Err(exc),
+            _ => Ok(state),
+        }
     }
 
     fn status(&self, op: &Op) -> Value {
@@ -599,7 +635,7 @@ impl Worker {
         out.insert("managed".into(), json!(state.managed));
         out.insert("requested_enabled".into(), json!(state.requested_enabled));
         out.insert("baseline".into(), json!(state.baseline));
-        if matches!(store.get("pending"), Ok(Some(v)) if !v.is_null()) {
+        if self.unsaved().is_none() && matches!(store.get("pending"), Ok(Some(v)) if !v.is_null()) {
             out.insert("recovery_pending".into(), json!(true));
             if error.is_empty() {
                 out.insert(
@@ -671,16 +707,20 @@ impl Worker {
         Ok(())
     }
 
+    /// Write `target` and save `state`; what fails is undone. `back` gives a mode back that is saved already: that is
+    /// done also when nothing can be saved, or a full disk would keep the battery from charging.
     fn transact(
         &self,
         op: &Op,
         device: &Detected,
         target: Option<&str>,
         state: &BatteryState,
+        back: bool,
     ) -> Result<(), Error> {
         let store = self.store(&op.env);
-        let snapshot = store.all()?;
-        if snapshot.get("pending").is_some_and(|v| !v.is_null()) {
+        let mut snapshot = store.all()?;
+        let interrupted = snapshot.remove("pending").is_some_and(|v| !v.is_null());
+        if interrupted && !back {
             return Err(battery_err(
                 "An interrupted battery change must be recovered first.",
             ));
@@ -708,7 +748,10 @@ impl Worker {
                 if target != before {
                     // Store the exact original mode (including Fast) before its
                     // first possible loss during a process or power failure.
-                    store.replace(journal.clone())?;
+                    match store.replace(journal.clone()) {
+                        Err(_) if back => {}
+                        saved => saved?,
+                    }
                     attempted = true;
                     self.sysfs
                         .write_mode(&op.env.root, op, &device.path, target)?;
@@ -721,12 +764,26 @@ impl Worker {
                     }
                 }
             }
-            self.save(&store, state)
+            let Err(exc) = self.save(&store, state) else {
+                return Ok(());
+            };
+            if !back {
+                return Err(exc);
+            }
+            let kept = store.all()?;
+            if !kept.contains_key("pending") && kept.get("state") == Some(&state.to_json()) {
+                return Ok(()); // saved before
+            }
+            self.lock().unsaved = Some(state.clone());
+            Err(unsaved_err(state, &exc))
         })();
 
         let Err(exc) = result else {
             return Ok(());
         };
+        if exc.name() == UNSAVED {
+            return Err(exc);
+        }
 
         let mut failures = Vec::new();
         let mut hardware_restored = true;
@@ -774,8 +831,8 @@ impl Worker {
                 "Battery protection must be enabled or disabled with a boolean value.",
             ));
         };
-        self.recover_pending(op)?;
-        let mut state = self.load(&op.env)?;
+        let mut state = self.recovered(op, !enabled)?;
+        let back = !enabled && state.managed;
         let device =
             detect_device(&*self.sysfs, &op.env, Some(op)).map_err(DetectError::into_error)?;
         if !state.managed {
@@ -797,7 +854,7 @@ impl Worker {
         };
         state.requested_enabled = Some(*enabled);
         state.last_applied = Some(target.clone());
-        self.transact(op, &device, Some(&target), &state)?;
+        self.transact(op, &device, Some(&target), &state, back)?;
         self.lock().error.clear();
         Ok(self.status_locked(op))
     }
@@ -859,20 +916,23 @@ impl Worker {
             "pending".into(),
             json!({"version": 1, "before_mode": before, "target": "Standard", "previous": previous}),
         );
-        store.replace(journal)?;
+        let recorded = store.replace(journal);
         self.clear_conflict(op, &path).inspect_err(|_| {
             let now = detect_device(&*self.sysfs, &op.env, Some(op));
             if matches!(now, Err(DetectError::Conflict(_))) {
                 let _ = store.replace(saved); // nothing changed, nothing to recover
             }
-        })
+        })?;
+        if recorded.is_err() || self.unsaved().is_some() {
+            self.restore_mode(op, &path, &before, "Standard")?; // no recovery will do it
+        }
+        Ok(())
     }
 
     fn release(&self, op: &Op, keep_choice: bool) -> Result<Value, Error> {
         let _op = self.op_guard();
         self.leave_conflict(op)?;
-        self.recover_pending(op)?;
-        let state = self.load(&op.env)?;
+        let state = self.recovered(op, true)?;
         if !state.managed {
             self.lock().error.clear();
             return Ok(self.status_locked(op));
@@ -887,7 +947,7 @@ impl Worker {
         } else {
             BatteryState::default()
         };
-        self.transact(op, &device, target, &next)?;
+        self.transact(op, &device, target, &next, true)?;
         self.lock().error.clear();
         Ok(self.status_locked(op))
     }
@@ -931,7 +991,8 @@ impl Worker {
             }
             let device =
                 detect_device(&*self.sysfs, &op.env, Some(op)).map_err(DetectError::into_error)?;
-            let target = if state.requested_enabled == Some(true) {
+            let on = state.requested_enabled == Some(true);
+            let target = if on {
                 "Long_Life".to_owned()
             } else {
                 state
@@ -941,7 +1002,7 @@ impl Worker {
             };
             if device.current != target {
                 state.last_applied = Some(target.clone());
-                self.transact(op, &device, Some(&target), &state)?;
+                self.transact(op, &device, Some(&target), &state, !on)?;
             }
             self.lock().error.clear();
             op.transition("managed_profile", "confirmed")
@@ -1139,7 +1200,10 @@ impl Module for Battery {
         Box::pin(async move {
             op.blocking(move |op| {
                 let store = worker.store(&op.env);
-                let state = store.get("state")?.unwrap_or_default();
+                let state = match worker.unsaved() {
+                    Some(state) => state.to_json(),
+                    None => store.get("state")?.unwrap_or_default(),
+                };
                 let managed = state
                     .get("managed")
                     .and_then(Value::as_bool)

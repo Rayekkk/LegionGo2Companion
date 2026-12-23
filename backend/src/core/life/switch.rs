@@ -560,6 +560,11 @@ impl Core {
         let saved = self.choose(name, |_| Some(off)).await;
         if saved.is_err() {
             self.settle(name); // it is on again: a start that met it as off left it to this
+            if name == Name::Battery {
+                // the charging limit goes also when the choice cannot be saved; the error says so
+                let module = &slot.module;
+                module.withdraw(self.op(name, Kind::Cleanup)).await?;
+            }
         }
         saved?;
         slot.reason.take();

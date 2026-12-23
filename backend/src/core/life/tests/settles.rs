@@ -393,6 +393,26 @@ fn a_failed_save_leaves_the_newer_choice() {
     });
 }
 
+/// The charging limit goes also when nothing can be saved, like the fan; the module itself stays on.
+#[test]
+fn a_battery_module_that_cannot_be_saved_as_off_gives_the_mode_back() {
+    run(async {
+        let fakes = started().await;
+        let (settings, away) = (fakes.root.0.join("settings"), fakes.root.0.join("away"));
+        std::fs::rename(&settings, &away).unwrap();
+        fakes.root.write("settings", "a full disk");
+        fakes.did();
+        fakes.switch("tdp", false).await.unwrap_err();
+        assert!(!fakes.did().contains(&"tdp.withdraw".to_owned()));
+        let told = "Companion no longer limits charging";
+        fakes.module(Name::Battery).fails("withdraw", told);
+        let error = fakes.switch("battery", false).await.unwrap_err();
+        assert_eq!(error, told);
+        assert!(fakes.did().contains(&"battery.withdraw".to_owned()));
+        assert_eq!(fakes.status("battery")["enabled"], true);
+    });
+}
+
 /// A disk that gets stuck while it is written to.
 struct Stuck(mpsc::Sender<()>, mpsc::Receiver<()>);
 
