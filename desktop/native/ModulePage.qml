@@ -508,14 +508,14 @@ RowLayout {
                 field("Connect to 6 GHz once","button",()=>"Connect",()=>wifiRun("six","wifi_rescan_and_reconnect",["six"]),
                     {note:"Then roams normally again.",visible:()=>Wifi.actionShown(wifi(),"six"),available:()=>Wifi.canRun(wifi(),"six")})
             ]}],
-            modules:[{title:"Choose your modules",note:"Turning a module off stops it. Its settings are kept.",fields:Object.keys(Modules.MODULE_LABELS).reduce((fields,name)=>fields.concat(moduleFields(name)),[]).concat([
+            modules:[{title:"Choose your modules",note:Modules.MODULES_NOTE,fields:Object.keys(Modules.MODULE_LABELS).reduce((fields,name)=>fields.concat(moduleFields(name)),[]).concat([
                 notice("",()=>shown("display") && s("get_version").modules?.display?.note?"Takes effect when you return to Gaming Mode.":"")])}],
             about:[{title:"Companion",fields:[
                 text("Version",()=>s("get_version").version || "—"),
                 field("Updates","button",()=>"Check for updates",()=>change("updates_check"),{note:()=>typeof s("updates_check").update_available==="boolean"?updateStatus().join(". "):"Not checked yet."}),
                 field("Download update","button",()=>"Download "+(s("updates_check").latest_version || ""),()=>change("updates_download",[s("updates_check").latest_version]),{visible:()=>!!s("updates_check").update_available && !!s("updates_check").download_available && !!s("updates_check").latest_version}),
                 text("Downloaded to",()=>s("updates_download").path || "—",{visible:()=>!!s("updates_download").path}),
-                notice("",()=>s("updates_download").path?(s("updates_download").version || "Update")+" downloaded. Install it from Decky settings → Developer → Install plugin from ZIP.":"")
+                notice("",()=>s("updates_download").path?(s("updates_download").version || "Update")+" downloaded. "+Updates.INSTALL_NOTE:"")
             ]}]
         };
     }

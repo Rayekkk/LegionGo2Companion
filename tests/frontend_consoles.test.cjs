@@ -58,9 +58,9 @@ run(async () => {
     const page = props => h.render(props, h.exports.P);
     const rows = props => nodes(page(props)).filter(n => n.type === 'ToggleField').map(n => n.props.label);
     assert.deepEqual(rows(GO2), NAMES.map(n => TITLES[n]));
-    assert.equal(label(page(GO2), 'Lighting').props.description, 'Stick lights and power button light.');
+    assert.equal(label(page(GO2), 'Lighting').props.description, 'Stick lights and power button light. Off: the previous lighting returns.');
     assert.deepEqual(rows(GO_S), ['TDP', 'Lighting', 'Battery', 'Wi-Fi'], 'Manage modules lists only what applies');
-    assert.equal(label(page(GO_S), 'Lighting').props.description, 'Stick lights.');
+    assert.equal(label(page(GO_S), 'Lighting').props.description, 'Stick lights. Off: the previous lighting returns.');
   }
   {
     const rgb = { settings: { configured: true, control_enabled: true, rings_enabled: true, effect: 'monocolor' },

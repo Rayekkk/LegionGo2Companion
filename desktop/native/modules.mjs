@@ -8,14 +8,15 @@ export const MODULE_LABELS = { tdp: "TDP", fan: "Fan Control", vibration: "Vibra
 const MODULE_DESCRIPTIONS = {
   tdp: "Power limits and CPU settings. Off: Lenovo's default limits return.",
   fan: "Your own fan curve. Off: the fan returns to automatic.",
-  vibration: "Controller and touchpad vibration.",
-  rgb: "Stick lights and power button light.",
-  remap: "The two extra buttons on the left controller.",
-  controller: "Gyro source and controller test.",
-  battery: "Charge limit of about 80%.",
-  display: "Games see the screen's real HDR brightness.",
-  wifi: "Wi-Fi band preference.",
+  vibration: "Controller and touchpad vibration. Off: the previous vibration settings return.",
+  rgb: "Stick lights and power button light. Off: the previous lighting returns.",
+  remap: "The two extra buttons on the left controller. Off: their previous functions return.",
+  controller: "Gyro source and controller test. Off: the previous gyro source returns.",
+  battery: "Charge limit of about 80%. Off: the previous charging mode returns.",
+  display: "Games see the screen's real HDR brightness. Off: they see the original values.",
+  wifi: "Wi-Fi band preference. Off: the previous band setting returns.",
 };
+export const MODULES_NOTE = "Turning a module off hides it and gives its hardware back, so the console's previous settings usually return. Your choices are kept for when you turn it on again.";
 
 /** The switch shows the saved choice, so a module that failed to start reads On (with its error and
  *  a Retry … start) and can still be turned off. */
@@ -29,9 +30,14 @@ const MODULE_OFF_AFTER_START_TEXT = "Turns off when it has finished starting.";
 // Turned off during a slow start, the module is also pending until the backend withdraws it.
 export const moduleStartingText = entry => !entry?.starting || entry.maintenance ? ""
   : entry.enabled === false ? MODULE_OFF_AFTER_START_TEXT : MODULE_STARTING_TEXT;
-/** What a module does on this console (get_version.device): the power button light only where it applies. */
-const moduleDescription = (name, device) =>
-  name === "rgb" && device?.power_led === false ? "Stick lights." : MODULE_DESCRIPTIONS[name] || "";
+/** What a module does on this console (get_version.device): the power button light only where it applies, the Legion Go S
+ *  cannot give its vibration values back, and controller firmware has its own menu entry without the module. */
+const moduleDescription = (name, device) => {
+  const text = MODULE_DESCRIPTIONS[name] || "";
+  if (name === "rgb" && device?.power_led === false) return text.replace(" and power button light", "");
+  if (name === "vibration" && device?.console === "gos") return text.replace(/Off: .*/, "Off: the values you set stay.");
+  return name === "controller" && device && device.firmware !== false ? text + " Controller firmware updates stay in the menu." : text;
+};
 export const moduleNote = (name, entry, device) => moduleStartingText(entry) || entry?.error || entry?.note || moduleDescription(name, device);
 /** A module that does not apply to this console is not shown anywhere, Manage Modules included.
  *  applicable null: the backend has not detected the console yet; no field: an older backend, shown. */

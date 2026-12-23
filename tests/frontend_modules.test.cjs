@@ -56,7 +56,12 @@ run(async () => {
   assert.equal(M.moduleChecked({ enabled: false, pending: true }), false);
   assert.equal(M.moduleLocked({ enabled: false, pending: true }), true);
   assert.equal(M.moduleLocked({ enabled: true, ready: false, maintenance: true }), true);
-  assert.equal(M.moduleNote('battery', { enabled: false }), 'Charge limit of about 80%.', 'an Off module still says what it does');
+  assert.equal(M.moduleNote('battery', { enabled: false }), 'Charge limit of about 80%. Off: the previous charging mode returns.',
+    'an Off module still says what it does');
+  assert.match(M.moduleNote('controller', {}, { firmware: true }), /Controller firmware updates stay in the menu\.$/);
+  assert.equal(M.moduleNote('controller', {}, { firmware: false }), 'Gyro source and controller test. Off: the previous gyro source returns.');
+  assert.match(M.moduleNote('vibration', {}, { console: 'gos' }), /vibration\. Off: the values you set stay\.$/, 'they cannot be read, so not given back');
+  assert.match(M.moduleNote('vibration', {}, { console: 'go2' }), /Off: the previous vibration settings return\.$/);
   assert.equal(M.moduleNote('battery', { enabled: false, pending: true, error: 'Restore failed' }), 'Restore failed');
   assert.equal(M.startRetryShown({ enabled: true, ready: false, maintenance: true }), false);
   assert.equal(M.startRetryShown({ enabled: true, ready: false, starting: true }), false, 'no retry while a slow start still runs');

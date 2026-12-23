@@ -4,6 +4,7 @@
 type Name = "tdp" | "fan" | "vibration" | "rgb" | "remap" | "controller" | "battery" | "display" | "wifi";
 type Entry = { applicable?: boolean | null; enabled?: boolean; ready?: boolean; pending?: boolean; maintenance?: boolean; starting?: boolean; error?: string; note?: string };
 export const MODULE_LABELS: Record<Name, string>;
+export const MODULES_NOTE: string;
 export function moduleStartingText(entry?: Entry | null): string;
 export function moduleChecked(entry?: Entry | null): boolean;
 export function moduleLocked(entry?: Entry | null): boolean;

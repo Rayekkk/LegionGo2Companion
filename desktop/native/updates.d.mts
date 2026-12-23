@@ -22,4 +22,5 @@ export interface DeviceReport {
 export const DEVICE_REPORT_TITLE: string;
 export const DEVICE_REPORT_DESCRIPTION: string;
 export function deviceReportResult(result: DeviceReport | null | undefined): string;
+export const INSTALL_NOTE: string;
 export function updateStatus(check: UpdateCheck | null | undefined, currentVersion: string): [string, string];

@@ -32,7 +32,7 @@ import { configureOverviewModules, currentOverview, displaySummary, EMPTY_MODULE
   moduleEnabled, type ModuleKey, type ModuleStates, type Overview, overviewDescription, overviewNote, pauseOverview,
   PLUGIN_VERSION, pollOverview, resetOverview, tdpSummary, vibrationSummary, watchOverview } from "./overview";
 import { strengthOnly } from "../desktop/native/vibration.mjs";
-import { betaNoticeText, betaNoticeTitle, cleanupRetryShown, consoleDetecting, MODULE_LABELS, moduleChecked, moduleLocked, moduleNote, moduleShown, moduleStartingText, startRetryShown } from "../desktop/native/modules.mjs";
+import { betaNoticeText, betaNoticeTitle, cleanupRetryShown, consoleDetecting, MODULE_LABELS, moduleChecked, moduleLocked, moduleNote, moduleShown, MODULES_NOTE, moduleStartingText, startRetryShown } from "../desktop/native/modules.mjs";
 
 type SectionKey = ModuleKey | "about" | "modules";
 // What applies to this console besides the modules (get_version.device); a missing value is shown.
@@ -155,7 +155,7 @@ const ModulesPage: FC<{ modules: ModuleStates; device: Device }> = ({ modules, d
   };
   // The page header already says "Manage modules".
   return <PanelSection>
-    {infoRow("Choose your modules", "Turning a module off stops it and hides it. Its settings are kept.")}
+    {infoRow("Choose your modules", MODULES_NOTE)}
     {(Object.keys(moduleLabels) as ModuleKey[]).filter(name => moduleShown(modules[name])).map(name => <PanelSectionRow key={name}>
       <ToggleField label={moduleLabels[name]} checked={moduleChecked(modules[name])} disabled={busy !== null || moduleLocked(modules[name])}
         description={busy === name ? "Applying…" : (error?.key === name && error.text) || moduleNote(name, modules[name], device)}

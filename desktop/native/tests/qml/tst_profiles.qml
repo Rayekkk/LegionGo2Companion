@@ -129,7 +129,7 @@ TestCase {
         const lighting=field("modules","Lighting");
         verify(lighting.get(),"a module that failed to start reads On, so it can be turned off");compare(lighting.note(),"Startup failed");
         verify(lighting.available());lighting.set(false);compare(fake.calls[0].args.join(),"rgb,false");
-        compare(field("modules","Battery").note(),"Charge limit of about 80%.");
+        compare(field("modules","Battery").note(),"Charge limit of about 80%. Off: the previous charging mode returns.");
     }
     function test_moduleSwitchTurnsOffASlowStart() {
         fake.data=Object.assign({},fake.data,{get_version:{blocked:false,modules:{rgb:{enabled:true,ready:false,starting:true,error:""}}}});
@@ -314,14 +314,14 @@ TestCase {
         panel.page="controller";
         compare(panel.cards.map(card=>card.owner).join(","),"vibration,remap,controller,controller,firmware");
         for(const name of hidden.concat(kept))verify(field("modules",name).visible(),name);
-        compare(field("modules","Lighting").note(),"Stick lights and power button light.");
+        compare(field("modules","Lighting").note(),"Stick lights and power button light. Off: the previous lighting returns.");
         verify(field("rgb","Power button light").visible());
         verify(field("battery","Controllers").visible());
         fake.data=Object.assign({},fake.data,{get_version:goS});
         compare(panel.cards.length,0,"Neither the controller modules nor controller firmware apply");
         for(const name of hidden)verify(!field("modules",name).visible(),name);
         for(const name of kept)verify(field("modules",name).visible(),name);
-        compare(field("modules","Lighting").note(),"Stick lights.");
+        compare(field("modules","Lighting").note(),"Stick lights. Off: the previous lighting returns.");
         verify(!field("rgb","Power button light").visible());
         verify(!field("battery","Controllers").visible());
         panel.page="rgb";

@@ -42,8 +42,9 @@ unavailable on your console.
 
 ### Manage modules
 
-Turn a module off to stop its work, give its hardware back to the system and hide its page.
-Its settings are kept for when you turn it on again.
+Turn a module off to stop its work, give its hardware back to the system and hide its page. The console's previous
+settings usually return: with **Battery** off, for example, the 80% limit no longer applies. Your choices are kept for
+when you turn the module on again. Controller firmware updates stay in the menu with **Gyro & touchpad** off.
 
 <a href="screenshots/manage-modules.png"><img src="screenshots/manage-modules.png" alt="Manage modules switches in the Steam overlay" width="360"></a>
 
@@ -561,6 +562,7 @@ send it.
    window opens.
 3. Confirm it. If you closed the window, **Install &lt;version&gt;** opens it again.
 
+The Desktop app checks finished releases only and saves the ZIP; installing it in Gaming Mode as above is easier.
 Nothing is installed until you confirm. Decky removes the old version first, so Companion
 hands the hardware back for a moment; the new version applies your settings again when it
 starts, and an open Desktop app restarts in the new version. An update from 2.3.0 or older

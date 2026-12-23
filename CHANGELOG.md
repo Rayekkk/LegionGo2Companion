@@ -15,6 +15,9 @@ All notable changes to Legion Go 2 Companion, newest first.
 - The license is GPL-3.0-or-later with additional terms instead of BSD 3-Clause; older versions keep theirs.
 - The backend is a native program instead of Python. The functions, settings and the panel stay as they were.
 - The message of an unexpected error no longer names an internal error type.
+- **Manage modules** says what returns when a module is turned off, for example that the battery is no longer limited
+  to 80%, and that controller firmware updates stay in the menu without **Gyro & touchpad**.
+- The Desktop app names the easiest way to install an update and says that it checks finished releases only.
 
 **Fan Control**
 - Turned off and on again in **Manage modules**, it resumes your curve if it was on. After an error turned it off, it stays
@@ -63,13 +66,13 @@ All notable changes to Legion Go 2 Companion, newest first.
 - A failed check or download is called **Could not complete**, not **Update failed**, and a check older than 15 minutes
   asks for a new one instead of offering a step that would be refused.
 
-### 🐛 Fixed
-
-**Plugin**
 **Battery**
 - After an interrupted charging change the button **Finish charging change** goes back to your saved protection choice;
   **Restore previous charging mode** used to drop it.
 
+### 🐛 Fixed
+
+**Plugin**
 - A controller that Steam lost comes back also when the InputPlumber restart it needs fails or comes too soon after the
   last one: it is tried again after 10 minutes.
 - A controller found while the installed plugins could not be checked no longer leaves its module shown as working
