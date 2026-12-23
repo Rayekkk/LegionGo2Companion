@@ -93,6 +93,7 @@ Behaviour that is changed on purpose, with its tests:
 | What 2.5.0 does | Now | Test |
 |---|---|---|
 | TDP control is on after the installation and sets Balanced at once. | It is off until it is turned on; where 2.5.0 saved anything, also only a game's profile, it stays on. | `tdp_starts_off_only_where_nothing_was_saved` |
+| A preset replaced the Custom limits for good. | They stay saved next to the preset and are where Custom starts. | `own_limits_outlive_a_preset` |
 
 Differences that are intended:
 

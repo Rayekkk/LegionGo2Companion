@@ -29,11 +29,13 @@ export function savedTuning(limits: { spl: number; sppt: number; fppt: number },
 }
 
 // ── Types ──────────────────────────────────────────────────────────────────────
-export interface Settings   { spl: number; sppt: number; fppt: number; enabled: boolean;
+/** One's own limits from before a preset replaced them. */
+export interface OwnLimits { custom_spl?: number; custom_sppt?: number; custom_fppt?: number }
+export interface Settings extends OwnLimits { spl: number; sppt: number; fppt: number; enabled: boolean;
                        active_preset?: string; advanced_tdp_control?: boolean; separate_battery_presets?: boolean;
                        running?: RunningLimits }
 export interface PowerSource { ac: boolean }
-interface SavedLimits { spl: number; sppt: number; fppt: number }
+interface SavedLimits extends OwnLimits { spl: number; sppt: number; fppt: number }
 /** `active` false: the profile is kept but unused; the game runs on Global settings. */
 export type GameProfile = { active?: boolean; ac_separate: boolean } & (
   | { exists: true; profile: SavedLimits & { preset?: string }; ac_profile: SavedLimits & { ac_preset?: string } }

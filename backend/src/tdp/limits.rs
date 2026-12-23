@@ -74,6 +74,19 @@ pub(crate) fn put(into: &mut Object, prefix: &str, (spl, sppt, fppt): Mw) {
     }
 }
 
+/// Save the picked limits with their name under `label`. A preset leaves the user's own ones under `<prefix>custom_`,
+/// to start from when Custom is picked again.
+pub(crate) fn choose(into: &mut Object, prefix: &str, label: &str, target: Mw, name: &str) {
+    if name != "custom" && text(into, label) == "custom" {
+        for key in ["spl", "sppt", "fppt"] {
+            let own = into.get(&format!("{prefix}{key}")).cloned();
+            into.insert(format!("{prefix}custom_{key}"), own.unwrap_or_default());
+        }
+    }
+    put(into, prefix, target);
+    into.insert(label.into(), json!(name));
+}
+
 /// The profile of a game, `None` for no game too.
 pub(crate) fn profile_of<'a>(profiles: &'a Object, app: &str) -> Option<&'a Object> {
     match app {

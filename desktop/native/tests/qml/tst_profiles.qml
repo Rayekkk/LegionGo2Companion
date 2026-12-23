@@ -200,6 +200,21 @@ TestCase {
         const ready=findChild(row,"button_apply");verify(ready.enabled);compare(ready.text,"Apply");
         ready.clicked();compare(fake.calls[0].method,"apply_tdp");compare(fake.calls[0].args[0],18000);compare(fake.calls[0].args[4],"custom");
     }
+    function test_customStartsFromTheLimitsAPresetReplaced() {
+        const own=w=>({custom_spl:w*1000,custom_sppt:(w+20)*1000,custom_fppt:(w+30)*1000});
+        const presets={balanced:{spl:16,sppt:25,fppt:30}},preset=field("tdp","Preset");
+        fake.data=Object.assign({},fake.data,{get_caps:Object.assign({},fake.data.get_caps,{presets:presets}),
+            get_settings:Object.assign({enabled:true,active_preset:"balanced",spl:16000,sppt:25000,fppt:30000},own(22)),
+            get_game_profile:gameProfile({ac_separate:true,profile:Object.assign({spl:16000,sppt:25000,fppt:30000,preset:"balanced"},own(12)),
+                ac_profile:Object.assign({spl:16000,sppt:25000,fppt:30000,ac_preset:"balanced"},own(18))})});
+        for(const [scope,spl,sppt] of [["global",22,13],["game",12,15],["ac",18,15]]) {
+            panel.tdpScope=scope;panel.powerDirty=false;panel.customPicked=false;panel.loadPower();compare(panel.powerPreset,"balanced");
+            preset.set("custom");
+            compare([panel.powerDraft.spl,panel.powerDraft.spptOff,panel.powerDirty].join(),[spl,sppt,true].join(),scope);
+        }
+        compare(fake.calls.length,0,"nothing runs before Apply");
+        const row=findChild(panel,"field_tdp_Custom limits");compare(row.value,"Unsaved changes");
+    }
     function gameProfile(extra) {
         return Object.assign({exists:true,active:true,ac_separate:false,profile:{spl:20000,sppt:25000,fppt:30000,preset:"custom"},
             ac_profile:{spl:22000,sppt:27000,fppt:32000,ac_preset:""}},extra || {});

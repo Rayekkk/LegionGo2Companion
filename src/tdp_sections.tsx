@@ -8,7 +8,7 @@ import { ButtonItem, DropdownItem, PanelSection, PanelSectionRow, SliderField, T
 import { confirmAction, detailsRows, infoRow } from "@rayek/deckykit/frontend/ui";
 import {
   absolute, BATTERY_PRESETS_LABEL, BATTERY_PRESETS_NOTE, extrasConfirm, extrasNote, extrasShown, FALLBACK_MAX,
-  fromAbsolute, helperRetryShown, limitsText, normalise, offsetMax, powerSummary, PRESET_LABELS, PRESET_ORDER,
+  fromAbsolute, helperRetryShown, limitsText, normalise, offsetMax, ownTuning, powerSummary, PRESET_LABELS, PRESET_ORDER,
   presetNote, resolvedPreset, scopeNote, simpleTuning, sourceNote, shownPresets, sourceText, tdpNotice,
   boostRoomNote, withFppt, withSpl, withSppt, type PresetKey, type Tuning,
 } from "../desktop/native/tdp.mjs";
@@ -39,7 +39,7 @@ export const noticeSection = (s: TdpState) => {
 
 export const powerSection = (s: TdpState) => {
   const { beginOperation, operationCurrent, finishOperation, done, showError, failureFor, clearDraft, dirtyRef,
-    draftBaseRef, preset, setBatteryPreset, setAcPreset, tuning, setTuning, acTuning, setAcTuning, active, setActive,
+    draftBaseRef, setDirty, preset, setBatteryPreset, setAcPreset, tuning, setTuning, acTuning, setAcTuning, active, setActive,
     advancedTdpControl, caps, minW, presets, editingAc, setEditingAc, perGame, setPerGame, game,
     acSeparate, setAcSeparate, acOnline, tdpAvailable, enabled, setEnabled, setSavedPreset, savedPreset,
     setSavedAcPreset, savedAcPreset, globalProfile, setGlobalProfile, adoptGlobalSettings, showGameProfile,
@@ -51,6 +51,7 @@ export const powerSection = (s: TdpState) => {
     confirmAction("Discard unsaved changes?", "Your changes to these limits haven't been applied.", "Discard", () => {
       const base = draftBaseRef.current;
       if (base) (base.ac ? setAcTuning : setTuning)(base.tuning);
+      if (base?.preset) (base.ac ? setAcPreset : setBatteryPreset)(base.preset);
       clearDraft();
       proceed();
     }, { destructive: true });
@@ -66,7 +67,18 @@ export const powerSection = (s: TdpState) => {
     setSourcePreset(key);
     if (key === "custom") {
       clearDraft();
-      if (!advancedTdpControl) setActive(simpleTuning(active.spl, caps, minW));
+      // One's own limits from before a preset come back as a draft; without them the preset's are the start.
+      const saved = await (perGame && game
+        ? getGameProfile(game.appId).then(gp => editingAc ? gp.ac_profile : gp.profile)
+        : getSettings()).catch(() => null);
+      if (!operationCurrent(scope)) return;
+      const own = ownTuning(saved, advancedTdpControl, caps, minW);
+      if (own) {
+        draftBaseRef.current = { ac: editingAc, tuning: active, preset: prevPreset };
+        dirtyRef.current = true;
+        setDirty(true);
+        setActive(own);
+      } else if (!advancedTdpControl) setActive(simpleTuning(active.spl, caps, minW));
       finishOperation(scope);
       return;
     }

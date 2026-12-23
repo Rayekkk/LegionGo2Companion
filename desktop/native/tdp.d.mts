@@ -36,6 +36,8 @@ export function normalise(t: Tuning, caps: Caps, minW: number): Tuning;
 export function absolute(t: Tuning): Caps;
 export function fromAbsolute(spl: number, sppt: number, fppt: number): Tuning;
 export function simpleTuning(spl: number, caps: Caps, minW: number): Tuning;
+export function ownTuning(saved: { custom_spl?: number; custom_sppt?: number; custom_fppt?: number } | null | undefined,
+  advanced: boolean, caps: Caps, minW: number): Tuning | null;
 export function withSpl(t: Tuning, v: number, caps: Caps, minW: number): Tuning;
 export function withSppt(t: Tuning, v: number, caps: Caps): Tuning;
 export function withFppt(t: Tuning, v: number, caps: Caps): Tuning;

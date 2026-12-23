@@ -627,6 +627,31 @@ run(async () => {
     assert.equal(count(h, 'apply_tdp'), 1); assert.equal(presetButton(h.render(), 'custom').props.description, 'Set your own limits below.');
     assert.ok(button(h.render(), 'Apply')); h.unmount();
   });
+  await test('Custom starts from the limits a preset replaced, as a draft inside the range', async () => {
+    const own = watts => Object.fromEntries(Object.entries(mw(watts)).map(([key, value]) => [`custom_${key}`, value]));
+    const saved = { enabled: true, ...mw(WATTS.balanced), active_preset: 'balanced', ...own([22, 40, 50]) };
+    const h = mount({ responses: { get_settings: () => ({ ...saved }) } }); let check;
+    h.renderWith({ guardLeave: fn => { check = fn; } }); await ready(h);
+    pickPreset(h, 'custom'); await settle(); let view = h.render();
+    assert.equal(customSection(view).props.title, 'Custom limits · unsaved');
+    assert.ok(field(view, 'Sustained power · 22 W')); assert.ok(field(view, 'Slow boost · +15 W')); assert.ok(field(view, 'Fast boost · +15 W'));
+    assert.equal(count(h, 'apply_tdp'), 0, 'nothing runs before Apply'); assert.ok(check());
+    button(view, 'Apply').props.onClick(); await settle();
+    assert.deepEqual(Array.from(h.calls.filter(c => c.name === 'apply_tdp').at(-1).args), [22000, 37000, 37000, '', 'custom', '']);
+    saved.advanced_tdp_control = false; h.unmount();
+    const simple = mount({ responses: { get_settings: () => ({ ...saved }) } }); await ready(simple);
+    pickPreset(simple, 'custom'); await settle(); assert.ok(field(simple.render(), 'Sustained power · 22 W')); simple.unmount();
+    // A game's battery and charger halves have their own; giving the draft up brings the preset back.
+    const game = separateProfile(WATTS.balanced, 'balanced', WATTS.silent, 'silent');
+    Object.assign(game.profile, own([12, 14, 16])); Object.assign(game.ac_profile, own([18, 20, 22]));
+    const g = mount({ game: 222, responses: { get_game_profile: () => game, get_settings: () => ({ ...saved }) } }); await ready(g);
+    pickPreset(g, 'custom'); await settle(); assert.ok(field(g.render(), 'Sustained power · 12 W'));
+    field(g.render(), 'Edit settings for').props.onChange({ data: 'charger' }); g.modals.at(-1).props.onOK(); await settle();
+    assert.equal(presetButton(g.render(), 'silent').props.children, '> Silent');
+    pickPreset(g, 'custom'); await settle(); assert.ok(field(g.render(), 'Sustained power · 18 W'));
+    field(g.render(), 'Edit settings for').props.onChange({ data: 'battery' }); g.modals.at(-1).props.onOK(); await settle();
+    assert.equal(presetButton(g.render(), 'balanced').props.children, '> Balanced'); g.unmount();
+  });
   await test('the editor shows the preset and limits of the power source being edited', async () => {
     const h = mount({ game: 222, responses: { get_power_source: { ac: true },
       get_game_profile: () => separateProfile(WATTS.balanced, 'balanced', [20, 26, 33], 'custom') } });

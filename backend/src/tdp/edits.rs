@@ -14,8 +14,8 @@ use super::cpu::{
 };
 use super::hw::Applied;
 use super::limits::{
-    CPU_FIELDS, Cpu, FIELD_CPU_BOOST, FIELD_EPP, Limits, Object, flag, on_ac, profile_of, put,
-    room_for_profile, scope_refusal, text,
+    CPU_FIELDS, Cpu, FIELD_CPU_BOOST, FIELD_EPP, Limits, Object, choose, flag, on_ac, profile_of,
+    put, room_for_profile, scope_refusal, text,
 };
 use super::presets::{
     HARD_MIN_MW, Mw, NO_FIRMWARE_TDP, NOT_CONFIRMED, UNSUPPORTED_MODEL, extras_ceilings_mw,
@@ -85,7 +85,7 @@ impl Control {
         let ac = self.ac_online(op)?;
         let limits = self.shown();
         let running = limits.running(&state, profile_of(&profiles, &game), ac);
-        for prefix in ["", "active_"] {
+        for prefix in ["", "active_", "custom_"] {
             if let Some(values) = limits.values(&state, prefix) {
                 put(&mut state, prefix, values);
             }
@@ -189,6 +189,9 @@ impl Control {
         let half = |target: Mw, label: &str, ac| {
             let mut half = Object::new();
             put(&mut half, "", target);
+            if let Some(own) = limits.values(profile, if ac { "ac_custom_" } else { "custom_" }) {
+                put(&mut half, "custom_", own);
+            }
             half.insert(label.into(), json!(text(profile, label)));
             let cpu = Cpu::of(&state, Some(profile), ac);
             half.extend(CPU_FIELDS.map(|field| (field.to_owned(), cpu.get(field))));
@@ -384,16 +387,14 @@ impl Control {
             let (requested, name) = if new.app.is_empty() {
                 let name = picked(&new.preset, text(&state, "active_preset"));
                 let values = limits.target(&state, new.target, &name);
-                put(&mut state, "", values);
-                state.insert("active_preset".into(), json!(name));
+                choose(&mut state, "", "active_preset", values, &name);
                 (values, name)
             } else {
                 let profile =
                     self.prepare_profile(op, &mut state, &mut profiles, &new.app, None, false)?;
                 let name = picked(&new.preset, text(profile, "preset"));
                 let values = limits.target(&state, new.target, &name);
-                put(profile, "", values);
-                profile.insert("preset".into(), json!(name));
+                choose(profile, "", "preset", values, &name);
                 (values, name)
             };
             // on the charger a separate charger profile runs, whatever its battery half now says
@@ -432,8 +433,8 @@ impl Control {
         }
         if let Some(profile) = profiles.get_mut(&new.app).and_then(Value::as_object_mut) {
             let name = picked(&new.preset, text(profile, "preset"));
-            put(profile, "", limits.target(state, new.target, &name));
-            profile.insert("preset".into(), json!(name));
+            let values = limits.target(state, new.target, &name);
+            choose(profile, "", "preset", values, &name);
         }
         self.save(&op.env, &[(PROFILES, &profiles)])?;
         saved_event(op, "saved");
@@ -449,8 +450,7 @@ impl Control {
         }
         let name = picked(&new.preset, text(&state, "active_preset"));
         let values = limits.target(&state, new.target, &name);
-        put(&mut state, "", values);
-        state.insert("active_preset".into(), json!(name));
+        choose(&mut state, "", "active_preset", values, &name);
         let (message, saved) = match self.save(&op.env, &[(SETTINGS, &state)]) {
             Ok(()) => (
                 "Global TDP settings saved. They will apply when no game profile is active.".into(),
@@ -599,10 +599,7 @@ impl Control {
                 }
             }
             profile.insert("ac_separate".into(), json!(separate));
-            put(profile, "ac_", target);
-            if !new.preset.is_empty() {
-                profile.insert("ac_preset".into(), json!(name));
-            }
+            choose(profile, "ac_", "ac_preset", target, &name);
             let want = match separate {
                 true => Some(target),
                 false => limits

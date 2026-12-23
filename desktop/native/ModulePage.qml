@@ -226,7 +226,14 @@ RowLayout {
     function notePresets() { return Tdp.shownPresets(presetTable(),s("get_caps").battery_presets,s("get_settings").separate_battery_presets===true,
         tdpScope!=="ac" && (gameUse()==="charger" || !acOnline())); }
     function choosePreset(value) {
-        if(value==="custom") { customPicked=true; powerPreset="custom"; if(!tdpAdvanced())powerDraft=Tdp.simpleTuning(powerDraft.spl,tdpCaps(),tdpMin()); return; }
+        if(value==="custom") {
+            const game=s("get_game_profile"),saved=tdpScope==="global"?s("get_settings"):tdpScope==="ac"?game.ac_profile:game.profile;
+            const own=Tdp.ownTuning(saved,tdpAdvanced(),tdpCaps(),tdpMin());
+            customPicked=true; powerPreset="custom";
+            if(own) { powerDraft=own; powerDirty=true; }
+            else if(!tdpAdvanced())powerDraft=Tdp.simpleTuning(powerDraft.spl,tdpCaps(),tdpMin());
+            return;
+        }
         const preset=presetTable()[value];
         if(!preset)return;
         // A preset replaces a Custom draft without asking: the sliders exist only in Custom.

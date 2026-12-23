@@ -118,7 +118,7 @@ export const useTdpState = (tabShown: boolean) => {
   // Custom sliders are a draft until Apply; the base restores what Discard drops.
   const [dirty, setDirty] = useState(false);
   const dirtyRef = useRef(false);
-  const draftBaseRef = useRef<{ ac: boolean; tuning: Tuning } | null>(null);
+  const draftBaseRef = useRef<{ ac: boolean; tuning: Tuning; preset?: PresetKey } | null>(null);
   // The failed control shows its error until the next successful action.
   const [failure, setFailure] = useState<{ control: string; text: string } | null>(null);
   const [details, setDetails] = useState(false);

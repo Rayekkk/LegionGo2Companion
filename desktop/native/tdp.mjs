@@ -39,6 +39,14 @@ export function simpleTuning(spl, caps, minW) {
   return fromAbsolute(bounded, Math.min(bounded + 10, caps.sppt), Math.min(bounded + 15, caps.fppt));
 }
 
+/** The user's own limits a preset replaced (custom_* of the settings or a profile, mW) inside today's range, for Custom
+ *  to start from; null when there are none. */
+export function ownTuning(saved, advanced, caps, minW) {
+  const [spl, sppt, fppt] = [saved?.custom_spl, saved?.custom_sppt, saved?.custom_fppt].map(mw => Math.round(mw / 1000));
+  if (![spl, sppt, fppt].every(watts => watts > 0)) return null;
+  return advanced ? normalise(fromAbsolute(spl, sppt, fppt), caps, minW) : simpleTuning(spl, caps, minW);
+}
+
 /** Moving SPL re-clamps both offsets: at the ceiling there is no headroom left. */
 export const withSpl = (t, v, caps, minW) => normalise({ spl: v, spptOff: t.spptOff, fpptOff: t.fpptOff }, caps, minW);
 

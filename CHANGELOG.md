@@ -29,6 +29,8 @@ All notable changes to Legion Go 2 Companion, newest first.
 
 **TDP**
 - On a new installation TDP control is off until you turn it on. Existing installations keep their setting.
+- **Custom** remembers your own limits while you use a preset, for Global, each game and its charger settings. They come
+  back as unsaved sliders and run after **Apply**.
 
 ### 🐛 Fixed
 
