@@ -616,6 +616,29 @@ fn tdp_starts_off_only_where_nothing_was_saved() {
     });
 }
 
+/// A preset saved while the firmware allowed more or less is still no choice of the user's own.
+#[test]
+fn own_limits_outlive_a_preset_of_another_firmware_range() {
+    for (then, now) in [([35, 37, 45], [30, 32, 40]), ([30, 32, 40], [35, 37, 45])] {
+        run(async {
+            let bench = Bench::new("83N0").started().await;
+            bench.set("", [12, 15, 20], "custom").await;
+            bench.ceilings(then);
+            bench.set("", then, "max").await;
+            bench.ceilings(now);
+            bench.set("", SILENT, "silent").await;
+            let state = bench.call("get_settings", json!([])).await;
+            assert_eq!(state["custom_spl"], 12_000, "{then:?}");
+            // picked in a panel that read the range before it changed
+            bench.set("", [12, 16, 20], "custom").await;
+            bench.set("", then.map(|w| w.min(30)), "max").await;
+            let state = bench.call("get_settings", json!([])).await;
+            assert_eq!(state["custom_sppt"], 16_000, "{then:?}");
+            bench.unload().await;
+        });
+    }
+}
+
 /// A preset leaves the user's own limits where the panels find them again: of Global, a game and its charger half.
 #[test]
 fn own_limits_outlive_a_preset() {

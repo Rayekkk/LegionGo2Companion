@@ -588,7 +588,12 @@ impl Control {
             let was = profile_of(&profiles, app).is_some_and(|p| flag(p, "ac_separate"));
             let starts = separate && !was;
             let profile = self.prepare_profile(op, &mut state, &mut profiles, app, None, starts)?;
-            let name = picked(&new.preset, text(profile, "ac_preset"));
+            // limits copied from the game's come without a name: the one before is not theirs
+            let before = match limits.values(profile, "ac_") == Some(new.target) {
+                true => text(profile, "ac_preset"),
+                false => "",
+            };
+            let name = picked(&new.preset, before);
             let target = limits.target(&state, new.target, &name);
             if starts {
                 let cpu = Cpu::of(&state, Some(profile), false);
