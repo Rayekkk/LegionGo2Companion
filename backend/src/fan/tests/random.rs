@@ -108,8 +108,12 @@ proptest! {
         if let Ok(read) = Settings::parse(&saved) {
             let left_out = saved.get(&key).is_none()
                 && ["display_unit", "assign_tdp_presets"].contains(&key.as_str());
-            // a reason is only text to show
-            let same = key == "stopped" || read.to_json() == saved;
+            // a reason is only text to show, and only while the fan is off
+            let rest = |mut settings: Value| {
+                settings.as_object_mut().unwrap().shift_remove("stopped");
+                settings
+            };
+            let same = rest(read.to_json()) == rest(saved.clone());
             prop_assert!(left_out || same, "{}", saved);
         }
         let mut unknown = settings.to_json();
