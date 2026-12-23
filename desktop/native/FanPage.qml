@@ -131,7 +131,7 @@ ColumnLayout {
             note:!moduleStatus.ready?moduleStatus.message:!settings.enabled && Fan.curveFirst(panel.dirty,fanState.needs_curve_review) || panel.status.detail
             onEdited: function(value) { panel.switchControl(value); }
         }
-        UiButton { objectName:"fanTakeOver"; text:"Take Over Fan Control"; visible:panel.takeOverShown
+        UiButton { objectName:"fanTakeOver"; text:"Take over fan control"; visible:panel.takeOverShown
             enabled:panel.editable && !panel.dirty && !fanState.needs_curve_review; onClicked:panel.switchControl(true,true) }
         Label { textFormat:Text.PlainText; text:Fan.TAKE_OVER_NOTE; visible:panel.takeOverShown; color:theme.muted
             font.pixelSize:theme.fontTiny; wrapMode:Text.WordWrap; Layout.fillWidth:true }

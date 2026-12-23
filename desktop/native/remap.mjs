@@ -3,7 +3,7 @@
 // Button mapping rules and texts, shared by the Desktop app and the Decky panel (src/remap.tsx imports this file).
 
 export const BUTTONS = [
-  { id: "desktop", label: "Desktop button", note: "Default: SteamOS behaviour." },
+  { id: "desktop", label: "Desktop button", note: "Default: SteamOS behavior." },
   { id: "page", label: "Page button", note: "Default: takes a screenshot." },
 ];
 
