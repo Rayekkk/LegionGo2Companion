@@ -96,6 +96,9 @@ Behaviour that is changed on purpose, with its tests:
 | A preset replaced the Custom limits for good. | They stay saved next to the preset and are where Custom starts. | `own_limits_outlive_a_preset` |
 | The panel went on naming limits the plugin had given up keeping. | `running.held` is false and the summary says "not held by the firmware". | `a_firmware_that_refuses_for_good_is_left_in_its_mode_after_three_tries` |
 | After a restart nothing said that an error had turned the fan off. | The reason is saved as `stopped` in fan_settings.json and shown until the fan is turned on again; 2.5.0 ignores the key. | `why_the_fan_was_turned_off_is_still_known_after_a_restart` |
+| A new installation wrote Medium and FPS over the vibration the controllers had. | Their values become the first global profile, also when they wake later. An installation with a saved profile, or whose first values were already read, is not changed. | `a_new_installation_takes_the_values_of_the_pads_over`, `an_existing_installation_keeps_its_vibration` |
+| A game profile switched without a controller answered that the change was not confirmed. | It answers that the change is saved and applies when the controller connects. | `a_game_profile_without_a_controller_is_saved_and_said_so` |
+| Turning the Vibration module off sent Medium to a Legion Go S. | Nothing is sent, as when uninstalling. | `go_s_sends_only_changed_settings_and_respects_hhd_guard` |
 
 Differences that are intended:
 

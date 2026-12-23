@@ -83,7 +83,7 @@ fn the_panel_gets_the_drivers_values_and_after_a_wake_the_new_ones() {
 #[test]
 fn a_refused_change_of_any_setting_leaves_the_saved_one() {
     run(async {
-        let rig = Rig::go2().started().await;
+        let rig = Rig::used().started().await;
         let before = rig.call("vibe_get_settings", vec![]).await;
         rig.hw.lock().unwrap().drop_writes = true;
         for (rpc, value) in [
@@ -182,7 +182,7 @@ fn a_change_meant_for_another_game_or_profile_is_refused() {
 #[test]
 fn a_game_uses_its_profile_only_while_it_is_on_and_keeps_its_name() {
     run(async {
-        let rig = Rig::go2().started().await;
+        let rig = Rig::used().started().await;
         let switch = async |on: bool, name: &str| {
             let args = vec![json!("250900"), json!(on), json!(name)];
             let answer = rig.call("vibe_set_profile_overwrite", args).await;

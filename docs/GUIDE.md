@@ -224,7 +224,8 @@ Fan Control on again. If the page says **Another app controls the fan**,
 
 Set **Vibration strength** for both handles (Off, Low, Medium, High) and a **Vibration mode**
 pattern (for example FPS, Racing, Standard, SPG or RPG). **Touchpad vibration** and
-**Touchpad strength** are separate. **Test vibration** plays a short buzz. On the Legion Go S
+**Touchpad strength** are separate. **Test vibration** plays a short buzz. A new installation starts from the
+values the controllers already have; if they are asleep, it waits for them. On the Legion Go S
 (beta) only **Vibration strength** and **Touchpad vibration** are offered; the controller cannot
 report them, so the page shows what Companion set. Companion sends that controller only the settings
 you change here, so the values from Legion Space stay for the others.
@@ -237,7 +238,8 @@ settings; they apply whenever the game starts.
 <details>
 <summary><b>More vibration options</b></summary>
 
-- **Reset to defaults** resets the selected global or game profile.
+- **Reset to defaults** sets the selected global or game profile to Medium strength, the FPS mode and the
+  touchpad on Medium.
 - **Show details** shows the controller driver and its endpoints.
 - **Try again** reloads the settings after a load failure.
 

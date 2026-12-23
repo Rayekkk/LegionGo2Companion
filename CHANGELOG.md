@@ -40,6 +40,12 @@ All notable changes to Legion Go 2 Companion, newest first.
 - It also says when the firmware does not keep the limits, and that a game's settings are paused while TDP is off.
 - Limits you had not applied yet are dropped when the game changes; a message now says so.
 
+**Vibration**
+- A new installation keeps the vibration your controllers already have instead of setting Medium and FPS. Existing
+  installations keep their settings.
+- **Per-game profile** switched without a connected controller says that the change is saved, not that it failed.
+- Legion Go S: turning the module off no longer sends Medium vibration; the last values stay, as when uninstalling.
+
 ### 🐛 Fixed
 
 **Plugin**

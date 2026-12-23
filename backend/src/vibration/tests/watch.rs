@@ -25,7 +25,7 @@ async fn seconds(n: u64) {
 fn a_pause_during_a_check_neither_ends_the_watch_nor_is_a_failure() {
     run(async {
         for wake in [true, false] {
-            let rig = Rig::go2();
+            let rig = Rig::used();
             rig.module.worker().migrate(&rig.env).unwrap();
             let shared = rig.env.shared.clone();
             let pause = move || assert!(shared.pause());

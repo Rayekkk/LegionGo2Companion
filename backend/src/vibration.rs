@@ -99,6 +99,27 @@ impl Default for Profile {
 }
 
 impl Profile {
+    /// What the pads had before the first write; a value the driver does not list becomes the default.
+    fn from_pad(caps: &Caps, held: &Map<String, Value>) -> Self {
+        let at = |names: &[String], attr: &str, default: i64| {
+            let found = names
+                .iter()
+                .position(|name| held.get(attr) == Some(&json!(name)));
+            found.map_or(default, |at| at as i64)
+        };
+        let def = Self::default();
+        Self {
+            level: at(&caps.intensity, "rumble_intensity", def.level),
+            mode: at(&caps.mode, "left_handle/rumble_mode", def.mode),
+            tp_intensity: at(
+                &caps.tp_intensity,
+                "touchpad/vibration_intensity",
+                def.tp_intensity,
+            ),
+            tp_enabled: coerce_bool(held.get("touchpad/vibration_enabled"), def.tp_enabled),
+        }
+    }
+
     pub(crate) fn coerce(raw: Option<&Value>) -> Self {
         let empty = Map::new();
         let obj = raw.and_then(Value::as_object).unwrap_or(&empty);
@@ -650,6 +671,12 @@ impl Vibration {
     }
 }
 
+/// No vibration setting was ever saved here.
+fn nothing_chosen(store: &Store) -> Result<bool, Error> {
+    let saved = store.get(SETTINGS_KEY_GAME_PROFILES)?;
+    Ok(saved.is_none_or(|saved| saved.is_null()))
+}
+
 #[derive(Clone)]
 struct Worker {
     inner: Arc<Mutex<Inner>>,
@@ -988,6 +1015,18 @@ impl Worker {
                 values.insert(attr.to_owned(), json!(val));
             }
         }
+        // A new installation goes on with what the pads have; a choice that is already saved stays.
+        if nothing_chosen(&store)? {
+            let adopted = ProfileEntry {
+                overwrite: false,
+                settings: Profile::from_pad(&self.capabilities(sys_path), &values),
+                name: None,
+            };
+            store.set(
+                SETTINGS_KEY_GAME_PROFILES,
+                json!({ DEFAULT_APP: adopted.to_json() }),
+            )?;
+        }
         store.set(SETTINGS_KEY_BASELINE, Value::Object(values))?;
         store.commit()?;
         Ok(true)
@@ -1098,7 +1137,7 @@ impl Worker {
         let _settings = self.settings_guard();
         let values = self.active_values(&op.env)?;
         let applied = self.apply_settings_locked(op, &values, sys_path, false, &[], true)?;
-        Ok((applied, values))
+        Ok((applied, self.active_values(&op.env)?))
     }
 
     /// The periodic check; a failing one backs off, for every write to a sleeping pad may be felt.
@@ -1150,10 +1189,17 @@ impl Worker {
             self.lock().last_applied_values = None;
             return Ok(false);
         };
+        let unknown = self.valid_store(&op.env)?.get(SETTINGS_KEY_BASELINE)?;
         if !self.capture_baseline(op, &p)? {
             self.lock().last_applied_values = None;
             return Ok(false);
         }
+        // The first look at the pads may have just made their values the profile.
+        let first = unknown == Some(json!({"pending": true}));
+        let values = match first {
+            true => &self.active_values(&op.env)?,
+            false => values,
+        };
         let caps = self.capabilities(&p);
         let mut all_ok = true;
         for (attr, val) in profile_targets(&caps, values) {
@@ -1170,11 +1216,11 @@ impl Worker {
     }
 
     fn restore_baseline(&self, op: &Op) -> Result<bool, Error> {
+        if self.is_go_s(&op.env.root) {
+            return Ok(true); // its own values cannot be read: nothing to go back to, so nothing is sent
+        }
         let _settings = self.settings_guard();
         let store = self.valid_store(&op.env)?;
-        if self.is_go_s(&op.env.root) {
-            return self.apply_go_s(op, &Profile::default(), &[]);
-        }
         let _apply = self.apply_lock.lock().unwrap_or_else(|e| e.into_inner());
         self.lock().last_applied_values = None;
         let Some(p) = self.get_device_path(&op.env.root) else {
@@ -1281,6 +1327,7 @@ impl Worker {
         }
         self.lock().drift_interval = DRIFT_INTERVAL;
         let applied = self.apply_settings_locked(op, &values, None, false, &[], true)?;
+        payload["settings"] = self.active_values(&op.env)?.to_json();
         if applied {
             Ok(ok(Some(payload)))
         } else {
@@ -1311,6 +1358,8 @@ impl Worker {
         let profile_id = cur_profile.to_owned();
         let prev_values = Profile::coerce(payload.get("settings"));
         let prev_field_val = prev_values.field_value(field);
+        let store = self.valid_store(&op.env)?;
+        let untouched = nothing_chosen(&store)?;
         let entry = profiles
             .entry(profile_id.clone())
             .or_insert_with(|| ProfileEntry {
@@ -1346,6 +1395,11 @@ impl Worker {
             entry.settings.set_field(field, &prev_field_val);
             let reverted = entry.settings.clone();
             self.save_profiles(&op.env, &profiles)?;
+            if untouched {
+                // still a new installation: the pads' own values are waited for
+                store.set(SETTINGS_KEY_GAME_PROFILES, Value::Null)?;
+                store.commit()?;
+            }
             let _ = self.apply_settings_locked(op, &reverted, None, false, &[], false);
             payload
                 .as_object_mut()
@@ -1472,6 +1526,8 @@ impl Worker {
         });
         if applied {
             Ok(ok(Some(state)))
+        } else if self.get_device_path(&op.env.root).is_none() {
+            Ok(fail(NOT_CONNECTED, Some(state)))
         } else {
             Ok(fail(NOT_CONFIRMED, Some(state)))
         }

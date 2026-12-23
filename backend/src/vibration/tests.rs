@@ -206,6 +206,16 @@ impl Rig {
         }
     }
 
+    /// Where vibration was set to its defaults before, although the pads have other values.
+    fn used() -> Self {
+        let rig = Self::go2();
+        let saved =
+            json!({"baseline": {"pending": true}, "game_profiles": {"0": {"settings": {}}}});
+        rig._scratch
+            .write("settings/vibration_settings.json", &saved.to_string());
+        rig
+    }
+
     fn go_s() -> Self {
         let scratch = Scratch::new();
         scratch.write("sys/class/dmi/id/sys_vendor", "LENOVO\n");
@@ -497,7 +507,7 @@ fn a_pad_that_misses_the_first_read_after_a_write_keeps_the_new_value() {
 #[test]
 fn rejected_field_write_reverts_and_offline_write_keeps_choice() {
     run(async {
-        let rig = Rig::go2();
+        let rig = Rig::used();
         rig.module.start(rig.op(Kind::Start).0).await.unwrap();
 
         // Rejected write while connected rolls back saved profile to previous value.
@@ -580,6 +590,8 @@ fn go_s_sends_only_changed_settings_and_respects_hhd_guard() {
         // Uninstall skips restore on Go S (no extra frames).
         rig.hw.lock().unwrap().hhd = false;
         let before = rig.hw.lock().unwrap().go_s_frames.len();
+        // nor does the module send anything when it is turned off
+        rig.module.withdraw(rig.op(Kind::Cleanup).0).await.unwrap();
         rig.module.uninstall(rig.op(Kind::Cleanup).0).await.unwrap();
         assert_eq!(rig.hw.lock().unwrap().go_s_frames.len(), before);
     });
@@ -610,6 +622,101 @@ fn test_vibration_validates_level_and_plays_rumble() {
         assert_eq!(res["ok"], json!(true), "unexpected failure: {res}");
         assert_eq!(rig.hw.lock().unwrap().rumble_calls.len(), 1);
         assert_eq!(rig.hw.lock().unwrap().rumble_calls[0].0, 500);
+        rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+    });
+}
+
+/// The pads of [`FakeHw::go2`], as a profile.
+fn own() -> Value {
+    json!({"level": 1, "mode": 2, "touchpadIntensity": 1, "touchpadEnabled": false})
+}
+
+#[test]
+fn a_new_installation_takes_the_values_of_the_pads_over() {
+    run(async {
+        // also when they sleep at the start and refuse the first change
+        for asleep in [false, true] {
+            let rig = Rig::go2();
+            rig.hw.lock().unwrap().fail_reads = asleep;
+            rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+            if asleep {
+                for level in [3, 0] {
+                    let answer = rig.call("vibe_set_intensity", vec![json!(level)]).await;
+                    assert_eq!(answer["error"], NOT_CONFIRMED);
+                }
+                rig.hw.lock().unwrap().fail_reads = false;
+                let answer = rig.call("vibe_set_active_app", vec![json!("1")]).await;
+                assert_eq!(answer["state"]["settings"], own());
+            }
+            assert_eq!(rig.writes(), [], "asleep: {asleep}");
+            assert_eq!(
+                rig.call("vibe_get_settings", vec![]).await["settings"],
+                own()
+            );
+            // the reset is Companion's own
+            rig.call("vibe_reset_to_default", vec![]).await;
+            assert_eq!(rig.hw.lock().unwrap().attrs["rumble_intensity"], "medium");
+            rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+        }
+
+        // two handles with different patterns get one, a value the driver does not list the default
+        let rig = Rig::go2();
+        {
+            let mut hw = rig.hw.lock().unwrap();
+            let mut set = |attr: &str, value: &str| hw.attrs.insert(attr.into(), value.into());
+            set("right_handle/rumble_mode", "racing");
+            set("rumble_intensity", "extreme");
+        }
+        rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+        let wrote = [
+            ("rumble_intensity", "medium"),
+            ("right_handle/rumble_mode", "standard"),
+        ];
+        assert_eq!(rig.writes(), wrote.map(|(a, v)| (a.into(), v.into())));
+        rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+    });
+}
+
+#[test]
+fn an_existing_installation_keeps_its_vibration() {
+    run(async {
+        let profile = |level: i64| {
+            json!({"overwrite": false, "settings": {"level": level, "mode": 0,
+                "touchpadIntensity": 2, "touchpadEnabled": true}})
+        };
+        // as 2.5.0 left them: with and without a choice, and one made before the pads ever answered
+        for (saved, level) in [
+            (json!({"baseline": {}}), "medium"),
+            (json!({"game_profiles": {"0": profile(3)}}), "high"),
+            (
+                json!({"baseline": {"pending": true}, "game_profiles": {"0": profile(3)}}),
+                "high",
+            ),
+        ] {
+            let rig = Rig::go2();
+            let text = saved.to_string();
+            let folder = &rig.env.settings;
+            std::fs::create_dir_all(folder).unwrap();
+            std::fs::write(folder.join("vibration_settings.json"), text).unwrap();
+            rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+            let held = rig.hw.lock().unwrap().attrs["rumble_intensity"].clone();
+            assert_eq!(held, level, "{saved}");
+            rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+        }
+    });
+}
+
+#[test]
+fn a_game_profile_without_a_controller_is_saved_and_said_so() {
+    run(async {
+        let rig = Rig::go2();
+        rig.hw.lock().unwrap().dev_dir = None;
+        rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+        let args = vec![json!("250900"), json!(true)];
+        let answer = rig.call("vibe_set_profile_overwrite", args).await;
+        assert_eq!(answer["error"], NOT_CONNECTED);
+        let saved = &rig.settings_json()["game_profiles"]["250900"];
+        assert_eq!(saved["overwrite"], true);
         rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
     });
 }
@@ -797,7 +904,7 @@ fn a_stop_ends_a_check_before_the_next_attribute() {
 #[test]
 fn every_setting_reaches_the_pad_and_the_reset_takes_them_all_back() {
     run(async {
-        let rig = Rig::go2();
+        let rig = Rig::used();
         rig.module.start(rig.op(Kind::Start).0).await.unwrap();
         let attr = |name: &str| rig.hw.lock().unwrap().attrs[name].clone();
         let pad = || {
@@ -1040,7 +1147,7 @@ fn a_rebound_go_s_waits_for_the_drivers_setup_again() {
 #[test]
 fn a_wake_writes_only_what_the_pad_lost() {
     run(async {
-        let rig = Rig::go2();
+        let rig = Rig::used();
         rig.module.start(rig.op(Kind::Start).0).await.unwrap();
         {
             let mut hw = rig.hw.lock().unwrap();
