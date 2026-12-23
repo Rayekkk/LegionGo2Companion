@@ -19,6 +19,10 @@ All notable changes to Legion Go 2 Companion, newest first.
 **Fan Control**
 - Turned off and on again in **Manage modules**, it resumes your curve if it was on. After an error turned it off, it stays
   off.
+- The reason an error turned the fan off stays on the page after a restart, until you turn Fan Control on again. When
+  another app holds the fan, the page names it and says to close or uninstall it.
+- With curves assigned to TDP presets, the page opens on the curve that is running.
+- Clearer texts: what **Automatic** means, that assignments need TDP control, and why a switch waits for your curve.
 
 **Device report**
 - An internal error of the plugin is listed with its place in the code.
@@ -31,14 +35,14 @@ All notable changes to Legion Go 2 Companion, newest first.
 - On a new installation TDP control is off until you turn it on. Existing installations keep their setting.
 - **Custom** remembers your own limits while you use a preset, for Global, each game and its charger settings. They come
   back as unsaved sliders and run after **Apply**.
-
-### 🐛 Fixed
-
-**Plugin**
 - The page says that its limits replace Steam's TDP slider, that **Allow up to 50 W** changes the range of **Custom**
   only, and that turning it off lowers saved boosts in all game profiles for good.
 - It also says when the firmware does not keep the limits, and that a game's settings are paused while TDP is off.
 - Limits you had not applied yet are dropped when the game changes; a message now says so.
+
+### 🐛 Fixed
+
+**Plugin**
 - A controller that Steam lost comes back also when the InputPlumber restart it needs fails or comes too soon after the
   last one: it is tried again after 10 minutes.
 - A controller found while the installed plugins could not be checked no longer leaves its module shown as working

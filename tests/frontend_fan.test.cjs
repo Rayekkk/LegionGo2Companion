@@ -327,15 +327,37 @@ run(async()=>{
     [s=>{s.settings.enabled=true;},['Starting your curve…','No action needed.']],
     [s=>{s.settings.enabled=true;},['Starting your curve…','Still starting. Turn Fan Control off and on to retry.'],30000],
     [s=>{s.error='Fan stalled.';},['Turned off after an error','Fan stalled. Turn on to try again.']],
+    [s=>{s.error='Fan override changed.';s.ownership={blocked:true,state:'foreign_owner',reason:'LeGo2 (pid 7) is using the fan controller.'};},
+      ['Turned off after an error','Fan override changed. LeGo2 (pid 7) is using the fan controller. Close or uninstall it, then turn Fan Control on.']],
+    [s=>{s.error='Fan stalled.';s.ownership={blocked:true,state:'unavailable',reason:'EC busy.'};},['Turned off after an error','Fan stalled. Use Take over fan control to try again.']],
     [s=>{s.ownership={blocked:true,state:'foreign_owner',reason:'Another driver (legion_ec) is using the fan controller.'};},['Another app controls the fan','Another driver (legion_ec) is using the fan controller.']],
     [s=>{s.ownership={blocked:true,state:'unavailable',reason:'Passive fan reading exceeded its time budget.'};},['Fan reading unavailable','Passive fan reading exceeded its time budget.']],
     [s=>{s.settings.enabled=true;s.telemetry.active=true;s.active_curve='max';},['Maximum TDP curve','Turn off to return the fan to automatic.']],
     [s=>{s.readings.automatic=false;},['Another app controls the fan','Turn on Fan Control to take the fan over.']],
     [s=>{s.telemetry.automatic=false;},['Returning fan to automatic…','No action needed.']],
-    [s=>{s.settings.assign_tdp_presets=false;},['Automatic','Uses your saved global curve.']],
+    [s=>{s.settings.assign_tdp_presets=false;},['Automatic','Turn on to use your saved curve.']],
+    [()=>{},['Automatic','Turn on to use your saved curve, or the one of the TDP preset in use.']],
   ];
   for(const [change,[headline,detail],startingFor] of cases){const r=status(change,startingFor);assert.deepEqual([r.headline,r.detail||undefined],[headline,detail],headline);}
   assert.equal(late.exports.fanSummary(undefined),'APU — · — RPM · Reading fan…');
+  // The page opens on the curve that runs, and a later change of the preset never moves it.
+  const running=json(initial);running.settings.enabled=true;running.telemetry={active:true,automatic:false};running.active_curve='silent';
+  running.settings.presets={silent:curve.map(([t,r],i)=>[t,i?r:2900])};
+  const opens=harness(running);opens.render();await flush();let ot0=opens.render();
+  assert.equal(label(ot0,'Curve').props.selectedOption,'silent');
+  assert.equal(find(ot0,n=>n.type===opens.exports.CurveGraph).props.curve[0][1],2900);
+  opens.foreign(s=>{s.active_curve='global';});opens.poll();await flush();
+  assert.equal(label(opens.render(),'Curve').props.selectedOption,'silent');opens.unmount();
+  const idle=harness({...running,settings:{...running.settings,enabled:false}});idle.render();await flush();
+  assert.equal(label(idle.render(),'Curve').props.selectedOption,'global','with the fan off no curve runs');idle.unmount();
+  // Both switches say why they wait for the curve.
+  const waits=harness();waits.render();await flush();let wt=waits.render();
+  assert.match(text(label(wt,'Assign curves to TDP presets').props.description),/Works only while TDP control is on\.$/);
+  find(wt,n=>n.type===waits.exports.CurveGraph).props.edit(0,51,0);wt=waits.render();
+  for(const name of ['Enable fan control','Assign curves to TDP presets'])
+    assert.equal(text(label(wt,name).props.description),'Save or discard your curve changes first.');
+  waits.foreign(s=>{s.needs_curve_review=true;});waits.poll();await flush();wt=waits.render();
+  assert.equal(text(label(wt,'Assign curves to TDP presets').props.description),'Review and save the curve first.');waits.unmount();
   // A fault turned the fan off by itself: that changed no curve, so the drafts of all scopes stay saveable.
   const crashed=harness({...initial,settings:{...initial.settings,enabled:true}});crashed.render();await flush();let ct=crashed.render();
   find(ct,n=>n.type===crashed.exports.CurveGraph).props.edit(0,51,0);ct=crashed.render();

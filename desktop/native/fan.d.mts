@@ -12,5 +12,8 @@ export function speedText(rpm: number | undefined, unit: string | undefined, max
 export function fanStatus(state: object | undefined, startingFor?: number): { headline: string; detail: string; starting?: boolean };
 export function canTakeOver(state: object | undefined): boolean;
 export const TAKE_OVER_NOTE: string;
+export function curveFirst(dirty: boolean, review: boolean | undefined): string;
+export function assignmentNote(dirty: boolean, review: boolean | undefined): string;
+export function openingScope(state: object | undefined): string;
 export function editPoint(curve: Curve, index: number, axis: 0 | 1, value: number, limits: Limits): Curve;
 export function nudgeSpeed(rpm: number, delta: number, minRpm: number): number;

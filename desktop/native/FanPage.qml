@@ -20,6 +20,7 @@ ColumnLayout {
     property string baseCurve:""
     property var sentCurves:[]  // since the last load: each may be saved although the fan refused it
     property bool dirty:false
+    property bool opened:false  // the first current state chooses the curve; later ones never do
     readonly property bool editing:dirty
     readonly property bool scopeAvailable:availableScope()
     readonly property bool hasOwnCurve:scope!=="global" && scopeAvailable && !!settings.presets?.[scope]
@@ -57,12 +58,13 @@ ColumnLayout {
             if(saved!==JSON.stringify(draft)) return;
             dirty=false;
         }
+        if(!opened && settings.revision!==undefined && backend.age("fan_get_state")<5) { opened=true; scope=Fan.openingScope(fanState); }
         if(!availableScope()) scope="global";
         draft=clone(scope==="global"?settings.global_curve:settings.presets?.[scope] || settings.global_curve);
         revision=Number(settings.revision ?? -1); baseCurve=savedCurve(); sentCurves=[];
     }
     function switchScope(value) {
-        const go=()=>{ scope=value; load(); };
+        const go=()=>{ opened=true; scope=value; load(); };
         if(dirty)askDiscard("Discard unsaved changes?","Your changes to this curve haven't been applied.",false,go); else go();
     }
     property var pendingAction:null
@@ -126,8 +128,7 @@ ColumnLayout {
             // Ownership blocks only turning ON; resuming or stale readings must never block turning OFF.
             // Turning on waits for a saved curve; nothing ever blocks turning off.
             enabled:settings.enabled?backend.connected && !backend.busy:panel.editable && !fanState.ownership?.blocked && !panel.dirty && !fanState.needs_curve_review
-            note:!moduleStatus.ready?moduleStatus.message:!settings.enabled && panel.dirty?"Save or discard your curve changes first.":!settings.enabled && fanState.needs_curve_review?"Review and save the curve first.":
-                panel.status.detail
+            note:!moduleStatus.ready?moduleStatus.message:!settings.enabled && Fan.curveFirst(panel.dirty,fanState.needs_curve_review) || panel.status.detail
             onEdited: function(value) { panel.switchControl(value); }
         }
         UiButton { objectName:"fanTakeOver"; text:"Take Over Fan Control"; visible:panel.takeOverShown
@@ -135,7 +136,7 @@ ColumnLayout {
         Label { textFormat:Text.PlainText; text:Fan.TAKE_OVER_NOTE; visible:panel.takeOverShown; color:theme.muted
             font.pixelSize:theme.fontTiny; wrapMode:Text.WordWrap; Layout.fillWidth:true }
         UiField { Layout.fillWidth:true; divided:true; label:"Assign curves to TDP presets"; kind:"toggle"; value:settings.assign_tdp_presets; enabled:panel.editable && !panel.dirty && !fanState.needs_curve_review
-            note:"Each Companion TDP preset can have its own curve (not Steam's Performance setting). Others use the global curve."
+            note:Fan.assignmentNote(panel.dirty,fanState.needs_curve_review)
             onEdited:function(value) { backend.mutate("fan_save_assignment_mode",[value,Number(settings.revision)]); } }
     }
     UiCard {

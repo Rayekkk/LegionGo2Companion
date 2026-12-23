@@ -129,6 +129,8 @@ pub struct Settings {
     /// Curves for power presets, used when `assign` is on.
     pub presets: BTreeMap<String, Curve>,
     pub assign: bool,
+    /// Why an error turned the fan off, until the user turns it on again.
+    pub stopped: String,
 }
 
 impl Default for Settings {
@@ -140,6 +142,7 @@ impl Default for Settings {
             global: BALANCED,
             presets: BTreeMap::new(),
             assign: false,
+            stopped: String::new(),
         }
     }
 }
@@ -184,12 +187,21 @@ impl Settings {
             global,
             presets,
             assign,
+            stopped: match value.get("stopped").and_then(Value::as_str) {
+                Some(reason) if !enabled => reason.into(),
+                _ => String::new(),
+            },
         })
     }
 
     pub fn to_json(&self) -> Value {
-        json!({"schema": 4, "enabled": self.enabled, "revision": self.revision, "display_unit": self.unit,
-            "global_curve": self.global, "presets": self.presets, "assign_tdp_presets": self.assign})
+        let mut value = json!({"schema": 4, "enabled": self.enabled, "revision": self.revision,
+            "display_unit": self.unit, "global_curve": self.global, "presets": self.presets,
+            "assign_tdp_presets": self.assign});
+        if !self.stopped.is_empty() {
+            value["stopped"] = json!(self.stopped);
+        }
+        value
     }
 }
 

@@ -304,6 +304,25 @@ TestCase {
         const slower=findChild(fan,"editorSlower");verify(slower.enabled && faster.enabled,"The 100 °C point speed is editable");
         slower.clicked();compare(fan.draft[7][0],100);compare(fan.draft[7][1],4700);
     }
+    function test_fanPageOpensOnTheRunningCurveOnce() {
+        const curve=[[0,0],[45,1500],[55,2000],[65,2600],[75,3200],[85,3900],[95,4500],[100,4800]],silent=curve.map((p,i)=>i?p:[0,1500]);
+        function publish(change) { model.snapshots=Object.assign({},model.snapshots,{fan_get_state:Object.assign({supported:true,ownership:{blocked:false},
+            presets:["silent"],limits:{min_rpm:1500,max_rpm:4800},active_curve:"silent",
+            settings:{revision:1,enabled:true,global_curve:curve,presets:{silent:silent},assign_tdp_presets:true,display_unit:"rpm"}},change)}); }
+        publish({});model.received={get_version:fake.clock,fan_get_state:fake.clock};
+        const fan=createTemporaryObject(fanFactory,this,{backend:model});verify(fan!==null);
+        compare([fan.scope,fan.draft[0][1]],["silent",1500]);
+        publish({active_curve:"global"});compare(fan.scope,"silent","a later preset change moves nothing");
+        fan.switchScope("global");publish({});compare(fan.scope,"global");
+        function field(item) {
+            if(item.label==="Assign curves to TDP presets")return item;
+            for(const child of item.children || []) { const found=field(child);if(found)return found; }
+            return null;
+        }
+        const note=()=>field(fan).note;
+        verify(note().endsWith("Works only while TDP control is on."));
+        fan.dirty=true;compare(note(),"Save or discard your curve changes first.");fan.dirty=false;
+    }
     function fanEditor() {
         const curve=[[0,0],[45,1500],[55,2000],[65,2600],[75,3200],[85,3900],[95,4500],[100,4800]];
         model.snapshots=Object.assign({},model.snapshots,{fan_get_state:{supported:true,ownership:{blocked:false},presets:["custom"],limits:{min_rpm:1500,max_rpm:4800},

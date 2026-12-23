@@ -8,7 +8,7 @@ import { CurveAxes, CurveDialog, CurveGraph as Graph, curveLayout, type CurveLay
 import { errorText, rpc } from "./shared";
 import { colors, infoRow, notify as toast, openWindow } from "@rayek/deckykit/frontend/ui";
 import { canTakeOver, curveName as title, editPoint, fanStatus, nudgeSpeed, pointText, saveLabel, speedText,
-  TAKE_OVER_NOTE } from "../desktop/native/fan.mjs";
+  TAKE_OVER_NOTE, assignmentNote, curveFirst, openingScope } from "../desktop/native/fan.mjs";
 import { FAN_BETA_TEXT } from "../desktop/native/modules.mjs";
 
 type Curve = [number, number][];
@@ -41,7 +41,6 @@ const setEnabled = (enabled: boolean, takeOver = false) => timed(() => requestEn
 const saveCurve = (scope: string, curve: Curve | null, revision: number) => timed(() => requestCurve(scope, curve, revision));
 const saveUnit = (unit: "rpm" | "percent", revision: number) => timed(() => requestUnit(unit, revision));
 const saveAssignments = (enabled: boolean, revision: number) => timed(() => requestAssignments(enabled, revision));
-const ASSIGNMENT_NOTE = "Each Companion TDP preset can have its own curve (not Steam's Performance setting). Others use the global curve.";
 let chain: Promise<void> = Promise.resolve();
 export const getFanState = async (wanted = () => true) => {
   await chain;
@@ -189,6 +188,7 @@ export const FanPage: FC<{viewVisible?: boolean; isViewVisible?: () => boolean; 
   const accept = (next: FanState) => {
     if (!mounted.current) return;
     if (next.settings.revision < acceptedRevision.current) return;
+    if (acceptedRevision.current < 0 && !initialEditor) {scopeRef.current=openingScope(next);setScope(scopeRef.current);}
     acceptedRevision.current = next.settings.revision;
     // A draft stays saveable while nothing changed the curve it belongs to (a switch here, a fault that turned the
     // fan off). One that is what is saved now needs no saving: a curve can be saved although the fan refused it.
@@ -329,9 +329,7 @@ export const FanPage: FC<{viewVisible?: boolean; isViewVisible?: () => boolean; 
   const starting=status.supported && status.settings.enabled && !status.error && !status.telemetry?.active;
   if(!starting)startingSince.current=null;else if(startingSince.current===null)startingSince.current=now;
   const fanState=fanStatus(status,starting ? now-(startingSince.current ?? now) : 0);
-  const enableDescription=failure("enabled") ?? (!status.settings.enabled && (dirty || status.needs_curve_review)
-    ? (status.needs_curve_review ? "Review and save the curve first." : "Save or discard your curve changes first.")
-    : fanState.detail);
+  const enableDescription=failure("enabled") ?? ((!status.settings.enabled && curveFirst(dirty, status.needs_curve_review)) || fanState.detail);
   if(fullscreen) return <div ref={pageRoot} data-fan-page="true" data-fan-dialog-body="true" style={{minHeight:0,flex:1,display:"flex",flexDirection:"column",gap:12}}>
     <DialogBody style={{minHeight:0,flex:1,overflowY:"auto",margin:0,padding:0,display:"flex",flexDirection:"column",gap:8}}>
       <div data-fan-dialog-status="true">{fanReadingLabel(status,now)} · {fanState.headline}</div>
@@ -341,7 +339,7 @@ export const FanPage: FC<{viewVisible?: boolean; isViewVisible?: () => boolean; 
         <div><DialogLabel>Speed unit</DialogLabel><Dropdown menuLabel="Speed unit" selectedOption={unit} rgOptions={[{data:"rpm",label:"RPM"},{data:"percent",label:"Percent"}]} disabled={busy} onChange={option=>switchUnit(option.data==="percent")} /></div>
         <div><DialogLabel>Speed edit step</DialogLabel><Dropdown menuLabel="Speed edit step" selectedOption={displayedStep} rgOptions={stepOptions} disabled={busy} onChange={option=>setRpmStep(unit==="percent" ? Math.round(option.data*limits.max_rpm/100) : option.data)} /></div>
       </Focusable>
-      {assignmentMode && <div data-fan-assignment-note="true" style={{color:colors.accent,fontSize:13}}>{ASSIGNMENT_NOTE}</div>}
+      {assignmentMode && <div data-fan-assignment-note="true" style={{color:colors.accent,fontSize:13}}>{assignmentNote(false, false)}</div>}
       <div data-fan-dialog-graph="true" style={{minHeight:260,flex:"1 0 260px",maxHeight:480}}>{graph}</div>
       {failed && <div role="status">{failed.text}</div>}
       {scope!=="global" && status.settings.presets[scope] && <DialogButton disabled={busy || dirty} onClick={useGlobal}>Use global curve for {title(scope)}</DialogButton>}
@@ -387,7 +385,7 @@ export const FanPage: FC<{viewVisible?: boolean; isViewVisible?: () => boolean; 
     </PanelSection>
     <PanelSection title="Settings">
       <PanelSectionRow><ToggleField label="Assign curves to TDP presets" checked={assignmentMode} disabled={busy || dirty || !!status.needs_curve_review}
-        description={failure("assign") ?? <span data-fan-assignment-note="true">{ASSIGNMENT_NOTE}</span>} onChange={switchAssignments} /></PanelSectionRow>
+        description={failure("assign") ?? <span data-fan-assignment-note="true">{assignmentNote(dirty, status.needs_curve_review)}</span>} onChange={switchAssignments} /></PanelSectionRow>
       {/* The page's last row is never disabled; mutate() ignores it while another change runs. */}
       <PanelSectionRow><ToggleField label="Show fan speed as percentage" checked={unit === "percent"}
         description={failure("unit") ?? "RPM or percent in every fan view."} onChange={switchUnit} /></PanelSectionRow>

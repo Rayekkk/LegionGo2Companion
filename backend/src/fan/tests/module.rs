@@ -683,6 +683,39 @@ fn a_fault_is_off_at_once() {
 }
 
 #[test]
+fn why_the_fan_was_turned_off_is_still_known_after_a_restart() {
+    run(async {
+        let reason = "Fan override changed outside its owner.";
+        let test = Test::running().await;
+        test.end("fault", reason);
+        test.wait(1.0).await;
+        // a curve saved in the meantime does not take it away
+        let save = json!(["global", curve(1600), test.saved()["revision"]]);
+        test.call("fan_save_curve", save).await.unwrap();
+        let again = Test::saved_as(test.saved());
+        again.start().await;
+        let state = again.state().await;
+        assert_eq!(state["error"], reason);
+        assert_eq!(state["settings"]["enabled"], false);
+        // the user turns it on: it is over, also when they turn it off later
+        again.enable().await.unwrap();
+        assert_eq!(again.state().await["error"], "");
+        again.disable().await.unwrap();
+        assert!(again.saved().get("stopped").is_none());
+        let last = Test::saved_as(again.saved());
+        last.start().await;
+        assert_eq!(last.state().await["error"], "");
+
+        // the same for a start the user asked for
+        last.fake.world().starts = [Err(fault("Unknown fan override."))].into();
+        last.enable().await.unwrap_err();
+        let last = Test::saved_as(last.saved());
+        last.start().await;
+        assert_eq!(last.state().await["error"], "Unknown fan override.");
+    });
+}
+
+#[test]
 fn only_a_review_of_lost_settings_takes_an_error_away() {
     run(async {
         let test = Test::running().await;

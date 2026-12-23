@@ -177,7 +177,7 @@ switching on and off.
 
 **Speed edit step** starts at 100 RPM. **Discard changes** returns to the saved curve. Unsaved
 drafts are kept while you switch curves or open the full-screen editor; leaving the
-page asks before it drops them. Saving while Fan Control is off does not start it; when it is on, saving the
+page asks before it drops them. The Desktop app keeps one draft and asks before you switch curves. Saving while Fan Control is off does not start it; when it is on, saving the
 active curve updates the fan at once. Templates are Companion's starting points, not Lenovo
 firmware profiles.
 
@@ -194,7 +194,8 @@ show a dash. **Show fan speed as percentage** (in **Settings**) changes the unit
 The global curve is used unless **Settings → Assign curves to TDP presets** is on. Turn it on
 to choose **Global**, **Silent**, **Balanced**, **Performance**, **Maximum** or **Custom** in
 **Curve**, edit points and use **Assign curve to &lt;preset&gt;**. Selecting a row only chooses
-what you edit. An unassigned preset uses the global curve; **Use global curve for
+what you edit; with an assignment running, the page opens on that curve. The assignments work only while
+**Enable TDP control** is on. An unassigned preset uses the global curve; **Use global curve for
 &lt;preset&gt;** removes an assignment. Assignments follow **Companion's TDP presets**, including
 those chosen by game and charger profiles, **not SteamOS's own Performance profiles**.
 Turning assignments off keeps saved curves and uses only the global curve.
@@ -211,7 +212,8 @@ or **Paused, resuming automatically** until the curve is active again.
 A short internal error (a slow sensor read or a momentary EC access error) restarts the
 controller up to three times in ten minutes before Fan Control turns itself off with the
 reason. Hardware evidence, such as a stalled fan, another program's fan override or a failed
-readback, turns it off at once. If the page says **Another app controls the fan**,
+readback, turns it off at once. The reason stays on the page, also after a restart, until you turn
+Fan Control on again. If the page says **Another app controls the fan**,
 **Returning fan to automatic…** or **Turned off after an error**, see
 [Troubleshooting](#troubleshooting). The technical background is in
 [Fan Control internals](#fan-control-internals-and-limits).
@@ -488,9 +490,9 @@ restarts it in the new version. Logs are described in [LOGGING.md](LOGGING.md).
 | Fan Control is not available | Check your model in [Compatibility](#compatibility). |
 | Another app controls the fan | The page names the app or driver. Uninstall that plugin or tool in Decky (turning it off in its own panel is not enough), then turn on Fan Control. |
 | Fan reading unavailable | Press **Take over fan control** for one start attempt; if it fails, the page says why. Save a device report for a bug report. |
-| Fan Control turned off after an error | Read the reason, let recovery finish, check your curve, then turn it on again. |
+| Fan Control turned off after an error | Read the reason. If it names another app or driver, close or uninstall that first. Then turn Fan Control on again. |
 | Turned off: the BIOS/EC version changed how the fan is controlled | The check after a firmware update failed. Turn Fan Control on again to repeat it; if it keeps failing, report it with your BIOS and EC versions. |
-| My curve is saved but the fan is on Automatic | Saving does not turn Fan Control on. Turn on **Enable fan control**. |
+| My curve is saved but the fan is on Automatic | The console controls the fan until you turn on **Enable fan control**; saving a curve does not do that. |
 | A curve point will not move further | Temperatures stay in order and speeds cannot drop between points; the last point stays at 100°C and at least 2000 RPM. |
 | The gyro test works but the game does not react | Check that game's Steam Input layout. |
 | The controllers stopped working, often after sleep | Companion restarts SteamOS's InputPlumber by itself when it has lost the controllers (at most once per 10 minutes, and three times until Decky or the console restarts); if they still do not respond, restart the console. |
