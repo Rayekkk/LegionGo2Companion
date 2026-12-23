@@ -113,16 +113,36 @@ struct Transition {
 }
 
 /// Some targets cannot be reached (the SMU stops SPPT near 50 W): after a few tries what was reached is accepted until
-/// the hardware moves again.
+/// the hardware moves again. A write that failed is no such try: it is made again until one works.
 #[derive(Default)]
 struct Drift {
     target: Option<Mw>,
     settled: Option<(f64, f64, f64)>,
     attempts: u32,
+    /// Failed writes in a row, and when the next one is due.
+    failures: u32,
+    retry_at: Duration,
     profile_lost: bool,
     live: Option<(f64, f64)>,
     /// The last try without a readable table.
     tried_at: Option<Duration>,
+}
+
+impl Drift {
+    /// Another target starts anew.
+    fn aim(&mut self, want: Mw) {
+        if self.target != Some(want) {
+            *self = Self {
+                target: Some(want),
+                ..Self::default()
+            };
+        }
+    }
+}
+
+/// The wait after this many failures in a row.
+fn retry_wait(failures: u32) -> Duration {
+    Duration::from_secs(if failures >= 3 { 60 } else { 5 })
 }
 
 impl Inner {
@@ -535,8 +555,10 @@ impl Control {
             }
         };
         if applied.success {
-            self.inner()
-                .record(source, Some(target), op.env.clock.now());
+            let mut inner = self.inner();
+            inner.record(source, Some(target), op.env.clock.now());
+            inner.drift.profile_lost = false;
+            (inner.drift.failures, inner.drift.retry_at) = (0, Duration::ZERO);
         }
         Ok(applied)
     }
@@ -681,6 +703,7 @@ impl Control {
         if applied.success {
             put(&mut state, "active_", target);
             self.save(&op.env, &[(SETTINGS, &state)])?;
+            self.inner().transition = None; // the next pass does not wait for a retry
         } else {
             op.event("limits_apply_failed")
                 .warning()
@@ -859,12 +882,9 @@ impl Control {
         let result = self.apply_and_keep(op, state, target, Some(reason));
         let reached = result.as_ref().is_ok_and(|applied| applied.success);
         if let Some(transition) = &mut self.inner().transition {
-            transition.failures = if reached { 0 } else { transition.failures + 1 };
-            let wait = if transition.failures >= 3 { 60 } else { 5 };
-            transition.retry_at = match reached {
-                true => Duration::ZERO,
-                false => op.env.clock.now() + Duration::from_secs(wait),
-            };
+            // still there: it did not work
+            transition.failures += 1;
+            transition.retry_at = op.env.clock.now() + retry_wait(transition.failures);
         }
         result.map(|_| reached)
     }
@@ -897,6 +917,13 @@ impl Control {
             None => self.live(op)?.active(&state),
         };
         if !self.holds(op, target)? {
+            let want = self.live(op)?.active(&state);
+            {
+                // until a write works: where the limits cannot be read, only this tells the passes to go on
+                let drift = &mut self.inner().drift;
+                drift.aim(want);
+                drift.profile_lost = true;
+            }
             self.apply_and_keep(op, state.clone(), target, Some("ac"))?;
             if !self.holds(op, target)? {
                 return Ok(false);
@@ -936,12 +963,7 @@ impl Control {
     fn keep(&self, op: &Op, state: &Object, want: Mw) -> Result<(), Error> {
         let (cached, source) = {
             let mut inner = self.inner();
-            if inner.drift.target != Some(want) {
-                inner.drift = Drift {
-                    target: Some(want),
-                    ..Drift::default()
-                };
-            }
+            inner.drift.aim(want);
             // the panel's sample serves only when it is younger than the last apply: an older one shows a drift that
             // is none
             let fresh = inner.panel_open(op.env.clock.now()) && inner.info_at > inner.applied_at;
@@ -967,7 +989,7 @@ impl Control {
             "wmi" => self.overridden(op, want_w)?,
             _ => Some(false),
         };
-        let attempt = {
+        {
             let mut inner = self.inner();
             let live = match overridden {
                 Some(true) => inner.wmi_live,
@@ -998,24 +1020,25 @@ impl Control {
                 drift.settled = Some(now);
                 return Ok(());
             }
-            drift.attempts += 1;
-            drift.attempts
-        };
-        self.apply_again(op, state, want, attempt)?;
-        Ok(())
+        }
+        self.apply_again(op, state, want)
     }
 
     /// [`Control::keep`] for Extras whose table RyzenAdj cannot read: only the mode tells that they are gone, because
     /// a mode of the firmware brings its own limits. In "custom" nothing is written, unless the last try failed.
     fn keep_unread(&self, op: &Op, state: &Object, want: Mw) -> Result<(), Error> {
         // without the attributes the plugin never took the mode
-        if self.inner().source != "ryzenadj" || self.live(op)?.live.is_none() {
+        let limits = self.live(op)?;
+        let failed = self.inner().drift.profile_lost;
+        if self.inner().source != "ryzenadj"
+            || limits.live.is_none() && (limits.silent() || !failed)
+        {
             return Ok(());
         }
         let mode = self.hw(op).profile()?;
         let lost = mode.is_some_and(|mode| mode != "custom");
         let now = op.env.clock.now();
-        let attempt = {
+        {
             let drift = &mut self.inner().drift;
             if !lost && !drift.profile_lost {
                 if drift
@@ -1032,17 +1055,27 @@ impl Control {
             }
             drift.profile_lost = true;
             drift.tried_at = Some(now);
-            drift.attempts += 1;
-            drift.attempts
-        };
-        if self.apply_again(op, state, want, attempt)? {
-            self.inner().drift.profile_lost = false;
         }
-        Ok(())
+        self.apply_again(op, state, want)
     }
 
-    fn apply_again(&self, op: &Op, state: &Object, want: Mw, attempt: u32) -> Result<bool, Error> {
+    fn apply_again(&self, op: &Op, state: &Object, want: Mw) -> Result<(), Error> {
+        let attempt = {
+            let now = op.env.clock.now();
+            let drift = &mut self.inner().drift;
+            if now < drift.retry_at {
+                return Ok(());
+            }
+            drift.failures += 1; // until it worked
+            drift.retry_at = now + retry_wait(drift.failures);
+            drift.attempts + drift.failures
+        };
         let applied = self.apply(op, state, want, None, Some("drift"))?;
+        if applied.success || applied.unreached {
+            let drift = &mut self.inner().drift;
+            drift.attempts += 1;
+            (drift.failures, drift.retry_at) = (0, Duration::ZERO);
+        }
         if !applied.success {
             let event = op
                 .event("drift_apply_failed")
@@ -1056,7 +1089,7 @@ impl Control {
                 false => event.log(),
             }
         }
-        Ok(applied.success)
+        Ok(())
     }
 
     // ---- the user's changes ----
@@ -1152,6 +1185,7 @@ impl Control {
         }
         put(state, "active_", target);
         self.end_rounds();
+        self.inner().transition = None;
         Ok(applied)
     }
 

@@ -790,7 +790,7 @@ fn a_mode_someone_keeps_taking_is_taken_back_three_times() {
 }
 
 #[test]
-fn extras_ryzenadj_could_not_bring_back_are_tried_three_times() {
+fn extras_ryzenadj_could_not_bring_back_are_tried_until_it_works() {
     run(async {
         let bench = Bench::new("83N0").with_extras([35, 50, 50]);
         bench.state().info = Some(UNREADABLE);
@@ -806,9 +806,18 @@ fn extras_ryzenadj_could_not_bring_back_are_tried_three_times() {
         }
         let wrote = bench.wrote();
         let runs = wrote.iter().filter(|write| write.starts_with("ryzenadj"));
-        assert_eq!(runs.count(), 3, "{wrote:?}");
+        // after 5 s twice, then once a minute
+        assert_eq!(runs.count(), 5, "{wrote:?}");
         let event = bench.event("drift_apply_failed");
         assert_eq!(event["context"]["returncode"], 1, "{event}");
+        bench.state().smu_code = 0;
+        for _ in 0..12 {
+            bench.pass_after(5).await;
+        }
+        assert_eq!(bench.machine.smu(), [35.0, 50.0, 50.0]);
+        let wrote = bench.wrote();
+        let runs = wrote.iter().filter(|write| write.starts_with("ryzenadj"));
+        assert_eq!(runs.count(), 1, "{wrote:?}");
         bench.unload().await;
     });
 }
@@ -1261,4 +1270,90 @@ fn an_uninstall_gives_a_hanging_ryzenadj_a_short_time() {
     };
     run_of(true);
     run_of(false);
+}
+
+/// A write that failed says nothing about what the hardware holds.
+#[test]
+fn limits_whose_writes_failed_are_put_back_once_they_work() {
+    run(async {
+        let bench = Bench::new("83N0").started().await;
+        let sppt = format!("{WMI}/{}/current_value", PPT[1]);
+        bench.machine.put(&sppt, "15");
+        bench.state().refused = vec!["ppt", "profile=custom"];
+        for _ in 0..30 {
+            bench.pass_after(5).await;
+        }
+        bench.state().refused.clear();
+        for _ in 0..12 {
+            bench.pass_after(5).await;
+        }
+        assert_eq!(bench.firmware(), [16, 25, 30]);
+        assert_eq!(bench.mode(), "custom");
+        bench.unload().await;
+    });
+}
+
+/// Without a readable table nothing else notices that the firmware's own limits stayed.
+#[test]
+fn a_last_round_that_failed_is_made_up_for_by_the_passes() {
+    for firmware in [true, false] {
+        run(async {
+            let bench = Bench::new("83N0").with_extras([35, 50, 50]);
+            if !firmware {
+                std::fs::remove_dir_all(bench.root.0.join(WMI)).unwrap();
+            }
+            bench.state().info = Some(UNREADABLE);
+            let bench = bench.started().await;
+            bench.unload().await; // the loops: here only the rounds run
+            bench.tdp.passes.control.inner().ready = true;
+            bench.charger(false);
+            bench.pass().await;
+            tokio::time::sleep(Duration::from_secs(8)).await;
+            let now = bench.env.clock.now();
+            bench.state().smu = Some((now, [16.0, 25.0, 30.0]));
+            bench.state().smu_code = 1;
+            tokio::time::sleep(Duration::from_secs(5)).await; // the last one
+            bench.pass_after(5).await;
+            assert_eq!(bench.machine.smu(), [16.0, 25.0, 30.0]);
+            bench.state().smu_code = 0;
+            bench.pass_after(5).await;
+            assert_eq!(bench.machine.smu(), [35.0, 50.0, 50.0], "{firmware}");
+            bench.wrote();
+            for _ in 0..15 {
+                bench.pass_after(5).await;
+            }
+            assert_eq!(bench.wrote(), [""; 0], "{firmware}");
+            bench.unload().await;
+        });
+    }
+}
+
+#[test]
+fn a_write_that_works_ends_the_wait_after_the_failed_ones() {
+    for by_the_user in [true, false] {
+        run(async {
+            let bench = Bench::new("83N0").started().await;
+            bench.unload().await; // the loops: here only the rounds run
+            bench.tdp.passes.control.inner().ready = true;
+            let sppt = format!("{WMI}/{}/current_value", PPT[1]);
+            bench.machine.put(&sppt, "15");
+            bench.state().refused = vec!["ppt", "profile=custom"];
+            bench.charger(false);
+            for _ in 0..3 {
+                bench.pass_after(5).await; // the next one is due in a minute
+            }
+            bench.state().refused.clear();
+            if by_the_user {
+                bench.set("", [16, 25, 30], "balanced").await;
+            } else {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+            assert_eq!(bench.firmware(), [16, 25, 30], "{by_the_user}");
+            bench.machine.put(&sppt, "15");
+            bench.pass_after(5).await;
+            bench.pass_after(5).await;
+            assert_eq!(bench.firmware(), [16, 25, 30], "{by_the_user}");
+            bench.unload().await;
+        });
+    }
 }

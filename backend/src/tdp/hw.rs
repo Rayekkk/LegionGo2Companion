@@ -25,6 +25,8 @@ pub(crate) struct Applied {
     pub success: bool,
     pub error: String,
     pub code: Option<i32>,
+    /// Every write went through, but the hardware holds other limits.
+    pub unreached: bool,
     /// What CPU Boost and EPP, applied after the limits, could not do.
     pub cpu_errors: Vec<String>,
 }
@@ -35,6 +37,7 @@ impl Applied {
             success: true,
             error: String::new(),
             code: None,
+            unreached: false,
             cpu_errors: vec![],
         }
     }
@@ -198,13 +201,16 @@ impl Hw<'_> {
         Ok(result.is_ok())
     }
 
-    fn write_limits(&self, watts: [i64; 3], again: bool) -> Result<(), Error> {
+    /// Whether every write went through.
+    fn write_limits(&self, watts: [i64; 3], again: bool) -> Result<bool, Error> {
         let Some(dir) = self.attributes() else {
-            return Ok(());
+            return Ok(false);
         };
+        let mut all = true;
         for (name, value) in WMI_ATTRS.iter().zip(watts) {
             let path = dir.join(name).join("current_value");
             if let Err(error) = self.write_firmware(&path, &value.to_string())? {
+                all = false;
                 let event = self
                     .op
                     .event("attribute_write")
@@ -216,7 +222,7 @@ impl Hw<'_> {
                 if again { event } else { event.warning() }.log();
             }
         }
-        Ok(())
+        Ok(all)
     }
 
     /// Set the limits, in watts, and confirm them.
@@ -252,7 +258,7 @@ impl Hw<'_> {
         if !self.write_profile(&dir, "custom")? {
             return Ok(Applied::fail("cannot select custom profile"));
         }
-        self.write_limits(watts, false)?;
+        let unreached = self.write_limits(watts, false)?;
         let wrong: Vec<String> = WMI_ATTRS
             .iter()
             .zip(watts)
@@ -265,7 +271,10 @@ impl Hw<'_> {
             .collect();
         match wrong.is_empty() {
             true => Ok(Applied::ok()),
-            false => Ok(Applied::fail(wrong.join("; "))),
+            false => Ok(Applied {
+                unreached,
+                ..Applied::fail(wrong.join("; "))
+            }),
         }
     }
 

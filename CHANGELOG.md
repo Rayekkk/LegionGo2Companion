@@ -60,6 +60,8 @@ All notable changes to Legion Go 2 Companion, newest first.
 - A change made just as a game's own profile is turned off no longer replaces that profile.
 - Where nothing can set the limits, **This game** and **Global** turn the game's own CPU settings on and off, and the
   profile of the running game can be deleted.
+- Limits that the firmware lowered are set again until it works. After three failed tries, or a failed last try after
+  a charger change, they could stay lowered until the next change.
 - With separate limits on the charger, the page shows the preset and limits of the power source in use.
 - Unsaved Custom limits stay marked as unsaved when a preset is refused, and changing **Separate boost limits** no
   longer shows them as applied.
