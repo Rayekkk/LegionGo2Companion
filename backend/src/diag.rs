@@ -11,7 +11,7 @@
 //! ```
 //!
 //! Every field is a [`Key`]: one that does not exist does not compile, so none can be lost on the way to the file.
-//! Errors: the class and errno; the text only of this plugin's own error classes (written here), never the system's.
+//! Errors: the class and errno; the text only of this plugin's own errors, with a class or without, never the system's.
 //! The backend queues records to a private rotating file written by a thread of its own; the detached processes send
 //! datagrams to the journal ([`Diag::worker`]).
 
