@@ -43,6 +43,7 @@ const INSTALL_DISABLED: &str = "Installation is turned off in this build. Use Le
                                 controllers.";
 /// A check older than this has to be repeated.
 const CHECK_MAX_AGE: Duration = Duration::from_secs(15 * 60);
+const OUTDATED: &str = "The update check is out of date. Check for updates again.";
 /// A write takes 37-70 s and fwupd allows 300 s: it is stopped only after this long without a word in its log...
 const STALL: Duration = Duration::from_secs(600);
 /// ...or when it took this long in all.
@@ -129,6 +130,12 @@ struct Check {
     newer: Each<bool>,
 }
 
+impl Check {
+    fn outdated(&self, core: &Core) -> bool {
+        core.env.clock.now().saturating_sub(self.at) > CHECK_MAX_AGE
+    }
+}
+
 struct State {
     phase: Phase,
     /// The one being written.
@@ -202,6 +209,7 @@ impl Firmware {
         args: Vec<Value>,
     ) -> Result<Value, Error> {
         if rpc == "firmware_get_status" {
+            self.expire(core);
             return Ok(self.status());
         }
         let _one = self.calls.lock().await;
@@ -264,6 +272,17 @@ impl Firmware {
         })
     }
 
+    /// A check that is too old for the next step is shown as none, so that no button offers what would be refused.
+    fn expire(&self, core: &Core) {
+        let mut state = self.state.borrow_mut();
+        let waits = matches!(state.phase, Phase::Available | Phase::Downloaded);
+        if waits && state.check.as_ref().is_some_and(|c| c.outdated(core)) {
+            state.forget();
+            state.enter(Phase::Idle, None);
+            state.error = OUTDATED.into();
+        }
+    }
+
     fn busy(&self) -> bool {
         self.state.borrow().phase.busy()
     }
@@ -307,10 +326,9 @@ impl Firmware {
                 "This step is not available now. Check for updates again.",
             ));
         };
-        if core.env.clock.now().saturating_sub(check.at) > CHECK_MAX_AGE {
-            let text = "The update check is out of date. Check for updates again.";
-            state.fail(text);
-            return Err(refuse(text));
+        if check.outdated(core) {
+            state.fail(OUTDATED);
+            return Err(refuse(OUTDATED));
         }
         Ok(check)
     }

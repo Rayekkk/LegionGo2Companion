@@ -100,6 +100,7 @@ Behaviour that is changed on purpose, with its tests:
 | A game profile switched without a controller answered that the change was not confirmed. | It answers that the change is saved and applies when the controller connects. | `a_game_profile_without_a_controller_is_saved_and_said_so` |
 | Turning the Vibration module off sent Medium to a Legion Go S. | Nothing is sent, as when uninstalling. | `go_s_sends_only_changed_settings_and_respects_hhd_guard` |
 | A source changed while the other controller slept was shown as an interrupted change to undo. | The panel, module list and Desktop app say that it finishes by itself; the restore button stays for errors and conflicts. | `gets_its_value_back_later_when_the_other_one_is_chosen` |
+| A firmware check older than 15 minutes still offered Download or Install. | The status shows it as no check, with the reason; a running install is not touched. | `a_step_that_would_be_refused_for_its_age_is_not_offered` |
 
 Differences that are intended:
 

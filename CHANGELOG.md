@@ -60,6 +60,8 @@ All notable changes to Legion Go 2 Companion, newest first.
 - A screen that does not need the HDR fix shows **Not needed on this screen** instead of **Not active yet**.
 
 **Controller firmware**
+- A failed check or download is called **Could not complete**, not **Update failed**, and a check older than 15 minutes
+  asks for a new one instead of offering a step that would be refused.
 
 ### 🐛 Fixed
 

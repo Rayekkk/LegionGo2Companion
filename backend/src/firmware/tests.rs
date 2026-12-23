@@ -1455,6 +1455,29 @@ mod steps {
     }
 
     #[test]
+    fn a_step_that_would_be_refused_for_its_age_is_not_offered() {
+        run(async {
+            let page = Page::downloaded().await;
+            let core = &page.fakes.core;
+            let ask = async || {
+                let status = core.firmware.call(core, "firmware_get_status", vec![]);
+                status.await.unwrap()
+            };
+            core.env.clock.advance(Duration::from_secs(900));
+            assert_eq!(ask().await["phase"], "downloaded");
+            core.env.clock.advance(Duration::from_secs(1));
+            let status = ask().await;
+            assert_eq!(status["phase"], "idle");
+            assert_eq!(status["token"], "");
+            let old = "The update check is out of date. Check for updates again.";
+            assert_eq!(status["message"], old);
+            assert_eq!(each(&status, "available"), ["", "", ""]);
+            page.step("firmware_check").await;
+            assert_eq!(ask().await["phase"], "available");
+        });
+    }
+
+    #[test]
     fn a_download_shows_the_check_it_goes_on_from_and_a_new_check_nothing_old() {
         run(async {
             let page = Page::new().await;
