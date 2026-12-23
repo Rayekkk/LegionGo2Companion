@@ -37,8 +37,10 @@ export function fanStatus(state, startingFor = 0) {
   if (enabled && !telemetry?.active) return { headline: "Starting your curve…", starting: true, detail: startingFor >= STARTING_STUCK_MS
     ? "Still starting. Turn Fan Control off and on to retry." : "No action needed." };
   // The switch is locked while something holds the fan, so the text names what does help.
+  // A refused start names the owner itself.
+  const owner = ownership.reason || "Another app uses the fan.";
   if (!enabled && state.error) return { headline: "Turned off after an error", detail: `${state.error} ${
-    ownership.state === "foreign_owner" ? `${ownership.reason || "Another app uses the fan."} Close or uninstall it, then turn Fan Control on.`
+    ownership.state === "foreign_owner" ? `${state.error.includes(owner) ? "" : `${owner} `}Close or uninstall it, then turn Fan Control on.`
     : ownership.blocked ? "Use Take over fan control to try again." : "Turn on to try again."}` };
   // Only a named owner is "another app"; a failed read is not.
   if (!enabled && ownership.blocked) return { headline: ownership.state === "foreign_owner"

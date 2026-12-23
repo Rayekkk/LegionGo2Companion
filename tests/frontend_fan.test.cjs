@@ -329,6 +329,8 @@ run(async()=>{
     [s=>{s.error='Fan stalled.';},['Turned off after an error','Fan stalled. Turn on to try again.']],
     [s=>{s.error='Fan override changed.';s.ownership={blocked:true,state:'foreign_owner',reason:'LeGo2 (pid 7) is using the fan controller.'};},
       ['Turned off after an error','Fan override changed. LeGo2 (pid 7) is using the fan controller. Close or uninstall it, then turn Fan Control on.']],
+    [s=>{s.error='hhd (pid 7) is using the fan controller.';s.ownership={blocked:true,state:'foreign_owner',reason:s.error};},
+      ['Turned off after an error','hhd (pid 7) is using the fan controller. Close or uninstall it, then turn Fan Control on.']],
     [s=>{s.error='Fan stalled.';s.ownership={blocked:true,state:'unavailable',reason:'EC busy.'};},['Turned off after an error','Fan stalled. Use Take over fan control to try again.']],
     [s=>{s.ownership={blocked:true,state:'foreign_owner',reason:'Another driver (legion_ec) is using the fan controller.'};},['Another app controls the fan','Another driver (legion_ec) is using the fan controller.']],
     [s=>{s.ownership={blocked:true,state:'unavailable',reason:'Passive fan reading exceeded its time budget.'};},['Fan reading unavailable','Passive fan reading exceeded its time budget.']],
