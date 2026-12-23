@@ -822,7 +822,10 @@ mod catalog {
             (broken("invalid certificate"), "date and time"),
             (http(404, ""), "(HTTP 404)"),
             (http(404, ""), companion),
-            (broken("the server redirected the request"), companion),
+            (
+                broken("the server redirected the request"),
+                "Lenovo redirected the",
+            ),
             (ok("not json"), companion),
             (ok(r#"{"code":200,"code":201}"#), companion),
             (ok(r#"{"code":NaN}"#), companion),
@@ -849,6 +852,35 @@ mod catalog {
                 assert_eq!(failed["context"]["stage"], "check");
             }
         });
+    }
+
+    /// feed.rs tells some failures of dk::net only by their words, so the version built with has to say them.
+    #[test]
+    fn the_words_a_failure_is_told_by_are_those_of_the_library() {
+        // cargo names itself to the tests it runs; a test program started by hand cannot ask for the source
+        let Some(cargo) = std::env::var_os("CARGO") else {
+            return;
+        };
+        let listed = std::process::Command::new(cargo)
+            .args(["metadata", "--format-version=1", "--locked"])
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
+            .unwrap();
+        let listed: Value = serde_json::from_slice(&listed.stdout).unwrap();
+        let mut packages = listed["packages"].as_array().unwrap().iter();
+        let library = packages.find(|package| package["name"] == "deckykit");
+        let manifest = Path::new(library.unwrap()["manifest_path"].as_str().unwrap());
+        let source = std::fs::read_to_string(manifest.with_file_name("src/net.rs")).unwrap();
+        for words in [
+            "the server redirected the request",
+            "the server took too long",
+            "the connection dropped before the end",
+            "timed out",
+            "[Errno {code}]",
+            "cancelled",
+        ] {
+            assert!(source.contains(&format!("\"{words}")), "{words}");
+        }
     }
 
     #[test]
