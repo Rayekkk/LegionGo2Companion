@@ -1172,6 +1172,39 @@ fn without_firmware_limits_only_a_go_2_has_another_way() {
     });
 }
 
+/// Without a way to set limits none were set, so nothing keeps the module from being turned off.
+#[test]
+fn a_go_2_whose_limits_were_never_set_gives_back_the_rest() {
+    for helper in ["never fetched", "gone", "unknown"] {
+        run(async {
+            let mut settings = values([16, 25, 30], "balanced");
+            settings["epp"] = json!("power");
+            let bench = Bench::new("83N0").saved_as(json!({"settings": settings}));
+            for class in ["firmware-attributes", "platform-profile"] {
+                std::fs::remove_dir_all(bench.root.0.join("sys/class").join(class)).unwrap();
+            }
+            let folder = bench.helper_folder();
+            match helper {
+                "gone" => std::fs::create_dir(&folder).unwrap(), // it was there and may have set some
+                #[cfg(unix)]
+                "unknown" => std::os::unix::fs::symlink(&folder, &folder).unwrap(),
+                #[cfg(not(unix))]
+                "unknown" => return,
+                _ => {}
+            }
+            let bench = bench.started().await;
+            assert_eq!(bench.cpu().1, "power");
+            let back = bench.uninstall().await;
+            assert_eq!(
+                back.is_ok(),
+                helper == "never fetched",
+                "{helper}: {back:?}"
+            );
+            assert_eq!(bench.cpu().1, "balance_performance", "{helper}");
+        });
+    }
+}
+
 #[test]
 fn the_consoles_files_are_written_and_read_without_the_space_around() {
     let root = Scratch::new();

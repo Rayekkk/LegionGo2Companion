@@ -1017,7 +1017,7 @@ fn every_part_is_given_back_even_when_one_fails() {
         bench.uninstall().await.unwrap();
         assert_eq!(bench.wrote(), ["profile=balanced"]);
     });
-    // and a Go 2 without a platform profile
+    // and a Go 2 without a platform profile: its firmware may have taken limits while it had one
     for helper in [true, false] {
         run(async {
             let bench = Bench::new("83N0");

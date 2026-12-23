@@ -1203,10 +1203,13 @@ impl Control {
         let applied = match self.hw(op).release(saved)? {
             Some(applied) => applied,
             None => {
-                let limits = self.shown();
+                let limits = self.live(op)?;
+                // the firmware's limits may have been written before its profile went, RyzenAdj's once it was fetched
+                let written = limits.caps.is_some()
+                    || !matches!(self.helper.folder().try_exists(), Ok(false));
                 match limits.console {
                     Some(Console::Go2) if limits.helper => self.helper.max_performance(op)?,
-                    Some(Console::Go2) => Applied::fail(UNAVAILABLE),
+                    Some(Console::Go2) if written => Applied::fail(UNAVAILABLE),
                     _ => return Ok(Applied::ok()), // no way to write them, so never written
                 }
             }

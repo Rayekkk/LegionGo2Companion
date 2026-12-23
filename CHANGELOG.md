@@ -62,6 +62,7 @@ All notable changes to Legion Go 2 Companion, newest first.
   profile of the running game can be deleted.
 - Limits that the firmware lowered are set again until it works. After three failed tries, or a failed last try after
   a charger change, they could stay lowered until the next change.
+- On a Go 2 whose firmware offers no limits and where RyzenAdj was never downloaded, the TDP module can be turned off.
 - With separate limits on the charger, the page shows the preset and limits of the power source in use.
 - Unsaved Custom limits stay marked as unsaved when a preset is refused, and changing **Separate boost limits** no
   longer shows them as applied.
