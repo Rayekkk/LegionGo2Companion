@@ -224,6 +224,15 @@ TestCase {
         panel.tdpScope="global";field("tdp","Settings for this game").set("game");
         compare(fake.calls.length,0,"Without a TDP provider the choice only picks the CPU settings to edit");
     }
+    function test_globalRightAfterTheProfileWasMadeTurnsItOff() {
+        // A CPU change or "This game" has just made the profile, and its reading is not here yet.
+        panel.tdpScope="game";
+        const scope=field("tdp","Settings for this game");compare(scope.get(),"game");
+        scope.set("global");
+        compare(fake.calls.length,1,"Without the call the next reading would bring This game back");
+        compare(fake.calls[0].method,"set_game_profile_active");compare(fake.calls[0].args.join(","),"42,false");
+        compare(panel.tdpScope,"global");
+    }
     function test_scopeSelectorReactivatesAndSplitsTheChargerProfile() {
         fake.data=Object.assign({},fake.data,{get_game_profile:gameProfile({active:false})});
         const scope=field("tdp","Settings for this game");

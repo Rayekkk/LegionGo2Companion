@@ -117,6 +117,8 @@ All notable changes to Legion Go 2 Companion, newest first.
 - Opening another page with an unsaved fan curve or Custom limits not applied first asks **Discard changes?**.
 - The full-screen fan curve editor asks about unsaved changes in its own window and says why a curve was not saved.
 - An error message goes away with **Try again** or on another page.
+- **Global** chosen right after a CPU change made the game's profile turns that profile off; before, **This game** came
+  back.
 - Overview no longer shows battery protection as off when its state is not known.
 
 ## [2.5.0] - 2026-12-08

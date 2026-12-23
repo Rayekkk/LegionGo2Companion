@@ -208,7 +208,9 @@ RowLayout {
                 // Like Decky, create the profile at once, and its charger split after it: CPU settings on charger need it.
                 // The backend starts the profile from the Global settings, the same values this panel shows.
                 const g=s("get_settings");
-                if(value!=="global" && s("get_caps").tdp_available)change("set_game_profile_active",[app(),true],
+                // The reading may be older than a profile a CPU change has just made: "Global" turns that one off too.
+                if(value==="global")change("set_game_profile_active",[app(),false]);
+                else if(s("get_caps").tdp_available)change("set_game_profile_active",[app(),true],
                     acSeparate?{method:"set_game_ac_profile",args:[app(),g.spl,g.sppt,g.fppt,true,"",stored()]}:null);
             }
             tdpScope=value==="global"?"global":value==="charger" && acOnline()?"ac":"game";
