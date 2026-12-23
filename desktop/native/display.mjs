@@ -9,9 +9,13 @@ export const EDID_FIX_NOTE = "Games see the screen's real HDR brightness. Restar
 export const steamosNotice = state => state?.steamos_update_needed
   ? "Update SteamOS to 3.9 or newer, which supports this screen natively. The HDR brightness fix below still works." : "";
 
+/** The screen has no wrong entry to correct, as an external TV: the reason the backend gives (display.rs). */
+export const edidUnneeded = state => !!state?.edid_fix && !state.edid_patched && state.edid_reason === "nothing to fix on this display";
+
 /** What the HDR brightness fix is doing now. */
 export function edidStatus(state) {
   if (!state?.edid_fix) return "Off";
+  if (edidUnneeded(state)) return "Not needed on this screen";
   if (!state.edid_patched) return "Not active yet";
   return Number(state.edid_game_nits) > 0 ? `On · games see ${Number(state.edid_game_nits).toFixed(0)} nits` : "On";
 }

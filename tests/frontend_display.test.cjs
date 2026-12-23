@@ -85,5 +85,9 @@ run(async () => {
   assert.equal(D.steamosNotice({ steamos_update_needed: false }), '');
   assert.deepEqual([D.edidStatus({ edid_fix: false, edid_patched: true }), D.edidStatus({ edid_fix: true }),
     D.edidStatus({ edid_fix: true, edid_patched: true, edid_game_nits: 0 })], ['Off', 'Not active yet', 'On']);
+  const tv = { edid_fix: true, edid_patched: false, edid_game_nits: 0, edid_reason: 'nothing to fix on this display' };
+  assert.equal(D.edidStatus(tv), 'Not needed on this screen');
+  assert.equal(D.edidStatus({ ...tv, edid_game_nits: 600, edid_reason: 'Waiting for Gaming Mode' }), 'Not active yet', 'only the reason tells');
+  assert.equal(D.edidStatus({ ...tv, edid_fix: false }), 'Off');
   console.log('Display page verified.');
 });

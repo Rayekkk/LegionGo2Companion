@@ -225,6 +225,7 @@ run(async () => {
   for (const [state, expected] of [
     [display, 'HDR game fix on'],
     [{ ...display, edid_patched: false }, 'HDR game fix not active yet'],
+    [{ ...display, edid_patched: false, edid_reason: 'nothing to fix on this display' }, 'HDR game fix not needed on this screen'],
     [{ ...display, edid_fix: false, edid_patched: false }, 'HDR game fix off'],
     [{ ...display, steamos_update_needed: true }, 'Update SteamOS to 3.9 · HDR game fix on'],
   ]) {

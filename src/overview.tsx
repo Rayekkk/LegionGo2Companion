@@ -12,6 +12,7 @@ import { getRemapStatus, type RemapStatus } from "./remap";
 import { getBatteryStatus, getControllerBatteryLevels, type BatteryStatus, type ControllerBatteryStatus } from "./battery";
 import { getControllerStatus, type ControllerStatus } from "./controller";
 import { rpc } from "./shared";
+import { edidUnneeded } from "../desktop/native/display.mjs";
 import { moduleShown } from "../desktop/native/modules.mjs";
 
 export type ModuleKey = "tdp" | "fan" | "vibration" | "display" | "wifi" | "rgb" | "remap" | "battery" | "controller";
@@ -41,6 +42,7 @@ interface DisplayState {
   steamos_update_needed?: boolean;
   edid_fix?: boolean;
   edid_patched?: boolean;
+  edid_reason?: string;
   settings_error?: string;
 }
 
@@ -278,6 +280,7 @@ export const vibrationSummary = (overview: Overview, goS = false) => {
 };
 
 export const displaySummary = (state?: DisplayState) => {
-  const fix = !state?.edid_fix ? "HDR game fix off" : state.edid_patched ? "HDR game fix on" : "HDR game fix not active yet";
+  const fix = !state?.edid_fix ? "HDR game fix off" : state.edid_patched ? "HDR game fix on"
+    : edidUnneeded(state) ? "HDR game fix not needed on this screen" : "HDR game fix not active yet";
   return state?.steamos_update_needed ? `Update SteamOS to 3.9 · ${fix}` : fix;
 };

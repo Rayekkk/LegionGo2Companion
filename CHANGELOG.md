@@ -57,6 +57,7 @@ All notable changes to Legion Go 2 Companion, newest first.
   changed outside Companion, it says how to bring your choice back.
 
 **Display**
+- A screen that does not need the HDR fix shows **Not needed on this screen** instead of **Not active yet**.
 
 **Controller firmware**
 
