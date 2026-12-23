@@ -28,6 +28,7 @@ struct FakeState {
     silent_after_write: bool,
     next_read_times_out: bool,
     drop_writes: bool,
+    write_errno: Option<i32>,
     writes: Vec<(String, String)>,
     go_s_frames: Vec<[u8; GO_S_FRAME_SIZE]>,
     go_s_fails: usize,
@@ -134,7 +135,10 @@ impl VibeHw for FakeHw {
         if !st.drop_writes {
             st.attrs.insert(key, value.to_owned());
         }
-        Ok(())
+        match st.write_errno {
+            Some(errno) => Err(Error::os(Some(errno), "write failed")),
+            None => Ok(()),
+        }
     }
 
     fn go_s_hidraw(&self, _root: &Root, _hid: &Path) -> Option<(PathBuf, String)> {
@@ -501,6 +505,37 @@ fn a_pad_that_misses_the_first_read_after_a_write_keeps_the_new_value() {
         assert_eq!(res["state"]["settings"]["level"], json!(3));
         assert_eq!(rig.hw.lock().unwrap().attrs["rumble_intensity"], "high");
         rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+    });
+}
+
+#[test]
+fn only_a_write_that_timed_out_is_settled_by_what_the_pad_reports() {
+    run(async {
+        for (errno, dropped, kept) in [(110, false, true), (110, true, false), (5, false, false)] {
+            let rig = Rig::used();
+            rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+            {
+                let mut hw = rig.hw.lock().unwrap();
+                hw.writes.clear();
+                hw.write_errno = Some(errno);
+                hw.drop_writes = dropped;
+            }
+            let res = rig.call("vibe_set_intensity", vec![json!(3)]).await;
+            assert_eq!(res["ok"], json!(kept), "errno {errno}: {res}");
+            let level = if kept { 3 } else { 2 };
+            assert_eq!(res["state"]["settings"]["level"], json!(level));
+            if kept {
+                assert_eq!(rig.writes().len(), 1, "written once");
+            } else {
+                assert_eq!(res["error"], json!(NOT_CONFIRMED));
+                let records = rig.env.diag.records();
+                let failed = records
+                    .iter()
+                    .find(|r| r["event"] == json!("attribute_write"));
+                assert_eq!(failed.unwrap()["error"]["errno"], json!(errno));
+            }
+            rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+        }
     });
 }
 

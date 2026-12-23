@@ -73,6 +73,7 @@ const PROFILE_ATTRS: [&str; 5] = [
 const PAD_ATTRS: [&str; 2] = ["left_handle/rumble_mode", "right_handle/rumble_mode"];
 /// What hid-lenovo-go says for a pad that has not answered yet.
 const UNKNOWN: &str = "unknown";
+const ETIMEDOUT: i32 = 110;
 
 const GO_S_LED_REL: &str = "sys/class/leds/go_s:rgb:joystick_rings";
 const GO_S_DRIVER: &str = "hid-lenovo-go-s";
@@ -1033,14 +1034,18 @@ impl Worker {
         }
 
         let res: Result<(), Error> = (|| {
-            self.hw.write_attr(&path, value)?;
-            if settled_read_past_errors(op, read)?.as_deref() != Some(value) {
-                return Err(Error::os(
-                    None,
-                    "The controller did not confirm the requested value",
-                ));
+            // hid-lenovo-go can report a timeout for a value the pad took, so the reads decide.
+            let timeout = match self.hw.write_attr(&path, value) {
+                Ok(()) => None,
+                Err(error) if error.errno() == Some(ETIMEDOUT) => Some(error),
+                Err(error) => return Err(error),
+            };
+            match settled_read_past_errors(op, read) {
+                Ok(Some(actual)) if actual == value => Ok(()),
+                other => Err(timeout.or(other.err()).unwrap_or_else(|| {
+                    Error::os(None, "The controller did not confirm the requested value")
+                })),
             }
-            Ok(())
         })();
         match res {
             Ok(()) => {
