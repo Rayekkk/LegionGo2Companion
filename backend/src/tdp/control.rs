@@ -333,11 +333,25 @@ impl Control {
     }
 
     /// Save the system's own power controls once, before the first write to any of them. An error stops that write:
-    /// without them nothing could be given back.
+    /// without them nothing could be given back. A CPU control that cannot be read cannot be written either, so it is
+    /// read later.
     pub(crate) fn capture_baseline(&self, op: &Op) -> Result<(), Error> {
-        let marker = self.read(&op.env, BASELINE)?.unwrap_or_default();
+        let mut marker = self.read(&op.env, BASELINE)?.unwrap_or_default();
         if !flag(&marker, "pending") {
-            return Ok(());
+            let mut found = false;
+            for field in CPU_FIELDS {
+                if !marker.is_empty()
+                    && !marker.contains_key(field)
+                    && let Some(now) = self.cpu_read(&op.env, field)
+                {
+                    marker.insert(field.into(), now);
+                    found = true;
+                }
+            }
+            return match found {
+                true => self.save(&op.env, &[(BASELINE, &marker)]),
+                false => Ok(()),
+            };
         }
         if let Some(after) = marker.get("after_boot") {
             let (after, now) = (after.as_str().unwrap_or_default(), boot_id(&op.env));
@@ -351,7 +365,9 @@ impl Control {
         let mut baseline = Object::new();
         baseline.insert("platform_profile".into(), json!(profile));
         for field in CPU_FIELDS {
-            baseline.insert(field.into(), self.cpu_now(&op.env, field));
+            if let Some(now) = self.cpu_read(&op.env, field) {
+                baseline.insert(field.into(), now);
+            }
         }
         self.save(&op.env, &[(BASELINE, &baseline)])
     }
@@ -430,14 +446,21 @@ impl Control {
 
     /// CPU Boost or EPP as the hardware has it, null when it cannot be changed or policies differ.
     pub(crate) fn cpu_now(&self, env: &Env, field: &str) -> Value {
+        self.cpu_read(env, field).unwrap_or_default()
+    }
+
+    /// The same, `None` when it cannot be changed now.
+    fn cpu_read(&self, env: &Env, field: &str) -> Option<Value> {
         let supported = self.supported();
         if field == FIELD_CPU_BOOST {
             let capture = capture_cpu_boost(&env.root, &*self.io, supported);
-            return json!(capture.enabled.filter(|_| capture.can_set));
+            return capture.can_set.then_some(json!(capture.enabled));
         }
         let capture = capture_epp(&env.root, &*self.io, supported);
-        let value = capture.value.filter(|_| capture.can_set);
-        json!(value.filter(|value| canonical_epp_str(value).is_some()))
+        let value = capture
+            .value
+            .filter(|value| canonical_epp_str(value).is_some());
+        capture.can_set.then_some(json!(value))
     }
 
     /// The limits in watts, from the way they were last applied: neither sees the other's, so the wrong one would name

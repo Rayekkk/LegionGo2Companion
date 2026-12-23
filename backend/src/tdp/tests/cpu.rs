@@ -732,6 +732,48 @@ fn cpu_choices_follow_limits_the_firmware_refused_and_their_own_failure_is_told(
     });
 }
 
+/// What an uninstall gives back is the system's own value, also of a control that could not be read at first.
+#[test]
+fn a_cpu_control_that_could_not_be_read_at_first_is_read_before_it_is_written() {
+    for (file, own, choice) in [
+        (
+            "/boost",
+            on_off("0", "balance_performance"),
+            ("set_cpu_boost", json!(true)),
+        ),
+        (
+            "/energy_performance_preference",
+            on_off("1", "power"),
+            ("set_epp", json!("performance")),
+        ),
+    ] {
+        run(async {
+            // without the limits: a power mode brings its own EPP
+            let off = json!({"settings": {"enabled": false}, "baseline": {"pending": true}});
+            let bench = Bench::new("83N0").saved_as(off);
+            for policy in [0, 1] {
+                let folder = format!("{POLICY}{policy}");
+                bench.machine.put(&format!("{folder}/boost"), &own.0);
+                bench.machine.put(&epp_path(policy), &own.1);
+            }
+            bench.state().unreadable = vec![(file, 5)];
+            let bench = bench.started().await;
+            // the other control takes the baseline
+            let (rpc, value) = match choice.0 {
+                "set_epp" => ("set_cpu_boost", json!(own.0 == "1")),
+                _ => ("set_epp", json!(own.1)),
+            };
+            bench.call(rpc, scope(value, "", false)).await;
+            assert_eq!(bench.file()["baseline"]["platform_profile"], "balanced");
+            bench.state().unreadable.clear();
+            bench.call(choice.0, scope(choice.1, "", false)).await;
+            assert_ne!(bench.cpu(), own, "{file}");
+            bench.uninstall().await.unwrap();
+            assert_eq!(bench.cpu(), own, "{file}");
+        });
+    }
+}
+
 /// Without the system's own values saved nothing is written, and the module starts all the same.
 #[test]
 fn a_start_that_cannot_save_the_systems_values_leaves_the_cpu_alone() {
