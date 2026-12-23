@@ -443,6 +443,13 @@ impl RgbState {
         self.configured = true;
     }
 
+    /// Turning the lights on or picking a colour shows light. Dark lights that were taken over read as brightness 0.
+    fn lit(&mut self) {
+        if self.brightness == 0 {
+            self.brightness = Self::default().brightness;
+        }
+    }
+
     pub(crate) fn target_for_maxima(&self, maxima: [i64; 3], brightness_max: i64) -> RgbSnapshot {
         let (r, g, b) = hsv_to_rgb(self.hue as f64 / 360.0, self.saturation as f64 / 100.0, 1.0);
         let rgb = [
@@ -2089,7 +2096,12 @@ impl Module for Rgb {
                     let enabled = *enabled;
                     op.blocking(move |op| {
                         worker.locked_change(op, move |w, op| {
-                            w.set_rgb_field(op, |s| s.rings_enabled = enabled)
+                            w.set_rgb_field(op, |s| {
+                                s.rings_enabled = enabled;
+                                if enabled {
+                                    s.lit();
+                                }
+                            })
                         })
                     })
                     .await
@@ -2131,6 +2143,7 @@ impl Module for Rgb {
                             w.set_rgb_field(op, |s| {
                                 s.hue = hue;
                                 s.saturation = sat;
+                                s.lit();
                             })
                         })
                     })

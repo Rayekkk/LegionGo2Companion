@@ -1062,6 +1062,30 @@ fn every_ring_setting_reaches_its_attribute_and_turning_off_gives_the_rings_back
 }
 
 #[test]
+fn dark_lights_that_were_taken_over_light_up_with_a_color_or_the_switch() {
+    run(async {
+        for (rpc, args) in [
+            ("rgb_set_color", vec![json!(120), json!(100)]),
+            ("rgb_set_rings_enabled", vec![json!(true)]),
+        ] {
+            for (attr, dark) in [("multi_intensity", "0 0 0"), ("brightness", "0")] {
+                let rig = Rig::go2();
+                rig.set_attr(attr, dark);
+                let on = rig.call("rgb_set_control_enabled", vec![json!(true)]).await;
+                assert_eq!(
+                    on["state"]["settings"]["brightness"], 0,
+                    "taken over as found"
+                );
+                let answer = rig.call(rpc, args.clone()).await;
+                assert_eq!(answer["ok"], true, "{answer}");
+                assert_eq!(rig.attr("brightness"), "50", "{rpc} {attr}");
+                assert_ne!(rig.attr("multi_intensity"), "0 0 0", "{rpc} {attr}");
+            }
+        }
+    });
+}
+
+#[test]
 fn a_change_the_rings_refuse_puts_the_previous_colors_back() {
     run(async {
         let rig = Rig::go2();
