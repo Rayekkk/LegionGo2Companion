@@ -647,6 +647,19 @@ fn own_limits_outlive_a_preset() {
         let profile = bench.call("get_game_profile", json!(["7"])).await;
         assert_eq!(own(&profile["profile"]), watts([9, 10, 11]));
         assert_eq!(own(&profile["ac_profile"]), watts([13, 14, 15]));
+        // "This game + charger" copies the game's limits without a name; as 2.5.0 did
+        bench.set("7", [9, 10, 11], "custom").await;
+        for (separate, target, preset) in [
+            (false, [9, 10, 11], ""),
+            (true, [9, 10, 11], ""),
+            (true, SILENT, "silent"),
+        ] {
+            let [spl, sppt, fppt] = target.map(|w| w * 1000);
+            let args = json!(["7", spl, sppt, fppt, separate, preset, false]);
+            bench.call("set_game_ac_profile", args).await;
+        }
+        let half = bench.call("get_game_profile", json!(["7"])).await["ac_profile"].take();
+        assert_eq!(own(&half), watts([9, 10, 11]));
         // Global while the game runs, and the profile of a game that does not
         bench.set("", [21, 22, 23], "custom").await;
         bench.set("", SILENT, "silent").await;

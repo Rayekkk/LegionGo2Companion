@@ -75,9 +75,20 @@ pub(crate) fn put(into: &mut Object, prefix: &str, (spl, sppt, fppt): Mw) {
 }
 
 /// Save the picked limits with their name under `label`. A preset leaves the user's own ones under `<prefix>custom_`,
-/// to start from when Custom is picked again.
-pub(crate) fn choose(into: &mut Object, prefix: &str, label: &str, target: Mw, name: &str) {
-    if name != "custom" && text(into, label) == "custom" {
+/// to start from when Custom is picked again. As in the panels, limits of no preset are own ones too: a charger half
+/// that was split off has no name.
+pub(crate) fn choose(
+    limits: &Limits,
+    into: &mut Object,
+    prefix: &str,
+    label: &str,
+    target: Mw,
+    name: &str,
+) {
+    let before = limits.values(into, prefix);
+    if before.is_some_and(|before| limits.is_custom(before, text(into, label)))
+        && !limits.is_custom(target, name)
+    {
         for key in ["spl", "sppt", "fppt"] {
             let own = into.get(&format!("{prefix}{key}")).cloned();
             into.insert(format!("{prefix}custom_{key}"), own.unwrap_or_default());

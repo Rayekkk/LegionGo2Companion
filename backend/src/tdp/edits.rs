@@ -388,14 +388,14 @@ impl Control {
             let (requested, name) = if new.app.is_empty() {
                 let name = picked(&new.preset, text(&state, "active_preset"));
                 let values = limits.target(&state, new.target, &name);
-                choose(&mut state, "", "active_preset", values, &name);
+                choose(&limits, &mut state, "", "active_preset", values, &name);
                 (values, name)
             } else {
                 let profile =
                     self.prepare_profile(op, &mut state, &mut profiles, &new.app, None, false)?;
                 let name = picked(&new.preset, text(profile, "preset"));
                 let values = limits.target(&state, new.target, &name);
-                choose(profile, "", "preset", values, &name);
+                choose(&limits, profile, "", "preset", values, &name);
                 (values, name)
             };
             // on the charger a separate charger profile runs, whatever its battery half now says
@@ -435,7 +435,7 @@ impl Control {
         if let Some(profile) = profiles.get_mut(&new.app).and_then(Value::as_object_mut) {
             let name = picked(&new.preset, text(profile, "preset"));
             let values = limits.target(state, new.target, &name);
-            choose(profile, "", "preset", values, &name);
+            choose(&limits, profile, "", "preset", values, &name);
         }
         self.save(&op.env, &[(PROFILES, &profiles)])?;
         saved_event(op, "saved");
@@ -451,7 +451,7 @@ impl Control {
         }
         let name = picked(&new.preset, text(&state, "active_preset"));
         let values = limits.target(&state, new.target, &name);
-        choose(&mut state, "", "active_preset", values, &name);
+        choose(&limits, &mut state, "", "active_preset", values, &name);
         let (message, saved) = match self.save(&op.env, &[(SETTINGS, &state)]) {
             Ok(()) => (
                 "Global TDP settings saved. They will apply when no game profile is active.".into(),
@@ -600,7 +600,7 @@ impl Control {
                 }
             }
             profile.insert("ac_separate".into(), json!(separate));
-            choose(profile, "ac_", "ac_preset", target, &name);
+            choose(&limits, profile, "ac_", "ac_preset", target, &name);
             let want = match separate {
                 true => Some(target),
                 false => limits
