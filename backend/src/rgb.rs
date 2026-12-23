@@ -443,7 +443,8 @@ impl RgbState {
         self.configured = true;
     }
 
-    /// Turning the lights on or picking a colour shows light. Dark lights that were taken over read as brightness 0.
+    /// Turning the lights on or picking a colour or an effect shows light. Dark lights that were taken over read as
+    /// brightness 0.
     fn lit(&mut self) {
         if self.brightness == 0 {
             self.brightness = Self::default().brightness;
@@ -2117,7 +2118,10 @@ impl Module for Rgb {
                     };
                     op.blocking(move |op| {
                         worker.locked_change(op, move |w, op| {
-                            w.set_rgb_field(op, |s| s.effect = effect)
+                            w.set_rgb_field(op, |s| {
+                                s.effect = effect;
+                                s.lit();
+                            })
                         })
                     })
                     .await

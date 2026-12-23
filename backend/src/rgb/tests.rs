@@ -1062,10 +1062,12 @@ fn every_ring_setting_reaches_its_attribute_and_turning_off_gives_the_rings_back
 }
 
 #[test]
-fn dark_lights_that_were_taken_over_light_up_with_a_color_or_the_switch() {
+fn dark_lights_that_were_taken_over_light_up_with_a_color_an_effect_or_the_switch() {
     run(async {
         for (rpc, args) in [
             ("rgb_set_color", vec![json!(120), json!(100)]),
+            ("rgb_set_effect", vec![json!("rainbow")]),
+            ("rgb_set_effect", vec![json!("breathe")]),
             ("rgb_set_rings_enabled", vec![json!(true)]),
         ] {
             for (attr, dark) in [("multi_intensity", "0 0 0"), ("brightness", "0")] {
