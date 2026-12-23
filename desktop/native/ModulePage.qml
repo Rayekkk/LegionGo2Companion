@@ -163,7 +163,11 @@ RowLayout {
         if(powerDirty)return;
         if(app()!==draftGame)customPicked=false; // only picked, for the game before
         if(!app()) { tdpScope="global"; return; }
-        if(!gameProfile().exists)return;
+        if(!gameProfile().exists) {
+            // The scope was the game's before; one without a profile starts from Global.
+            if(app()!==draftGame && backend.gameProfileApp===app())tdpScope="global";
+            return;
+        }
         const use=gameUse();
         if(use!=="charger")tdpScope=use;
         else if(tdpScope==="global")tdpScope=acOnline()?"ac":"game";

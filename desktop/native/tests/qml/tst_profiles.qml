@@ -172,6 +172,24 @@ TestCase {
             compare(fake.calls.length,0);
         }
     }
+    function test_aDiscardedDraftLeavesANextGameWithoutAProfileOnGlobal() {
+        for(const scope of ["game","ac"])for(const read of ["before","after"]) {
+            init();
+            fake.data=Object.assign({},fake.data,{get_caps:Object.assign({},fake.data.get_caps,{presets:{balanced:{spl:16,sppt:25,fppt:30}}})});
+            panel.tdpScope=scope;panel.loadPower();panel.editPower("spl",18);
+            fake.data=Object.assign({},fake.data,{desktop_context:{app_id:""}});fake.changed("desktop_context");
+            fake.data=Object.assign({},fake.data,{desktop_context:{app_id:"99"}});fake.changed("desktop_context");
+            const discard=()=>allFields("tdp").find(item=>item.name==="Custom limits").set("discard");
+            if(read==="after")discard();
+            fake.gameProfileApp="99";fake.changed("get_game_profile");
+            if(read==="before")discard();
+            compare([panel.powerDirty,panel.tdpScope],[false,"global"],scope+", read "+read);
+            panel.choosePreset("balanced");
+            compare([fake.calls[0].method,fake.calls[0].args[3]],["apply_tdp",""]);
+            // the scope picked for this game stays
+            panel.powerDirty=false;panel.tdpScope="game";fake.changed("get_game_profile");compare(panel.tdpScope,"game");
+        }
+    }
     function test_customThatWasOnlyPickedEndsWithTheGame() {
         fake.data=Object.assign({},fake.data,{desktop_context:{app_id:""}});
         panel.tdpScope="global";panel.loadPower();const before=panel.powerPreset;
