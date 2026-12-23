@@ -80,7 +80,7 @@ ColumnLayout {
             ColumnLayout {
                 Layout.fillWidth:true;Layout.minimumWidth:0;spacing:4
                 Label { text:"Diagnostic events";color:theme.text;font.pixelSize:18;font.weight:Font.DemiBold }
-                Label { text:"Recent events from Companion and its background workers. Times are in your local time.";color:theme.muted;font.pixelSize:theme.fontSmall;wrapMode:Text.WordWrap;Layout.fillWidth:true }
+                Label { text:"Recent events from Companion and its background workers. Times are in your local time. Export and copy hold only the events shown: for a bug report choose All events first.";color:theme.muted;font.pixelSize:theme.fontSmall;wrapMode:Text.WordWrap;Layout.fillWidth:true }
             }
             RowLayout {
                 Layout.alignment:panel.compact?Qt.AlignLeft:Qt.AlignRight;spacing:10

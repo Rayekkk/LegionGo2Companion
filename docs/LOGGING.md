@@ -25,7 +25,7 @@ The time filter narrows this collected snapshot; it does not fetch older history
 filename. The first line is a short header (`type: export_header`: time, filters, count);
 the newest plugin `startup`, `runtime` and `startup_complete` records (version, model, BIOS,
 SteamOS) follow even when the filter hides them, then one structured event per line.
-**Copy to clipboard** puts the same report on the clipboard.
+**Copy to clipboard** puts the same report on the clipboard. For a bug report choose **All events** first.
 Export uses SteamOS's configured Desktop folder, never overwrites an
 existing file, and reports the resulting path. If that folder is unavailable,
 export reports an error rather than silently saving elsewhere. Read/export work

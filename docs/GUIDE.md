@@ -468,7 +468,8 @@ the same state.
 - When Desktop Mode starts, the app waits in the system tray; click the icon to open it.
 - The TDP page lists every game that has its own settings, by name. **Edit** changes a game's
   settings even when it isn't running; **Delete** removes them.
-- **About → View logs** shows recent events and can export them for a bug report.
+- **About → View logs** shows recent events and can export them for a bug report; choose **All events** first, as
+  the file holds only the events shown.
 
 <a href="screenshots/desktop-tdp.png"><img src="screenshots/desktop-tdp.png" alt="Desktop app TDP page with power, CPU and game profiles" width="760"></a>
 
