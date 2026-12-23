@@ -37,8 +37,8 @@ Click a screenshot in this guide to open it at full size.
 Results appear as short notifications. If something fails, the reason stays under that control.
 **Show details** at the end of the TDP, Vibration, Gyro & touchpad, Battery, Display and Wi-Fi pages
 has the technical facts. Your settings stay saved across reboots and come back after sleep.
-Fan Control resumes your curve after startup and sleep, but stays off after a detected fault until you turn it on again. Each page explains when a control is
-unavailable on your console.
+Fan Control resumes your curve after startup and sleep, but stays off after a detected fault until
+you turn it on again. Each page explains when a control is unavailable on your console.
 
 ### Manage modules
 
