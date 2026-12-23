@@ -106,6 +106,7 @@ Behaviour that is changed on purpose, with its tests:
 | Choosing System default while a controller slept showed an error and asked to restore first. | The choice waits like that of one controller, without an error, and finishes when the controller answers. | `holds_up_neither_the_filters_nor_the_choice_of_system_default` |
 | CPU Boost or EPP that could not be read at the first start was given back as a fixed default. | It is not written before it was read, and that value is given back. | `a_cpu_control_that_could_not_be_read_at_first_is_read_before_it_is_written`, `a_cpu_control_that_could_not_be_read_just_before_the_write_is_not_overwritten` |
 | A controller that slept, or was never used, held up every vibration change of the other one. | The one that answers is changed; the other gets the mode when it answers, after its own was read. | `one_pad_that_answers_is_enough`, `a_pad_that_never_answered_is_not_written_by_an_uninstall` |
+| The Vibration module could not be turned off while the controllers had not answered since the installation. | It turns off, as nothing was written yet; turning it on works too. | `the_module_can_be_turned_off_before_the_pads_answered` |
 
 Differences that are intended:
 

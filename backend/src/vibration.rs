@@ -1663,7 +1663,8 @@ impl Worker {
         self.lock().drift_interval = DRIFT_INTERVAL;
         let applied = self.apply_settings_locked(op, &values, None, false, &[], false)?;
         let state = json!({
-            "settings": values.to_json(),
+            // the apply may have taken over the pads' own values
+            "settings": self.active_values(&op.env)?.to_json(),
             "app_id": running,
             "configured": context["configured"],
             "profile_id": profile_id,
@@ -2334,7 +2335,14 @@ impl Module for Vibration {
     fn withdraw(&self, op: Op) -> Fut<'_, ()> {
         let worker = self.worker();
         Box::pin(async move {
-            let ok = op.blocking(move |op| worker.restore_baseline(op)).await?;
+            let ok = op
+                .blocking(move |op| {
+                    // before the first values are saved nothing is ever written, so nothing is left to give back
+                    Ok(worker.restore_baseline(op)?
+                        || worker.valid_store(&op.env)?.get(SETTINGS_KEY_BASELINE)?
+                            == Some(json!({"pending": true})))
+                })
+                .await?;
             if !ok {
                 return Err(Error::refusal(
                     "The controller did not confirm the restored vibration settings.",

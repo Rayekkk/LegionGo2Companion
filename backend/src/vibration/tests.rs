@@ -677,6 +677,46 @@ fn a_new_installation_takes_the_values_of_the_pads_over() {
     });
 }
 
+/// Nothing was written yet, so nothing keeps the module from being turned off and on.
+#[test]
+fn the_module_can_be_turned_off_before_the_pads_answered() {
+    for connected in [true, false] {
+        run(async {
+            let rig = Rig::go2();
+            rig.hw.lock().unwrap().fail_reads = true;
+            if !connected {
+                rig.hw.lock().unwrap().dev_dir = None;
+            }
+            rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+            rig.call("vibe_set_intensity", vec![json!(3)]).await;
+            rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+            rig.module.withdraw(rig.op(Kind::Cleanup).0).await.unwrap();
+            assert_eq!(rig.writes(), [], "{connected}");
+            assert_eq!(rig.settings_json()["baseline"], json!({"pending": true}));
+        });
+    }
+}
+
+/// The first look at the pads may fail and the next one, in the same call, work.
+#[test]
+fn a_profile_switch_answers_with_the_values_just_taken_over() {
+    run(async {
+        let rig = Rig::go2();
+        rig.hw.lock().unwrap().fail_reads = true;
+        rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+        rig.call("vibe_set_active_app", vec![json!("7")]).await;
+        {
+            let mut hw = rig.hw.lock().unwrap();
+            (hw.fail_reads, hw.next_read_times_out) = (false, true);
+        }
+        let args = vec![json!("7"), json!(true)];
+        let answer = rig.call("vibe_set_profile_overwrite", args).await;
+        assert_eq!(answer["ok"], true, "{answer}");
+        assert_eq!(answer["state"]["settings"], own());
+        rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+    });
+}
+
 fn set_mode(rig: &Rig, side: &str, value: &str) {
     let attr = format!("{side}_handle/rumble_mode");
     rig.hw.lock().unwrap().attrs.insert(attr, value.into());
