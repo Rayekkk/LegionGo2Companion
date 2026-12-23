@@ -138,6 +138,18 @@ run(async()=>{
   assert.equal(h.toasts.at(-1).body,'Previous charging mode restored.');
   assert.doesNotMatch(content(h.tree),/didn't finish/);h.unmount();
 
+  // An interrupted change of a saved choice is finished with that choice: the plain restore would drop it.
+  const kept={...interrupted,managed:true,requested_enabled:true,baseline:'Fast'};
+  h=harness(kept);await h.ready();
+  assert.match(content(h.tree),/Finish it to go back to your saved protection choice\./);
+  assert.equal(button(h,'Restore previous charging mode'),undefined);
+  h.methods.battery_set_enabled=()=>({ok:true,state:{...kept,recovery_pending:false,error:''}});
+  button(h,'Finish charging change').props.onClick();await settle();h.render();
+  assert.deepEqual([count(h,'battery_set_enabled'),count(h,'battery_release_control')],[1,0]);
+  assert.equal(h.toasts.at(-1).body,'Saved protection choice applied.');assert.equal(toggle(h).props.checked,true);
+  h.unmount();h=harness({...kept,mode_conflict:true});await h.ready();
+  assert.ok(button(h,'Restore previous charging mode'),'two modes on at once leave through the restore');h.unmount();
+
   // Failed recovery remains actionable, while unknown actual values are never Off.
   h=harness(interrupted);await h.ready();
   h.methods.battery_release_control=()=>({ok:false,error:'Firmware is unavailable.',state:interrupted});

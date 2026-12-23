@@ -597,6 +597,14 @@ TestCase {
         compare(field("battery","Battery").get(),"—");compare(field("battery","Controllers").get(),"left 80% (detached) · right —");
         fake.data=Object.assign({},fake.data,{battery_get_status:{supported:true,managed:false,enabled:null}});
         verify(!toggle.available(),"an unknown actual state locks the switch");
+        const finish=field("battery","Finish charging change"),restore=field("battery","Restore previous charging mode");
+        verify(!finish.visible());verify(!restore.visible());
+        const interrupted={supported:true,managed:true,enabled:false,requested_enabled:true,recovery_pending:true};
+        fake.data=Object.assign({},fake.data,{battery_get_status:interrupted});
+        verify(finish.visible());verify(!restore.visible(),"the plain restore would drop the saved choice");
+        finish.set();const sent=fake.calls[fake.calls.length-1];compare([sent.method,sent.args[0]],["battery_set_enabled",true]);
+        fake.data=Object.assign({},fake.data,{battery_get_status:Object.assign({},interrupted,{managed:false,requested_enabled:null})});
+        verify(!finish.visible());verify(restore.visible());
     }
     function test_vibrationNamesAndTouchpadStrength() {
         fake.data=Object.assign({},fake.data,{get_version:{blocked:false,modules:{vibration:{ready:true}}},vibe_is_ready:{ready:true},

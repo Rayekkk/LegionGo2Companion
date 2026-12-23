@@ -624,6 +624,31 @@ fn device_detection_and_validation_edge_cases() {
 }
 
 #[test]
+fn setting_the_saved_choice_finishes_an_interrupted_change_and_keeps_it() {
+    run(async {
+        let rig = Rig::new();
+        std::fs::create_dir_all(&rig.env.settings).unwrap();
+        // Turning protection off was cut short after its write.
+        let mut journal = json!({"state": {"schema_version": 1, "managed": true, "baseline": "Fast",
+            "normal_mode": "Fast", "requested_enabled": true, "last_applied": "Long_Life"}});
+        journal["pending"] = json!({"version": 1, "before_mode": "Long_Life", "target": "Fast",
+            "previous": journal.clone()});
+        std::fs::write(rig.settings_path(), journal.to_string()).unwrap();
+        rig.externally_select("Fast");
+        let status = rig.call("battery_get_status", vec![]).await;
+        assert_eq!(status["state"]["recovery_pending"], json!(true));
+        assert_eq!(status["state"]["requested_enabled"], json!(true));
+
+        let res = rig.call("battery_set_enabled", vec![json!(true)]).await;
+        assert_eq!(res["ok"], json!(true), "{res}");
+        assert_eq!(res["state"]["recovery_pending"], json!(false));
+        assert_eq!(rig.current(), "Long_Life");
+        assert_eq!(rig.saved()["state"]["requested_enabled"], json!(true));
+        assert_eq!(rig.saved()["state"]["baseline"], json!("Fast"));
+    });
+}
+
+#[test]
 fn pending_recovery_and_third_mode_preservation() {
     run(async {
         let rig = Rig::new();

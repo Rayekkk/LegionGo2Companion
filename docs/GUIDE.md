@@ -373,8 +373,9 @@ The first row shows the console battery, charging status and both controllers.
 The percentage is fixed by the firmware. If the battery is already above it, protection does
 not discharge it. Turning protection off restores the previous normal charging mode, including
 **Fast** when it was active. **Restore previous charging mode** (under **Show details**) returns
-the original state and stops Companion managing it; if a change was interrupted, the page asks
-you to use it first. Until the battery confirms a change, the switch says
+the original state and stops Companion managing it. If a change was interrupted, the page asks
+you to choose **Finish charging change**, which goes back to your saved choice, or, when nothing was saved yet,
+**Restore previous charging mode**. Until the battery confirms a change, the switch says
 **Waiting for the battery to confirm…**. A fresh install leaves the charging mode alone until
 you choose. Detached controllers are labelled, with their last reported level when available.
 

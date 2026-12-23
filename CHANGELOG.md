@@ -66,6 +66,10 @@ All notable changes to Legion Go 2 Companion, newest first.
 ### 🐛 Fixed
 
 **Plugin**
+**Battery**
+- After an interrupted charging change the button **Finish charging change** goes back to your saved protection choice;
+  **Restore previous charging mode** used to drop it.
+
 - A controller that Steam lost comes back also when the InputPlumber restart it needs fails or comes too soon after the
   last one: it is tried again after 10 minutes.
 - A controller found while the installed plugins could not be checked no longer leaves its module shown as working

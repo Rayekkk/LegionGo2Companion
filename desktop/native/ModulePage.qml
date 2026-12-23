@@ -479,12 +479,13 @@ RowLayout {
                 text("Battery",()=>Battery.levelText(battery().capacity)+(battery().charging_status?" · "+battery().charging_status:"")),
                 text("Controllers",()=>Battery.controllersText(s("battery_get_controller_levels")),{visible:()=>shown("controller")})
             ]},{title:"Charging",icon:"tdp",barTitle:"Troubleshooting",fields:[
-                notice("",()=>battery().recovery_pending?"A charging change didn't finish. Restore the previous charging mode before changing it again.":battery().error || (battery().supported===false?battery().reason || "":"")),
+                notice("",()=>battery().recovery_pending?Battery.INTERRUPTED_TITLE+". "+Battery.interruptedText(battery()):battery().error || (battery().supported===false?battery().reason || "":"")),
                 switcher("Battery protection",()=>Battery.protectionChecked(battery()),"battery_set_enabled",null,{available:()=>!Battery.protectionLocked(battery()),
                     note:()=>Battery.protectionNote(battery())}),
                 text("Reported charging mode",()=>battery().current_mode,{visible:()=>!!battery().current_mode}),
                 action(Battery.RESET_LABEL,"battery_reset_charging_mode",null,{button:"Reset",note:Battery.RESET_NOTE,visible:()=>Battery.resetShown(battery())}),
-                action("Restore previous charging mode","battery_release_control",null,{bar:true,visible:()=>!!battery().managed || !!battery().recovery_pending})
+                action(Battery.FINISH_LABEL,"battery_set_enabled",()=>[battery().requested_enabled===true],{bar:true,visible:()=>Battery.choiceInterrupted(battery())}),
+                action("Restore previous charging mode","battery_release_control",null,{bar:true,visible:()=>!Battery.choiceInterrupted(battery()) && (!!battery().managed || !!battery().recovery_pending)})
             ]}],
             display:[{title:"HDR",fields:[
                 notice("",()=>display().settings_error || ""),

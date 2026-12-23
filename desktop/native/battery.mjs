@@ -21,6 +21,16 @@ export const protectionChecked = status => status?.managed && typeof status.requ
 /** The switch waits for a known actual state and for a pending recovery (Restore previous charging mode). */
 export const protectionLocked = status => !status?.supported || typeof status.enabled !== "boolean" || status.recovery_pending === true;
 
+/** An interrupted change of a saved protection choice: setting that choice again finishes the change (the backend recovers
+ *  first) and keeps it, while the plain restore would drop it. Two modes on at once still leave only by restore or reset. */
+export const choiceInterrupted = status => status?.recovery_pending === true && status.managed === true
+  && typeof status.requested_enabled === "boolean" && !status.mode_conflict;
+export const FINISH_LABEL = "Finish charging change";
+export const FINISH_DONE = "Saved protection choice applied.";
+export const INTERRUPTED_TITLE = "A charging change didn't finish";
+export const interruptedText = status => choiceInterrupted(status)
+  ? "Finish it to go back to your saved protection choice." : "Restore the previous charging mode before changing it again.";
+
 /** The firmware has fast charging and protection on together, so the mode cannot be read: offered only then. */
 export const resetShown = status => status?.mode_conflict === true;
 export const RESET_LABEL = "Reset charging mode to Standard";

@@ -13,7 +13,8 @@ import { FC, useCallback, useEffect, useRef, useState } from "react";
 import type { Result } from "@rayek/deckykit/frontend/result";
 import { mutationQueue, rpc } from "./shared";
 import { detailsRows, infoRow, notify as toast, statusPlaceholder } from "@rayek/deckykit/frontend/ui";
-import { controllersText, levelText, protectionChecked, protectionLocked, protectionNote, RESET_DONE, RESET_LABEL, RESET_NOTE, resetShown } from "../desktop/native/battery.mjs";
+import { choiceInterrupted, controllersText, FINISH_DONE, FINISH_LABEL, INTERRUPTED_TITLE, interruptedText, levelText, protectionChecked, protectionLocked,
+  protectionNote, RESET_DONE, RESET_LABEL, RESET_NOTE, resetShown } from "../desktop/native/battery.mjs";
 
 export interface BatteryStatus {
   supported: boolean;
@@ -211,15 +212,17 @@ export const BatteryPage: FC<{ visible?: boolean; controllers?: boolean }> = ({ 
     onRetry: () => void refresh() });
 
   const capacity = levelText(status.capacity);
-  const restore = () => void apply(() => releaseBatteryControl(), "Previous charging mode restored.", "restore");
+  const unfinished = choiceInterrupted(status);
+  const restore = () => void (unfinished ? apply(() => setBatteryEnabled(status.requested_enabled === true), FINISH_DONE, "restore")
+    : apply(() => releaseBatteryControl(), "Previous charging mode restored.", "restore"));
   const restoreButton = <PanelSectionRow>
     <ButtonItem layout="below" disabled={busy} description={failed?.control === "restore" ? failed.text : undefined}
-      onClick={restore}>Restore previous charging mode</ButtonItem>
+      onClick={restore}>{unfinished ? FINISH_LABEL : "Restore previous charging mode"}</ButtonItem>
   </PanelSectionRow>;
 
   return <PanelSection title="Battery">
     {status.recovery_pending ? <>
-      {infoRow("A charging change didn't finish", "Restore the previous charging mode before changing it again.")}
+      {infoRow(INTERRUPTED_TITLE, interruptedText(status))}
       {restoreButton}
     </> : !status.supported ? infoRow("Battery protection unavailable",
       status.reason || "A compatible battery charging interface was not detected.")
