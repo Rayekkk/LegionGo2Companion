@@ -27,6 +27,9 @@ All notable changes to Legion Go 2 Companion, newest first.
 - A new look and icon with the same functions: one layout for every setting, choices in one bar, clearer texts, and pages
   that stay tidy in a small window.
 
+**TDP**
+- On a new installation TDP control is off until you turn it on. Existing installations keep their setting.
+
 ### 🐛 Fixed
 
 **Plugin**

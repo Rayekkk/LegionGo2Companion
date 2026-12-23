@@ -1070,7 +1070,7 @@ fn the_systems_own_values_are_saved_once_before_the_first_write() {
     });
     // without it nothing may be written
     run(async {
-        let bench = Bench::new("83N0").saved_as(json!({"baseline": {"pending": true}}));
+        let bench = Bench::new("83N0");
         bench.applies().await;
         bench.disk_full(true);
         // the store reads its copy from before, so let it open first
@@ -1105,7 +1105,8 @@ fn without_a_boot_id_the_hardwares_values_are_not_taken_for_the_systems() {
     for (saved, now) in [("boot-1", ""), ("", "boot-1")] {
         run(async {
             let pending = json!({"pending": true, "after_boot": saved});
-            let bench = Bench::new("83N0").saved_as(json!({"baseline": pending}));
+            let on = json!({"enabled": true});
+            let bench = Bench::new("83N0").saved_as(json!({"settings": on, "baseline": pending}));
             bench.root.write("proc/sys/kernel/random/boot_id", now);
             bench
                 .machine

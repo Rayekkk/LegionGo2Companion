@@ -580,3 +580,38 @@ fn settings_of_every_released_version_are_taken_as_they_are() {
         });
     }
 }
+
+/// A new installation leaves the console alone. Everything 2.5.0 saved, also only a game's profile, was with TDP on.
+#[test]
+fn tdp_starts_off_only_where_nothing_was_saved() {
+    run(async {
+        let bench = Bench::new("83N0").fresh().started().await;
+        let state = bench.call("get_settings", json!([])).await;
+        assert_eq!(state["enabled"], false);
+        bench.play("7");
+        bench.pass_after(5).await;
+        assert_eq!(bench.wrote(), Vec::<String>::new());
+        bench.call("set_plugin_enabled", json!([true])).await;
+        assert_eq!(bench.firmware(), BALANCED);
+        bench.unload().await;
+
+        let profile = json!({"7": values(SILENT, "silent")});
+        let saved = [
+            json!({"settings": {}}),
+            json!({"settings": {"spl": 16000, "sppt": 25000, "fppt": 30000, "active_preset": "balanced"}}),
+            json!({"game_profiles": profile}),
+            json!({"inactive_game_profiles": profile}),
+        ];
+        for file in saved {
+            let bench = Bench::new("83N0").saved_as(file.clone()).started().await;
+            let state = bench.call("get_settings", json!([])).await;
+            assert_eq!(state["enabled"], true, "{file}");
+            assert_eq!(bench.firmware(), BALANCED, "{file}");
+            bench.unload().await;
+        }
+        let off = json!({"settings": {"enabled": false}, "game_profiles": profile});
+        let bench = Bench::new("83N0").saved_as(off).started().await;
+        assert_eq!(bench.wrote(), Vec::<String>::new());
+        bench.unload().await;
+    });
+}

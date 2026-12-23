@@ -105,11 +105,11 @@ impl Limits {
         presets_table(self.console, self.model.as_deref(), self.caps, battery)
     }
 
-    /// Where a fresh install starts.
-    pub(crate) fn defaults(&self) -> Object {
+    /// Where a fresh install starts, off until it is turned on. A 2.5.0 that only saved game profiles was on.
+    pub(crate) fn defaults(&self, fresh: bool) -> Object {
         let mut defaults = Object::new();
         put(&mut defaults, "", self.default_target());
-        defaults.insert("enabled".into(), json!(true));
+        defaults.insert("enabled".into(), json!(!fresh));
         defaults.insert(FIELD_CPU_BOOST.into(), Value::Null);
         defaults.insert(FIELD_EPP.into(), Value::Null);
         defaults

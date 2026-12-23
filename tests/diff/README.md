@@ -88,6 +88,12 @@ Errors of 2.5.0 that are fixed, each with the test that fails on its behaviour:
 | Every network failure of a firmware check or download had one common text. | Each has its own, and the reason is in the log. | `each_failure_has_its_own_text_and_its_reason_in_the_log`, `a_download_fails_with_its_reason_and_can_begin_again` |
 | A stop between two components of a firmware install began the next one. | The running write ends, no further one begins. | `a_stop_does_not_touch_the_running_write_and_begins_no_other` |
 
+Behaviour that is changed on purpose, with its tests:
+
+| What 2.5.0 does | Now | Test |
+|---|---|---|
+| TDP control is on after the installation and sets Balanced at once. | It is off until it is turned on; where 2.5.0 saved anything, also only a game's profile, it stays on. | `tdp_starts_off_only_where_nothing_was_saved` |
+
 Differences that are intended:
 
 - Errors in the log have no traceback locations; the runtime record has no `python` field.

@@ -288,11 +288,17 @@ impl Control {
 
     /// A saved key as it is, to put back.
     pub(crate) fn raw(&self, env: &Env, key: &str) -> Result<Object, Error> {
-        let missing = match key {
-            SETTINGS => self.shown().defaults(),
+        if let Some(saved) = self.read(env, key)? {
+            return Ok(saved);
+        }
+        Ok(match key {
+            SETTINGS => {
+                let fresh = self.read(env, PROFILES)?.is_none();
+                self.shown()
+                    .defaults(fresh && self.read(env, INACTIVE)?.is_none())
+            }
             _ => Object::new(),
-        };
-        Ok(self.read(env, key)?.unwrap_or(missing))
+        })
     }
 
     pub(crate) fn settings(&self, env: &Env) -> Result<Object, Error> {

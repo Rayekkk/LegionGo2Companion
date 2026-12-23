@@ -357,7 +357,7 @@ struct Bench {
 }
 
 impl Bench {
-    /// A Legion by its machine type, on the charger, in its Balanced mode, with nothing saved.
+    /// A Legion by its machine type, on the charger, in its Balanced mode, with only TDP turned on.
     fn new(model: &str) -> Self {
         let root = Scratch::go2();
         root.write("sys/class/dmi/id/product_name", model);
@@ -386,7 +386,13 @@ impl Bench {
             "83N6" | "83L3" => [40, 43, 53],
             _ => [35, 37, 45],
         });
-        bench
+        bench.saved_as(json!({"settings": {"enabled": true}, "baseline": {"pending": true}}))
+    }
+
+    /// With nothing saved, as after an installation.
+    fn fresh(self) -> Self {
+        std::fs::remove_file(self.root.0.join("settings/tdp_settings.json")).unwrap();
+        self
     }
 
     /// The plugin started anew over the files of an earlier run.

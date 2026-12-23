@@ -760,12 +760,12 @@ fn a_start_that_cannot_save_the_systems_values_leaves_the_cpu_alone() {
     });
 }
 
-/// Where no limits were ever confirmed there are no settings to go back to but those of a fresh install.
+/// Where nothing was saved yet there are no settings to go back to but those of a fresh install.
 #[test]
 fn a_first_choice_the_hardware_refuses_leaves_the_settings_of_a_fresh_install() {
     run(async {
-        let bench = Bench::new("83N0");
-        bench.state().refused = vec!["ppt", "boost"];
+        let bench = Bench::new("83N0").fresh();
+        bench.state().refused = vec!["boost"];
         let bench = bench.started().await;
         assert!(bench.file()["settings"].is_null());
         let choice = scope(json!(false), "", false);
@@ -773,7 +773,7 @@ fn a_first_choice_the_hardware_refuses_leaves_the_settings_of_a_fresh_install() 
         let saved = bench.file()["settings"].take();
         let watts = ["spl", "sppt", "fppt"].map(|key| saved[key].as_i64());
         assert_eq!(watts, [16_000, 25_000, 30_000].map(Some));
-        assert_eq!(saved["enabled"], true);
+        assert_eq!(saved["enabled"], false);
         assert_eq!(saved["cpu_boost_enabled"], json!(null));
         bench.unload().await;
     });
