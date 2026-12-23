@@ -787,6 +787,10 @@ fn a_mode_someone_keeps_taking_is_taken_back_three_times() {
         bench.pass_after(61).await;
         assert!(held(&bench).await);
         assert_eq!(tries(2).await, 3);
+        // the same limits applied again do not wait for that minute
+        bench.set("", [35, 50, 50], "custom").await;
+        assert!(held(&bench).await);
+        assert_eq!(tries(1).await, 3);
         bench.unload().await;
     });
 }
@@ -1439,6 +1443,27 @@ fn limits_the_firmware_refuses_from_the_start_are_not_held() {
             bench.unload().await;
         });
     }
+}
+
+/// Taken but held differently: the page still shows the limits from before the game.
+#[test]
+fn limits_of_a_game_the_firmware_holds_differently_are_not_held() {
+    run(async {
+        let game = json!({"game_profiles": {"7": values([20, 32, 35], "performance")}});
+        let bench = Bench::new("83N0").saved_as(game).started().await;
+        bench.state().ignored = vec!["ppt_pl2"];
+        bench.play("7");
+        for _ in 0..24 {
+            bench.pass_after(5).await;
+        }
+        assert!(!held(&bench).await);
+        bench.state().ignored.clear();
+        for _ in 0..13 {
+            bench.pass_after(5).await;
+        }
+        assert!(held(&bench).await);
+        bench.unload().await;
+    });
 }
 
 /// How often the console went through a low profile.

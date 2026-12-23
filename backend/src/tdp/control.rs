@@ -623,7 +623,7 @@ impl Control {
             let drift = &mut inner.drift;
             (drift.profile_lost, drift.gave_up) = (false, false);
             (drift.failures, drift.retry_at) = (0, Duration::ZERO);
-            if drift.settled.take().is_some() {
+            if drift.settled.take().is_some() || drift.attempts >= DRIFT_ATTEMPTS {
                 drift.attempts = 0; // applied anew after the tries had ended
             }
         }
@@ -955,10 +955,11 @@ impl Control {
                 });
             }
         }
+        let shown = self.live(op)?.active(&state) == target;
         let result = self.apply_and_keep(op, state, target, Some(reason));
         let reached = result.as_ref().is_ok_and(|applied| applied.success);
-        // as near as the hardware goes is no refusal
-        let refused = !result.as_ref().is_ok_and(|applied| applied.unreached);
+        // as near as the hardware goes is no refusal, unless the panels still show the limits from before
+        let refused = !(shown && result.as_ref().is_ok_and(|applied| applied.unreached));
         let mut inner = self.inner();
         let inner = &mut *inner;
         if let Some(transition) = &mut inner.transition {
