@@ -18,6 +18,7 @@ import {
   setSeparateBatteryPresetsCall, toMw,
 } from "./tdp_api";
 import { type Scope, type TdpState } from "./tdp_state";
+import { AppWatcher } from "./tdp_watcher";
 
 
 export const noticeSection = (s: TdpState) => {
@@ -56,8 +57,10 @@ export const powerSection = (s: TdpState) => {
       proceed();
     };
     if (!dirtyRef.current) return leave();
-    confirmAction("Discard unsaved changes?", "Your changes to these limits haven't been applied.", "Discard", leave,
-      { destructive: true });
+    confirmAction("Discard unsaved changes?", "Your changes to these limits haven't been applied.", "Discard", () => {
+      // The game can change while the dialog is open: that dropped the draft, and this choice was not for the next game.
+      if ((AppWatcher.currentGame()?.appId ?? "") === (game?.appId ?? "")) leave();
+    }, { destructive: true });
   };
 
   // ── Preset handler ────────────────────────────────────────────────────────────

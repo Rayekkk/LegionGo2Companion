@@ -620,6 +620,15 @@ run(async () => {
     const slider = find(h.render(), n => /^Sustained power · /.test(n.props?.label)); slider.props.onChange(14);
     await h.game(111); assert.equal(dropped(), 1); h.unmount();
   });
+  await test('Discard after the game changed does not open the charger limits of the next game', async () => {
+    const h = mount({ game: 111, responses: { get_game_profile: ([id]) => id === '111' ? separateProfile(WATTS.silent, 'silent', WATTS.balanced, 'balanced')
+      : profile(WATTS.balanced, 'balanced') } }); await ready(h);
+    pickPreset(h, 'custom'); await settle(); slider(h.render()).props.onChange(12);
+    field(h.render(), 'Edit settings for').props.onChange({ data: 'charger' });
+    await h.game(222); h.modals.at(-1).props.onOK(); await settle();
+    pickPreset(h, 'performance'); await settle();
+    assert.equal(count(h, 'set_game_ac_profile'), 0); assert.equal(count(h, 'apply_tdp'), 1); h.unmount();
+  });
   await test('Discard after 50 W was turned off brings back the lowered limits', async () => {
     const h = mount({ game: 222, responses: { ...withAdvanced({ spl: 15000, sppt: 18000, fppt: 23000, active_preset: 'custom', enabled: true }), get_extras_unlocked: true, get_game_profile: () =>
       separateProfile([30, 48, 50], 'custom', [20, 26, 33], 'custom') } }); await ready(h);
