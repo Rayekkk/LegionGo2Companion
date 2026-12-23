@@ -413,11 +413,12 @@ The first row shows your network, band and channel. Pick a policy in **Band**:
 | Automatic | SteamOS chooses the band |
 | Prefer 5/6 GHz | Favours the faster bands, keeps 2.4 GHz as a fallback |
 | Only 5/6 GHz | Never uses 2.4 GHz; asks first, because you can lose Wi-Fi away from a 5/6 GHz router |
-| Only 6 GHz | Connects only to 6 GHz; asks first. Needs SteamOS 3.9 or newer |
+| Only 6 GHz | Uses the connected network only on 6 GHz; other saved networks are not limited. Asks first. Needs SteamOS 3.9 or newer |
 
 <a href="screenshots/wifi.png"><img src="screenshots/wifi.png" alt="WiFi band preference and one-time connection controls" width="360"></a>
 
-If you lose Wi-Fi with a strict option, choose **Automatic** or **Prefer 5/6 GHz** again.
+If you lose Wi-Fi with a strict option, choose **Automatic** or **Prefer 5/6 GHz** again. If the page says that the
+band setting was changed outside Companion, choose **Automatic**, then your setting again.
 
 <details>
 <summary><b>Wi-Fi details by backend</b></summary>

@@ -64,14 +64,14 @@ run(async () => {
   assert.equal(policyCalls(sixOnly).length, 0, 'Only 6 GHz waits for its confirmation');
   const sixAsked = sixOnly.confirm(); await settle();
   assert.deepEqual([sixAsked.strTitle, sixAsked.strOKButtonText], ['Use only 6 GHz?', 'Use only 6 GHz']);
-  assert.match(sixAsked.strDescription, /no Wi-Fi until you choose Automatic/);
+  assert.match(sixAsked.strDescription, /won't connect until you choose Automatic/);
   assert.deepEqual(sixOnly.calls.find(c => c.name === 'wifi_set_band_policy').args, ['six_ghz_only', false]);
   sixOnly.respond('wifi_set_band_policy', {message: 'Saved' }); await settle();
   sixOnly.respond('wifi_get_status', { ...automaticWpa, live: { ...automaticWpa.live, frequency: '6295' },
     settings: { ...automaticWpa.settings, band_policy: 'six_ghz_only' } }); await settle();
   assert.equal(sixOnly.toasts.at(-1).body, 'Saved', 'enabling 6 GHz only is verified');
   assert.equal(band(sixOnly.render()).props.selectedOption, 'six_ghz_only');
-  assert.equal(band(sixOnly.render()).props.description, 'Connects only to 6 GHz networks.');
+  assert.equal(band(sixOnly.render()).props.description, 'This network is used only on 6 GHz. Other saved networks are not limited.');
   sixOnly.unmount();
   const oldNm = harness('wifi.tsx', 'WifiPage'); oldNm.render();
   oldNm.respond('wifi_get_status', { ...automaticWpa, live: { ...automaticWpa.live, six_ghz_only_supported: false } }); await settle();
@@ -244,6 +244,15 @@ run(async () => {
   assert.match(mismatched.toasts.at(-1).body,/could not be verified/);
   mismatched.unmount();
 
+  // No better band in range is an answer, not a failed change.
+  const none='No access point on the requested band was found for this network.';
+  const far=harness('wifi.tsx','WifiPage');far.render();
+  far.respond('wifi_get_status',wifi);await settle();
+  findButton(far.render(),'Reconnect to 5/6 GHz').props.onClick();await settle();
+  far.respond('wifi_rescan_and_reconnect',{reconnected:false,better_band_found:false,message:none});await settle();
+  far.respond('wifi_get_status',{...wifi,live:{...wifi.live,frequency:'2437'}});await settle();
+  assert.equal(far.toasts.at(-1).body,none);assert.equal(band(far.render()).props.description,none);far.unmount();
+
   const strayed=harness('wifi.tsx','WifiPage');strayed.render();
   strayed.respond('wifi_get_status',{...wifi,settings:{...wifi.settings,band_policy:'five_six_only'},live:{...wifi.live,frequency:'2437'}});await settle();
   assert.equal(band(strayed.render()).props.description,'Saved: Only 5/6 GHz, but connected on 2.4 GHz.');
@@ -265,7 +274,13 @@ run(async () => {
   assert.equal(W.canRun(st({band_policy:'off'},{wifi_backend:'wpa_supplicant'},{connected:false}),'six'),false,'one-time 6 GHz needs a connection');
   assert.equal(W.canRun(st({band_policy:'five_six_no_24'},{},{connected:false}),'high'),false,'Reconnect needs a connection');
   assert.equal(W.canRun(st({band_policy:'five_six_no_24'},{}),'high'),true);
-  assert.equal(W.bandNote(st({band_policy:'six_ghz_only'},{wifi_backend:'wpa_supplicant',frequency:'5180'})),'Saved: Only 6 GHz, but connected on 5 GHz.');
+  assert.equal(W.bandNote(st({band_policy:'six_ghz_only'},{wifi_backend:'wpa_supplicant',frequency:'5180'})),'Only 6 GHz applies to the network it was set for. Now connected on 5 GHz.');
+  const outside={band_policy_error:'The iwd band setting was changed outside Legion Go 2 Companion.'};
+  assert.equal(W.bandNote(st({band_policy:'five_six_no_24'},outside)),`${outside.band_policy_error} Choose Automatic, then your setting again.`);
+  assert.equal(W.bandNote(st({band_policy:'five_six_only'},{...outside,frequency:'2437'})),
+    'Saved: Only 5/6 GHz, but connected on 2.4 GHz. Choose Automatic, then your setting again.');
+  assert.equal(W.bandNote(st({band_policy:'five_six_no_24'},{band_policy_error:'The managed WiFi profile cannot be read.'})),'The managed WiFi profile cannot be read.');
+  assert.match(W.CONFIRMATIONS.six_ghz_only.text,/^This network will be used only on 6 GHz.*Other saved networks are not limited\.$/);
   assert.equal(W.bandNote(st({band_policy:'five_six_only'},{frequency:'4940'})),'Never uses 2.4 GHz.','4.9 GHz is a 5 GHz channel, not a stray');
   assert.equal(W.linkText(st({},{frequency:'',channel:''})),'Unknown band');
   assert.equal(W.linkText(st({},{connection_state:'unknown'},{connected:false})),'Connection state unavailable.');

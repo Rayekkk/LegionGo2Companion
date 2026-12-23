@@ -671,7 +671,7 @@ TestCase {
         compare(field("wifi","Network").get(),"Home");compare(field("wifi","Network").note(),"5 GHz · channel 36");
         compare(field("wifi","Frequency").get(),"5180 MHz");compare(field("wifi","Backend").get(),"WPA supplicant");
         wifiState({band_policy:"six_ghz_only"},{wifi_backend:"wpa_supplicant",frequency:"5180"});
-        compare(field("wifi","Band").note(),"Saved: Only 6 GHz, but connected on 5 GHz.");
+        compare(field("wifi","Band").note(),"Only 6 GHz applies to the network it was set for. Now connected on 5 GHz.");
         const notice=allFields("wifi")[0];
         wifiState({},{recovery_required:true,recovery_errors:["Rollback failed"]});
         compare(notice.get(),"Wi-Fi settings are locked. Rollback failed");
@@ -688,6 +688,12 @@ TestCase {
         fake.mutationDone("wifi_set_band_policy",{message:"Saved"},true);
         wifiState({band_policy:"five_six_no_24"},{});fake.changed("wifi_get_status");
         compare(fake.error,"");
+        // No better band in range is an answer with its own words.
+        const none="No access point on the requested band was found for this network.";
+        wifiState({band_policy:"five_six_no_24"},{frequency:"2437"});
+        field("wifi","Reconnect to 5/6 GHz").set();
+        fake.mutationDone("wifi_rescan_and_reconnect",{reconnected:false,better_band_found:false,message:none},true);
+        fake.changed("wifi_get_status");compare(fake.error,none);fake.error="";
         // A refused change (HTTP 409) shows its own error; the next status is not checked against it.
         field("wifi","Band").set("off");fake.mutationDone("wifi_set_band_policy",undefined,false);
         fake.changed("wifi_get_status");compare(fake.error,"");

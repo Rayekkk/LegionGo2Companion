@@ -51,6 +51,15 @@ All notable changes to Legion Go 2 Companion, newest first.
   it wakes. It no longer asks you to restore the previous settings, which dropped the choice.
 - After another app's change the text names the button that helps and what to do next.
 
+**Wi-Fi**
+- **Only 6 GHz** says that it limits only the network you are connected to.
+- When no better band is in range, the page says that instead of "could not be verified". When the band setting was
+  changed outside Companion, it says how to bring your choice back.
+
+**Display**
+
+**Controller firmware**
+
 ### 🐛 Fixed
 
 **Plugin**

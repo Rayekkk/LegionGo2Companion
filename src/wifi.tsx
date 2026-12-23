@@ -9,7 +9,7 @@ import { rpc } from "./shared";
 import { confirmAction, detailsRows, infoRow, notify as toast, statusPlaceholder } from "@rayek/deckykit/frontend/ui";
 import {
   actionShown, backendName, bandNote, bandOptions, canRun, CHANGED, CONFIRMATIONS, driverText, frequencyText, linkText, networkName,
-  operationVerified, POLICY_ACTIONS, savedPolicy, UNVERIFIED, wifiNotice, type Policy, type WifiAction, type WifiStatus,
+  operationProblem, POLICY_ACTIONS, savedPolicy, wifiNotice, type Policy, type WifiAction, type WifiStatus,
 } from "../desktop/native/wifi.mjs";
 
 export { wifiSummary, type WifiStatus } from "../desktop/native/wifi.mjs";
@@ -19,6 +19,7 @@ interface WifiOperation {
   error?: string;
   message?: string;
   detail?: string;
+  better_band_found?: boolean;
   frequency?: number | null;
 }
 type WifiResult = Result<WifiOperation>;
@@ -120,8 +121,9 @@ export const WifiPage: FC<{ visible?: boolean }> = ({ visible: tabShown = true }
         await inFlight.current?.catch(() => undefined);
         const verified = await refresh(true);
         if (mounted.current && isVisible.current && result?.ok) {
-          if (operationVerified(action, before, verified)) notify(resultMessage(result.state));
-          else fail(UNVERIFIED);
+          const problem = operationProblem(action, before, verified, result.state);
+          if (problem) fail(problem);
+          else notify(resultMessage(result.state));
         }
         operationInFlight.current = false;
         if (mounted.current) setBusy(false);

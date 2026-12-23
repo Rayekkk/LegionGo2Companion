@@ -9,7 +9,7 @@ export const CONFIRMATIONS = {
   five_six_only: { title: "Use only 5/6 GHz?", ok: "Use only 5/6 GHz",
     text: "Wi-Fi stops using 2.4 GHz and reconnects. If no 5/6 GHz network connects, your previous setting comes back automatically." },
   six_ghz_only: { title: "Use only 6 GHz?", ok: "Use only 6 GHz",
-    text: "Wi-Fi will connect only to 6 GHz networks, also after a restart. Away from a 6 GHz router you'll have no Wi-Fi until you choose Automatic." },
+    text: "This network will be used only on 6 GHz, also after a restart. Away from its 6 GHz signal it won't connect until you choose Automatic. Other saved networks are not limited." },
 };
 export const CHANGED = "Wi-Fi changed. Choose again.";
 export const UNVERIFIED = "The final connection or setting could not be verified. Check the current Wi-Fi state.";
@@ -80,11 +80,14 @@ export function bandNote(status) {
   const live = status?.live || {}, policy = savedPolicy(status), stray = strayBand(status);
   if (inactivePolicy(status)) return "This saved setting isn't used with the current Wi-Fi backend. Choose Automatic to clear it.";
   if (policy === "five_six_only" && !status?.connected) return "No 5/6 GHz network. Choose Automatic or Prefer 5/6 GHz.";
-  if (stray) return `Saved: ${POLICY_LABELS[policy]}, but connected on ${stray}.`;
-  if (live.band_policy_error) return live.band_policy_error;
+  // Choosing the saved setting again does nothing, so the way back is named.
+  const again = String(live.band_policy_error || "").includes("changed outside") ? " Choose Automatic, then your setting again." : "";
+  if (stray) return (policy === "six_ghz_only" ? `Only 6 GHz applies to the network it was set for. Now connected on ${stray}.`
+    : `Saved: ${POLICY_LABELS[policy]}, but connected on ${stray}.`) + again;
+  if (live.band_policy_error) return live.band_policy_error + again;
   return ({ off: live.wifi_backend === "wpa_supplicant" ? "SteamOS picks the band and roams automatically." : "SteamOS picks the band.",
     five_six_no_24: "Uses 2.4 GHz only when 5/6 GHz isn't available.", five_six_only: "Never uses 2.4 GHz.",
-    six_ghz_only: "Connects only to 6 GHz networks." })[policy] || "";
+    six_ghz_only: "This network is used only on 6 GHz. Other saved networks are not limited." })[policy] || "";
 }
 
 /** Why Wi-Fi changes are unavailable, as [title, detail], or null. */
@@ -119,6 +122,10 @@ export function wifiSummary(status) {
     : status.live?.connection_state === "connecting" ? "Connecting…" : "Not connected";
   return `${POLICY_LABELS[inactive ? "off" : savedPolicy(status)]}${inactive ? " · saved setting unused" : ""} · ${link}`;
 }
+
+/** What a finished action did not reach, or "". A reconnect that found no better band changed nothing and says so itself. */
+export const operationProblem = (action, before, after, answer) => answer?.better_band_found === false && answer.message
+  ? answer.message : operationVerified(action, before, after) ? "" : UNVERIFIED;
 
 /** Whether a successful action is visible in the status read after it, on the same backend and network. */
 export function operationVerified(action, before, after) {

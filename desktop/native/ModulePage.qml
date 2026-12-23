@@ -550,7 +550,8 @@ RowLayout {
             if(method==="get_settings" || method==="get_game_profile") panel.loadPower();
             if(method==="desktop_context" && panel.page==="tdp") { backend.cpuApp=panel.powerTarget(); backend.cpuAc=panel.tdpScope==="ac"; }
             if(method==="wifi_get_status" && panel.wifiCheck?.done) {
-                if(!Wifi.operationVerified(panel.wifiCheck.action,panel.wifiCheck.before,panel.wifi()))backend.error=Wifi.UNVERIFIED;
+                const problem=Wifi.operationProblem(panel.wifiCheck.action,panel.wifiCheck.before,panel.wifi(),panel.wifiCheck.answer);
+                if(problem)backend.error=problem;
                 panel.wifiCheck=null;
             }
         }
@@ -558,7 +559,7 @@ RowLayout {
         function onWindowActiveChanged() { if(!backend.windowActive)panel.wifiCheck=null; }
         function onMutationDone(method,result,success) {
             if(method==="modules_set_enabled")panel.applyingModule="";
-            if(method.startsWith("wifi_") && panel.wifiCheck)panel.wifiCheck=success?Object.assign({},panel.wifiCheck,{done:true}):null;
+            if(method.startsWith("wifi_") && panel.wifiCheck)panel.wifiCheck=success?Object.assign({},panel.wifiCheck,{done:true,answer:result}):null;
             // Switching the boost model drops the draft, as in Decky.
             if(method==="set_advanced_tdp_control" && success) { panel.powerDirty=false; panel.loadPower(); }
             if(method==="apply_tdp" || method==="set_game_ac_profile") {
