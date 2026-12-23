@@ -677,6 +677,124 @@ fn a_new_installation_takes_the_values_of_the_pads_over() {
     });
 }
 
+/// hid-lenovo-go answers "unknown" for a pad that has not answered yet.
+#[test]
+fn an_unknown_mode_is_no_value_of_a_pad() {
+    run(async {
+        for asleep in [&["left"][..], &["left", "right"]] {
+            let rig = Rig::go2();
+            let mode = |value: &str| {
+                for side in asleep {
+                    let attr = format!("{side}_handle/rumble_mode");
+                    rig.hw.lock().unwrap().attrs.insert(attr, value.into());
+                }
+            };
+            mode("unknown");
+            rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+            assert_eq!(rig.settings_json()["baseline"], json!({"pending": true}));
+            let answer = rig.call("vibe_set_intensity", vec![json!(3)]).await;
+            assert_eq!(answer["error"], NOT_CONFIRMED);
+            mode("standard");
+            rig.call("vibe_set_active_app", vec![json!("1")]).await;
+            assert_eq!(rig.writes(), [], "{asleep:?}");
+            let state = rig.call("vibe_get_settings", vec![]).await;
+            assert_eq!(state["settings"], own());
+            rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+        }
+    });
+}
+
+/// Before the pads were first read only what was chosen is Companion's; the rest is theirs.
+#[test]
+fn a_change_before_the_pads_were_read_leaves_the_rest_to_them() {
+    let with = |key: &str, value: Value| {
+        let mut all = own();
+        all[key] = value;
+        all
+    };
+    run(async {
+        // the pads woke, and no check came yet
+        let rig = Rig::go2();
+        rig.hw.lock().unwrap().fail_reads = true;
+        rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+        rig.hw.lock().unwrap().fail_reads = false;
+        let answer = rig
+            .call("vibe_set_touchpad_intensity", vec![json!(3)])
+            .await;
+        assert_eq!(answer["ok"], true, "{answer}");
+        let attr = |name: &str| rig.hw.lock().unwrap().attrs[name].clone();
+        assert_eq!(attr("touchpad/vibration_intensity"), "high");
+        assert_eq!(attr("rumble_intensity"), "low");
+        assert_eq!(attr("right_handle/rumble_mode"), "standard");
+        assert_eq!(attr("touchpad/vibration_enabled"), "false");
+        // one that is refused then gives back what the pad had
+        rig.hw.lock().unwrap().drop_writes = true;
+        let answer = rig.call("vibe_set_intensity", vec![json!(3)]).await;
+        assert_eq!(answer["error"], NOT_CONFIRMED);
+        assert_eq!(
+            answer["state"]["settings"],
+            with("touchpadIntensity", json!(3))
+        );
+        rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+
+        // no controller, or one that sleeps, while Per-game profile is switched on
+        for connected in [false, true] {
+            let rig = Rig::go2();
+            let dir = rig.hw.lock().unwrap().dev_dir.clone();
+            rig.hw.lock().unwrap().fail_reads = true;
+            if !connected {
+                rig.hw.lock().unwrap().dev_dir = None;
+            }
+            rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+            rig.call("vibe_set_active_app", vec![json!("7")]).await;
+            let mut level = 1;
+            if !connected {
+                let answer = rig.call("vibe_set_intensity", vec![json!(3)]).await;
+                assert_eq!(answer["error"], NOT_CONNECTED);
+                level = 3;
+            }
+            let args = vec![json!("7"), json!(true)];
+            rig.call("vibe_set_profile_overwrite", args).await;
+            if !connected {
+                let args = vec![json!(false)];
+                rig.call("vibe_set_touchpad_enabled", args).await;
+                rig.call("vibe_set_touchpad_intensity", vec![json!(0)])
+                    .await;
+            }
+            assert_eq!(rig.writes(), [], "{connected}");
+            {
+                let mut hw = rig.hw.lock().unwrap();
+                (hw.dev_dir, hw.fail_reads) = (dir, false);
+            }
+            let (op, _stop) = rig.op(Kind::Work);
+            assert!(rig.module.worker().check_profile(&op).unwrap());
+            let saved = rig.settings_json();
+            let mut game = with("level", json!(level));
+            assert_eq!(saved["game_profiles"]["0"]["settings"], game, "{connected}");
+            if !connected {
+                game["touchpadIntensity"] = json!(0);
+            }
+            assert_eq!(saved["game_profiles"]["7"]["settings"], game, "{connected}");
+            assert_eq!(saved["game_profiles"]["7"]["overwrite"], true);
+            assert_eq!(saved["baseline"]["rumble_intensity"], "low");
+            // from now on every value there is a choice
+            assert_eq!(saved["chosen"], Value::Null);
+            rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+        }
+
+        // the reset is a choice of every value
+        let rig = Rig::go2();
+        rig.hw.lock().unwrap().fail_reads = true;
+        rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+        rig.call("vibe_reset_to_default", vec![]).await;
+        rig.hw.lock().unwrap().fail_reads = false;
+        let (op, _stop) = rig.op(Kind::Work);
+        assert!(rig.module.worker().check_profile(&op).unwrap());
+        assert_eq!(rig.hw.lock().unwrap().attrs["rumble_intensity"], "medium");
+        rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+    });
+}
+
 #[test]
 fn an_existing_installation_keeps_its_vibration() {
     run(async {

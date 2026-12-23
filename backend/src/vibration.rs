@@ -51,10 +51,13 @@ const PKEY_LEVEL: &str = "level";
 const PKEY_MODE: &str = "mode";
 const PKEY_TP_INT: &str = "touchpadIntensity";
 const PKEY_TP_EN: &str = "touchpadEnabled";
+const PKEYS: [&str; 4] = [PKEY_LEVEL, PKEY_MODE, PKEY_TP_INT, PKEY_TP_EN];
 
 const SETTINGS_KEY_GAME_PROFILES: &str = "game_profiles";
 const SETTINGS_KEY_BASELINE: &str = "baseline";
 const SETTINGS_KEY_GO_S_SET: &str = "go_s_set";
+/// What was chosen in each profile before the pads were first read.
+const SETTINGS_KEY_CHOSEN: &str = "chosen";
 
 const SIGNATURE_ATTR: &str = "rumble_intensity";
 const PROFILE_ATTRS: [&str; 5] = [
@@ -727,6 +730,49 @@ impl Worker {
         Ok(())
     }
 
+    /// On a new installation whose pads were never read: what was chosen in each profile since. The rest of the profiles
+    /// only stands in for what the pads have.
+    fn waiting(&self, env: &Env) -> Result<Option<Map<String, Value>>, Error> {
+        let store = self.valid_store(env)?;
+        if self.is_go_s(&env.root)
+            || store.get(SETTINGS_KEY_BASELINE)? != Some(json!({"pending": true}))
+        {
+            return Ok(None);
+        }
+        let chosen = store.get(SETTINGS_KEY_CHOSEN)?;
+        let chosen = chosen.and_then(|chosen| chosen.as_object().cloned());
+        Ok(match nothing_chosen(&store)? {
+            true => Some(chosen.unwrap_or_default()),
+            false => chosen,
+        })
+    }
+
+    /// Keep that these fields of a profile were chosen, while the pads are waited for. Saved with the profiles.
+    fn choose(&self, env: &Env, profile: &str, fields: &[&str]) -> Result<(), Error> {
+        let Some(mut chosen) = self.waiting(env)? else {
+            return Ok(());
+        };
+        let before = chosen.get(profile).cloned().unwrap_or_default();
+        let all = PKEYS.iter().filter(|key| {
+            fields.contains(key) || before.as_array().is_some_and(|b| b.contains(&json!(key)))
+        });
+        chosen.insert(profile.into(), all.copied().collect());
+        self.valid_store(env)?.set(SETTINGS_KEY_CHOSEN, chosen)
+    }
+
+    /// Before a change on a new installation: what the pads have comes first, so that the change adds to it. `true`
+    /// when they are connected and do not answer.
+    fn asleep(&self, op: &Op) -> Result<bool, Error> {
+        if self.waiting(&op.env)?.is_none() {
+            return Ok(false);
+        }
+        let Some(p) = self.get_device_path(&op.env.root) else {
+            return Ok(false);
+        };
+        let _apply = self.apply_lock.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(!self.capture_baseline(op, &p)?)
+    }
+
     fn load_profiles(&self, env: &Env) -> Result<BTreeMap<String, ProfileEntry>, Error> {
         let store = self.valid_store(env)?;
         let raw = store.get(SETTINGS_KEY_GAME_PROFILES)?;
@@ -1012,23 +1058,35 @@ impl Worker {
                 let Ok(Some(val)) = settled_read(op, || self.hw.read_attr(&path)) else {
                     return Ok(false);
                 };
+                if val == "unknown" {
+                    return Ok(false); // what hid-lenovo-go says until the pad has answered once
+                }
                 values.insert(attr.to_owned(), json!(val));
             }
         }
         // A new installation goes on with what the pads have; a choice that is already saved stays.
-        if nothing_chosen(&store)? {
-            let adopted = ProfileEntry {
-                overwrite: false,
-                settings: Profile::from_pad(&self.capabilities(sys_path), &values),
-                name: None,
-            };
-            store.set(
-                SETTINGS_KEY_GAME_PROFILES,
-                json!({ DEFAULT_APP: adopted.to_json() }),
-            )?;
-        }
+        let adopted = match self.waiting(&op.env)? {
+            Some(chosen) => {
+                let own = Profile::from_pad(&self.capabilities(sys_path), &values);
+                let mut profiles = self.load_profiles(&op.env)?;
+                for (app, entry) in &mut profiles {
+                    let kept = chosen.get(app).and_then(Value::as_array);
+                    for key in PKEYS {
+                        if !kept.is_some_and(|kept| kept.contains(&json!(key))) {
+                            entry.settings.set_field(key, &own.field_value(key));
+                        }
+                    }
+                }
+                store.set(SETTINGS_KEY_CHOSEN, Value::Null)?;
+                Some(profiles)
+            }
+            None => None,
+        };
         store.set(SETTINGS_KEY_BASELINE, Value::Object(values))?;
-        store.commit()?;
+        match adopted {
+            Some(profiles) => self.save_profiles(&op.env, &profiles)?,
+            None => store.commit()?,
+        }
         Ok(true)
     }
 
@@ -1344,6 +1402,7 @@ impl Worker {
         expected_profile: Option<&Value>,
     ) -> Result<Value, Error> {
         let _settings = self.settings_guard();
+        let asleep = self.asleep(op)?;
         let (mut profiles, mut payload) = self.profile_context(&op.env)?;
         let cur_app = payload["app_id"].as_str().unwrap_or(DEFAULT_APP);
         let cur_profile = payload["profile_id"].as_str().unwrap_or(DEFAULT_APP);
@@ -1355,11 +1414,12 @@ impl Worker {
                 Some(payload),
             ));
         }
+        if asleep {
+            return Ok(fail(NOT_CONFIRMED, Some(payload)));
+        }
         let profile_id = cur_profile.to_owned();
         let prev_values = Profile::coerce(payload.get("settings"));
         let prev_field_val = prev_values.field_value(field);
-        let store = self.valid_store(&op.env)?;
-        let untouched = nothing_chosen(&store)?;
         let entry = profiles
             .entry(profile_id.clone())
             .or_insert_with(|| ProfileEntry {
@@ -1369,6 +1429,7 @@ impl Worker {
             });
         entry.settings.set_field(field, &value);
         let updated = entry.settings.clone();
+        self.choose(&op.env, &profile_id, &[field])?;
         self.save_profiles(&op.env, &profiles)?;
 
         if self.apply_settings_locked(op, &updated, None, false, &[field], false)? {
@@ -1395,11 +1456,6 @@ impl Worker {
             entry.settings.set_field(field, &prev_field_val);
             let reverted = entry.settings.clone();
             self.save_profiles(&op.env, &profiles)?;
-            if untouched {
-                // still a new installation: the pads' own values are waited for
-                store.set(SETTINGS_KEY_GAME_PROFILES, Value::Null)?;
-                store.commit()?;
-            }
             let _ = self.apply_settings_locked(op, &reverted, None, false, &[], false);
             payload
                 .as_object_mut()
@@ -1435,6 +1491,7 @@ impl Worker {
         });
         entry.settings = Profile::default();
         let defaults = entry.settings.clone();
+        self.choose(&op.env, &pid, &PKEYS)?;
         self.save_profiles(&op.env, &profiles)?;
         let applied =
             self.apply_settings_locked(op, &defaults, None, true, &GO_S_SETTINGS, false)?;
@@ -1485,6 +1542,7 @@ impl Worker {
             .chars()
             .take(MAX_NAME_LENGTH)
             .collect();
+        self.asleep(op)?; // the switch is kept either way
         let (mut profiles, context) = self.profile_context(&op.env)?;
         let running = context["app_id"].as_str().unwrap_or(DEFAULT_APP).to_owned();
         if !profiles.contains_key(&target_id) {
@@ -1495,6 +1553,11 @@ impl Worker {
                 ));
             }
             let seed = Profile::coerce(context.get("settings"));
+            let from = context["profile_id"].as_str().unwrap_or(DEFAULT_APP);
+            let waiting = self.waiting(&op.env)?.unwrap_or_default();
+            let chosen = waiting.get(from).and_then(Value::as_array);
+            let chosen = chosen.into_iter().flatten().filter_map(Value::as_str);
+            self.choose(&op.env, &target_id, &chosen.collect::<Vec<_>>())?;
             profiles.insert(
                 target_id.clone(),
                 ProfileEntry {
