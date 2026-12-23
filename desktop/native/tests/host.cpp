@@ -41,6 +41,15 @@ private slots:
         QVERIFY(AppHost::trayCheckMs(true)<=2000); // the monitor ticks every 2 s
         QVERIFY(AppHost::trayCheckMs(false)>=30000);
     }
+    void closingTheWindowReturnsToTheTrayUnlessTurnedOff() {
+        QTemporaryDir root;QSettings::setPath(QSettings::NativeFormat,QSettings::UserScope,root.path());
+        QCoreApplication::setOrganizationName("Rayek");QCoreApplication::setApplicationName("host tests");
+        AppHost host(root.filePath("session.json"),true);
+        QVERIFY(host.trayEnabled());QVERIFY(host.closeToTray());
+        QSettings().setValue("closeToTray",false);
+        AppHost kept(root.filePath("session.json"),true);QVERIFY(!kept.closeToTray());
+        QVERIFY(!kept.sessionEnding()); // a visual test never asks the desktop
+    }
     void replacedExecutableQuitsAfterUninstallAndRestartsOnlyIntoARegisteredUpdate() {
         constexpr qint64 over=AppHost::updateWaitMs;
         QCOMPARE(AppHost::replacedStep(false,true,true,false,0),QString("stay"));

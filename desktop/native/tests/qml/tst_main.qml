@@ -34,9 +34,15 @@ TestCase {
         property bool canStartService:false
         property string serviceState:"active"
         property string serviceError:""
+        property bool ending:false
+        property int shown:0
         signal quitRequested()
+        signal quitAsked()
         signal changed()
         function setContext() {}
+        function sessionEnding() { return ending; }
+        function hideWindow() { if(!trayVisible)return false;main.hide();return true; }
+        function showWindow() { shown++;main.show(); }
         function inspectService() {}
         function gameName() { return ""; }
     }
@@ -48,6 +54,8 @@ TestCase {
         return {blocked:false,version:"3.0.0",modules:{tdp:on,fan:Object.assign({applicable:fan},on),battery:on}};
     }
     function init() {
+        appHost.installed=true;appHost.closeToTray=false;appHost.trayVisible=false;appHost.ending=false;appHost.shown=0;
+        rpc.pending=1; // a finished cleanup would end the test program
         rpc.data={get_version:gate(true),desktop_context:{app_id:"",gamescope:false},
             get_settings:{spl:15000,sppt:20000,fppt:25000,enabled:true},
             get_caps:{min:5,std:{spl:30,sppt:35,fppt:40},tdp_available:true,presets:{}},
@@ -97,6 +105,51 @@ TestCase {
     }
     function test_withoutChangesPagesSwitchAtOnce() {
         for(const id of ["fan","tdp","battery","about","overview"]) { open(id);compare(main.page,id);verify(nav(id).checked); }
+    }
+    function test_quittingWithADraftAsks_data() { return [{tag:"close button",quit:()=>main.close()},{tag:"tray menu",quit:()=>appHost.quitAsked()}]; }
+    function test_quittingWithADraftAsks(data) {
+        draftCurve();
+        const dialog=find("fanDiscardDialog");
+        data.quit();tryCompare(dialog,"opened",true);
+        verify(!main.closing);verify(main.visible);
+        data.quit();compare([main.closing,dialog.visible],[false,true],"a second try keeps the open question");
+        dialog.reject();tryCompare(dialog,"opened",false);compare([main.closing,main.editing],[false,true]);
+        data.quit();tryCompare(dialog,"opened",true);dialog.accept();
+        tryCompare(main,"closing",true);
+    }
+    function test_nothingHoldsUpAnEndThatCannotWait_data() { return [
+        {tag:"no draft",draft:false,quit:()=>main.close()},
+        {tag:"session end",draft:true,quit:()=>{appHost.ending=true;main.close();}},
+        {tag:"session end with the tray",draft:true,quit:()=>{appHost.ending=appHost.closeToTray=appHost.trayVisible=true;main.close();}},
+        {tag:"session end after the question",draft:true,quit:()=>{main.close();verify(!main.closing);appHost.ending=true;main.close();}},
+        {tag:"update or uninstall",draft:true,quit:()=>appHost.quitRequested()},
+        {tag:"update or uninstall after the question",draft:true,quit:()=>{main.close();verify(!main.closing);appHost.quitRequested();}},
+        {tag:"removed plugin",draft:true,quit:()=>{appHost.installed=false;appHost.quitAsked();}}
+    ]; }
+    function test_nothingHoldsUpAnEndThatCannotWait(data) {
+        if(data.draft)draftLimits();
+        data.quit();verify(main.closing);
+    }
+    function test_quittingAMinimizedWindowShowsTheQuestion() {
+        draftLimits();main.showMinimized();appHost.quitAsked();
+        compare(appHost.shown,1);tryCompare(find("confirmDialog"),"opened",true);
+    }
+    function test_closingToTheTrayKeepsTheDraftAndQuitShowsTheQuestion() {
+        appHost.closeToTray=true;appHost.trayVisible=true;draftLimits();
+        main.close();compare([main.visible,main.closing,main.editing],[false,false,true]);
+        appHost.quitAsked();compare([main.visible,appHost.shown],[true,1]);
+        tryCompare(find("confirmDialog"),"opened",true);
+        find("confirmDialog").reject();
+        // Without a tray icon the window cannot hide, so closing it asks.
+        appHost.trayVisible=false;tryCompare(find("confirmDialog"),"opened",false);
+        main.close();tryCompare(find("confirmDialog"),"opened",true);
+    }
+    function test_theTrayTextFollowsTheSwitch() {
+        appHost.trayAvailable=true;appHost.trayEnabled=true;open("about");
+        const text=()=>{const seen=[];const walk=i=>{if(i.text)seen.push(i.text);for(const c of i.children || [])walk(c);};walk(main.contentItem);return seen.join("|");};
+        tryVerify(()=>/Companion starts in the tray when Desktop Mode starts/.test(text()));
+        appHost.trayEnabled=false;verify(/does not start with Desktop Mode, and closing the window quits/.test(text()));
+        appHost.trayAvailable=false;
     }
     // A page that stops applying to the console closes by itself: one question, not one on every status read.
     function test_aPageThatGoesAwayAsksOnce() {

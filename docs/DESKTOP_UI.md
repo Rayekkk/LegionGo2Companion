@@ -90,8 +90,9 @@ Off, restoration pending, unavailable and disconnected states are distinct.
 Old sensor samples are not displayed as current after a module is disabled.
 
 Desktop Mode supports the KDE system tray. App settings control icon visibility
-and optional close-to-tray; the tray menu shows/hides the window or quits the
-app. If the icon becomes unavailable, a hidden window is restored. A second
+and close-to-tray (on by default); the tray menu shows/hides the window or quits the
+app. Quitting with an unsaved draft asks first, except when the session ends (ksmserver's
+`isShuttingDown`), after an uninstall and for an update's restart. If the icon becomes unavailable, a hidden window is restored. A second
 launch shows the existing window through a user-only local socket.
 
 Loss of the shared backend pauses controls and preserves unsaved drafts. Reads

@@ -13,7 +13,8 @@ All notable changes to Legion Go 2 Companion, newest first.
 
 **Plugin**
 - The license is GPL-3.0-or-later with additional terms instead of BSD 3-Clause; older versions keep theirs.
-- The backend is a native program instead of Python. The functions, settings and the panel stay as they were.
+- The backend is a native program instead of Python. Your saved settings stay; what works differently is
+  listed below.
 - The message of an unexpected error no longer names an internal error type.
 - **Manage modules** says what returns when a module is turned off, for example that the battery is no longer limited
   to 80%, and that controller firmware updates stay in the menu without **Gyro & touchpad**.
@@ -33,6 +34,10 @@ All notable changes to Legion Go 2 Companion, newest first.
 **Desktop app**
 - A new look and icon with the same functions: one layout for every setting, choices in one bar, clearer texts, and pages
   that stay tidy in a small window.
+- Closing the window now returns the app to the tray, where it starts; **Close window to tray** in **About** turns that
+  off. **Quit** in the tray menu ends it.
+- Quitting with an unsaved fan curve or Custom limits asks first. Logging out and returning to Gaming Mode do not wait.
+- The logs page says that an export holds only the events shown.
 
 **TDP**
 - On a new installation TDP control is off until you turn it on. Existing installations keep their setting.

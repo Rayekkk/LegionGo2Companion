@@ -43,7 +43,15 @@ ApplicationWindow {
     }
     onPageChanged:Qt.callLater(function(){scroll.contentItem.contentY=0;})
     function quitApp() { explicitQuit=true;window.close(); }
-    Connections { target:appHost;function onQuitRequested(){window.quitApp();} }
+    // Quitting asks about an unsaved draft first. A removed plugin cannot save one, and the end of the session never waits.
+    function askQuit(ending) {
+        if(!editing || !appHost.installed || ending)return false;
+        if(!visible || visibility===Window.Minimized)appHost.showWindow();
+        pageLoader.item.confirmLeave(quitApp);return true;
+    }
+    function leaveApp() { if(!askQuit(editing && appHost.sessionEnding()))quitApp(); }
+    // An update's restart and an uninstall (quitRequested) do not ask.
+    Connections { target:appHost;function onQuitRequested(){window.quitApp();} function onQuitAsked(){window.leaveApp();} }
     Connections { target:bridgeModel;function onChanged(method){if(method==="get_version")window.leaveGonePage();if(method==="desktop_context")appHost.setContext(bridgeModel.connected && bridgeModel.age(method)<8,!!bridgeModel.state(method).gamescope);} }
     Connections { target:appHost;function onChanged(){if(!appHost.installed){bridgeModel.connected=false;rpc.cancelReads();}} }
     property alias backendProblem:bridgeModel.error
@@ -53,7 +61,10 @@ ApplicationWindow {
     font.pixelSize:theme.font
     Backend { id:bridgeModel; transport:rpc;host:appHost; page:window.page; windowActive:window.visible && window.visibility!==Window.Minimized && !window.closing }
     onClosing:function(event) {
-        if(!explicitQuit && appHost.closeToTray && appHost.hideWindow()){event.accepted=false;return;}
+        if(!explicitQuit && !closing && (editing || appHost.closeToTray)) {
+            const ending=appHost.sessionEnding();
+            if(!ending && appHost.closeToTray && appHost.hideWindow() || askQuit(ending)){event.accepted=false;return;}
+        }
         if(!closing) { event.accepted=false; closing=true; bridgeModel.shutdown(); exitTimer.start(); quitWhenSent(); }
     }
     // Quit once the cleanup requests are answered; 1.5 s is the upper bound.
@@ -135,7 +146,7 @@ ApplicationWindow {
                     UiButton { text:"Reconnect";visible:appHost.installed;enabled:!bridgeModel.busy;onClicked:{bridgeModel.refreshNow();appHost.inspectService();} }
                     UiButton { text:"Check Decky";visible:appHost.installed;enabled:!appHost.serviceBusy;onClicked:appHost.inspectService() }
                     UiButton { text:"Start Decky";visible:appHost.canStartService;onClicked:startDecky.open() }
-                    UiButton { text:"Quit app";onClicked:window.quitApp() }
+                    UiButton { text:"Quit app";onClicked:window.leaveApp() }
                 }
                 Label { textFormat:Text.PlainText; text:appHost.serviceError;visible:text.length>0;color:theme.warning;wrapMode:Text.WordWrap;Layout.fillWidth:true }
             }

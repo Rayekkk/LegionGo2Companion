@@ -465,7 +465,8 @@ In Desktop Mode, **Legion Go Companion** is in the application menu. It has the 
 and settings as the Decky panel, laid out for a mouse and a wide window, and both always show
 the same state.
 
-- When Desktop Mode starts, the app waits in the system tray; click the icon to open it.
+- When Desktop Mode starts, the app waits in the system tray; click the icon to open it. Closing the window
+  returns it to the tray; **Quit** in the icon's menu ends the app and asks first if a draft is not saved.
 - The TDP page lists every game that has its own settings, by name. **Edit** changes a game's
   settings even when it isn't running; **Delete** removes them.
 - **About → View logs** shows recent events and can export them for a bug report; choose **All events** first, as
@@ -480,7 +481,8 @@ the same state.
 
 The app talks to the running Decky plugin. If Decky is not running, the app pauses its controls
 and offers **Check Decky** and, when the service is stopped, **Start Decky**. Turning off
-**Show tray icon** in the app's settings also stops the start in the tray. Editing a saved game
+**Show tray icon** in the app's settings also stops the start in the tray, and closing the window then quits
+the app, as it does with **Close window to tray** off. Editing a saved game
 profile never changes the settings running now; they apply when that game starts. Uninstalling
 the plugin closes the app and removes its menu and autostart entries; updating the plugin
 restarts it in the new version. Logs are described in [LOGGING.md](LOGGING.md).

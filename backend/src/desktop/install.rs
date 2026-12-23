@@ -185,7 +185,8 @@ impl DesktopInstall {
             &exec,
             "Categories=Game;Settings;\nStartupNotify=true",
         );
-        // Desktop Mode only: the app starts hidden, with its tray icon
+        // deliberate: added without asking. It runs in Desktop Mode only, opens no window, does almost nothing while
+        // hidden, and "Show tray icon" turns it off; without it few people would find the app.
         let tray = format!("{exec} --tray");
         let autostart = entry("", &tray, "OnlyShowIn=KDE;\nNoDisplay=true");
         for (folder, entry, event) in [

@@ -50,7 +50,7 @@ public:
     bool desktopMode() const { return desktop_; }
     bool trayAvailable() const { return trayAvailable_; }
     bool trayEnabled() const { return settings_.value("trayEnabled",true).toBool(); }
-    bool closeToTray() const { return settings_.value("closeToTray",false).toBool(); }
+    bool closeToTray() const { return settings_.value("closeToTray",true).toBool(); }
     bool trayVisible() const { return tray_.isVisible(); }
     QString serviceState() const { return serviceState_; }
     bool serviceBusy() const { return service_.state()!=QProcess::NotRunning; }
@@ -59,6 +59,8 @@ public:
     void setTrayEnabled(bool value);
     void setCloseToTray(bool value);
     Q_INVOKABLE void setContext(bool fresh, bool gamescope);
+    // Plasma is ending the session (logout, return to Gaming Mode): nothing may ask or stay then.
+    Q_INVOKABLE bool sessionEnding() const;
     Q_INVOKABLE bool hideWindow();
     Q_INVOKABLE void showWindow();
     Q_INVOKABLE void inspectService();
@@ -70,6 +72,7 @@ public:
 signals:
     void changed();
     void quitRequested();
+    void quitAsked(); // the tray's Quit: an unsaved draft asks first
 private:
     QString sessionPath_;
     bool capture_=false, installed_=true, desktop_=false, trayAvailable_=false, starting_=false, updateWaiting_=false, relaunch_=false;

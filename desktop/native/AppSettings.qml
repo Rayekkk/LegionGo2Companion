@@ -13,7 +13,10 @@ ColumnLayout {
         Layout.fillWidth:true; title:"Desktop app"; icon:"settings"
         UiField { Layout.fillWidth:true;label:"Show tray icon";kind:"toggle";value:host.trayEnabled;enabled:host.desktopMode;onEdited:function(value){host.trayEnabled=value;} }
         UiField { Layout.fillWidth:true;label:"Close window to tray";kind:"toggle";divided:true;value:host.closeToTray;enabled:host.desktopMode && host.trayEnabled && host.trayAvailable;onEdited:function(value){host.closeToTray=value;} }
-        Label { textFormat:Text.PlainText; Layout.fillWidth:true;wrapMode:Text.WordWrap;color:theme.muted;font.pixelSize:theme.fontSmall;text:host.desktopMode?(host.trayAvailable?"Companion starts in the tray when Desktop Mode starts. The tray menu can show the window or quit the app.":"No system tray is available in this session. Closing the window quits the app."):"Tray integration is available in Desktop Mode." }
+        Label { textFormat:Text.PlainText; Layout.fillWidth:true;wrapMode:Text.WordWrap;color:theme.muted;font.pixelSize:theme.fontSmall;text:!host.desktopMode?"Tray integration is available in Desktop Mode."
+            :!host.trayAvailable?"No system tray is available in this session. Closing the window quits the app."
+            :host.trayEnabled?"Companion starts in the tray when Desktop Mode starts. The tray menu can show the window or quit the app."
+            :"Without the tray icon Companion does not start with Desktop Mode, and closing the window quits the app." }
     }
     UiCard {
         Layout.fillWidth:true; title:"Diagnostics"; icon:"logs"

@@ -25,7 +25,7 @@ AppHost::AppHost(QString path, bool capture, QObject *parent)
     tray_.setIcon(icon);tray_.setToolTip("Legion Go Companion");
     menu_.addAction("Show Companion",this,&AppHost::showWindow);
     menu_.addAction("Hide window",this,[this]{hideWindow();});
-    menu_.addSeparator();menu_.addAction("Quit",this,&AppHost::quitRequested);
+    menu_.addSeparator();menu_.addAction("Quit",this,&AppHost::quitAsked);
     tray_.setContextMenu(&menu_);
     connect(&tray_,&QSystemTrayIcon::activated,this,[this](QSystemTrayIcon::ActivationReason reason){
         if(reason==QSystemTrayIcon::Trigger || reason==QSystemTrayIcon::DoubleClick)showWindow();
@@ -198,6 +198,18 @@ void AppHost::update(bool recheckTray) {
     if(before && !installed_)showWindow();
     if(before!=installed_ || available!=trayAvailable_ || visible!=tray_.isVisible())emit changed();
     if(!relaunch_)checkReplaced(replaced);
+}
+bool AppHost::sessionEnding() const {
+#ifdef Q_OS_LINUX
+    // On Wayland KWin closes the windows itself, and only ksmserver tells that apart from the close button.
+    if(capture_)return false;
+    QProcess ask;
+    ask.start("/usr/bin/busctl",{"--user","--timeout=1","call","org.kde.ksmserver","/KSMServer","org.kde.KSMServerInterface","isShuttingDown"});
+    if(!ask.waitForFinished(1500)) { ask.kill();ask.waitForFinished(200);return false; }
+    return ask.readAllStandardOutput().trimmed()=="b true";
+#else
+    return false;
+#endif
 }
 bool AppHost::hideWindow() {
     if(!window_ || !tray_.isVisible())return false;
