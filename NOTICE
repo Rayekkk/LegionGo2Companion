@@ -45,7 +45,7 @@ License: BSD-3-Clause; see LICENSE.DECKY-ROLLUP
 rollup.config.js uses the Rollup configuration of DeckyKit-RS, which contains parts
 of that preset. The preset package is not installed or bundled.
 
-DeckyKit-RS 0.6.0
+DeckyKit-RS 1.0.0
 Copyright (c) 2026 Rayek
 https://github.com/Rayekkk/DeckyKit-RS
 License: GPL-3.0-or-later

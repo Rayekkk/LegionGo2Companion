@@ -179,7 +179,7 @@ class Plugin:
             try:
                 await asyncio.wait_for(self._send({"lifecycle": step}), 4)  # Decky kills the plugin after 5 s
             except Exception as e:
-                decky.logger.error(f"the backend's {step} step: {e}")
+                decky.logger.error(f"the backend's {step} step: {str(e) or type(e).__name__}")  # a timeout has no text
 
     async def _unload(self):
         self._stopping = True

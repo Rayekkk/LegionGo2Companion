@@ -18,7 +18,7 @@ license = "GPL-3.0-or-later"
 publish = false
 
 [dependencies]
-deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", tag = "v0.6.0", version = "=0.6.0", features = ["update"] }
+deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", tag = "v1.0.0", version = "=1.0.0", features = ["update"] }
 # the RyzenAdj archive; the same crate and backend dk reads updates with
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 # the signature of Lenovo's controller firmware; dk's TLS is built on the same crate
@@ -36,7 +36,7 @@ nix = { version = "0.30", default-features = false, features = ["dir", "fs", "po
 
 [dev-dependencies]
 # dk::fs::fault
-deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", tag = "v0.6.0", version = "=0.6.0", features = ["testing"] }
+deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", tag = "v1.0.0", version = "=1.0.0", features = ["testing"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 tokio = { version = "1", default-features = false, features = ["test-util"] }
 
