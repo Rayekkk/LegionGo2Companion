@@ -158,6 +158,29 @@ TestCase {
         fake.data=Object.assign({},fake.data,{desktop_context:{app_id:"99"}});
         panel.applyPower();compare(fake.calls.length,0);verify(fake.error.length>0);
     }
+    function test_aDraftCanBeDiscardedAfterItsGameClosed() {
+        for(const scope of ["game","ac"]) {
+            init();
+            fake.data=Object.assign({},fake.data,{get_version:{blocked:false,modules:{tdp:{enabled:true,ready:true}}}});
+            panel.tdpScope=scope;panel.loadPower();panel.editPower("spl",18);
+            fake.data=Object.assign({},fake.data,{desktop_context:{app_id:""}});fake.changed("desktop_context");
+            compare([panel.powerDirty,panel.tdpScope],[true,scope],"the draft stays");
+            const limits=allFields("tdp").find(item=>item.name==="Custom limits");
+            verify(panel.fieldEnabled("tdp",limits));
+            compare(limits.choices().map(choice=>choice.enabled).join(),"false,true");
+            limits.set("discard");compare([panel.powerDirty,panel.tdpScope],[false,"global"]);
+            compare(fake.calls.length,0);
+        }
+    }
+    function test_customThatWasOnlyPickedEndsWithTheGame() {
+        fake.data=Object.assign({},fake.data,{desktop_context:{app_id:""}});
+        panel.tdpScope="global";panel.loadPower();const before=panel.powerPreset;
+        panel.customPicked=true;panel.powerPreset="custom";
+        fake.changed("desktop_context");panel.loadPower();compare(panel.powerPreset,"custom","the same game");
+        fake.data=Object.assign({},fake.data,{desktop_context:{app_id:"42"}});
+        fake.changed("desktop_context");panel.loadPower();
+        verify(!panel.customPicked);
+    }
     function test_separateAcProfileUsesExistingBackendSchema() {
         panel.tdpScope="ac";panel.loadPower();panel.acSeparate=true;panel.editPower("spl",17);panel.applyPower();
         compare(fake.calls[0].method,"set_game_ac_profile");compare(fake.calls[0].args[0],"42");

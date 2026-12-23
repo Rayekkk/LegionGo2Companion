@@ -161,6 +161,7 @@ RowLayout {
     }
     function syncScope() {
         if(powerDirty)return;
+        if(app()!==draftGame)customPicked=false; // only picked, for the game before
         if(!app()) { tdpScope="global"; return; }
         if(!gameProfile().exists)return;
         const use=gameUse();
@@ -175,10 +176,13 @@ RowLayout {
         confirmAction("Your changes to these limits haven't been applied.","Discard unsaved changes?","Discard",()=>{
             powerDirty=false;
             // Without a game there is no game profile to wait for, only Global.
-            if(app()===game && (!game || gameProfileFresh()))action();
-            else backend.error="The running game changed. Choose again for this game.";
+            if(app()===game && (!game || gameProfileFresh())) { action(); return; }
+            backend.error="The running game changed. Choose again for this game.";
+            dropDraft();
         });
     }
+    // The game may have changed or closed meanwhile: back to what it uses now.
+    function dropDraft() { powerDirty=false; customPicked=false; syncScope(); loadPower(); }
     // Leaving the page with a draft, with the texts of the Decky panel. False while another question is open.
     function confirmLeave(action) {
         if(dialog.visible)return false;
@@ -259,7 +263,7 @@ RowLayout {
     }
     function applyPower() {
         if (!profileReady()) { backend.error="Wait for a fresh game profile before applying this draft."; return; }
-        if(tdpScope!=="global" && app()!==draftGame) { backend.error="The running game changed. Reload this profile before applying the draft."; return; }
+        if(tdpScope!=="global" && app()!==draftGame) { backend.error="The running game changed. Discard this draft to see its limits."; return; }
         const a=Tdp.absolute(powerPreset==="custom" && !tdpAdvanced()?Tdp.simpleTuning(powerDraft.spl,tdpCaps(),tdpMin()):powerDraft);
         if(tdpScope==="ac") change("set_game_ac_profile",[app(),Math.round(a.spl*1000),Math.round(a.sppt*1000),Math.round(a.fppt*1000),acSeparate,powerPreset,stored()]);
         else change("apply_tdp",[Math.round(a.spl*1000),Math.round(a.sppt*1000),Math.round(a.fppt*1000),powerTarget(),powerPreset,expectedGame(),storedEdit()]);
@@ -375,9 +379,9 @@ RowLayout {
                     available:()=>boostRoom().sppt>0,note:()=>boostNote(powerDraft.spptOff,boostRoom().sppt)}),
                 number("Fast boost",()=>powerDraft.fpptOff,v=>editPower("fppt",v),0,()=>boostRoom().fppt || 1,{kind:"range",join:true,prefix:"+",suffix:" W",visible:()=>powerLoaded && powerPreset==="custom" && tdpAdvanced(),
                     available:()=>boostRoom().fppt>0,note:()=>boostNote(powerDraft.fpptOff,boostRoom().fppt)}),
-                field("","buttons",()=>powerDirty?"Unsaved changes":"",id=>{ if(id==="apply")applyPower(); else { powerDirty=false; customPicked=false; loadPower(); } },
-                    {name:"Custom limits",join:true,visible:()=>powerLoaded && powerPreset==="custom",available:()=>profileReady() && !!s("get_caps").tdp_available && !!s("get_settings").enabled,
-                     choices:()=>[{id:"apply",label:applyLabel(),tone:"primary",enabled:powerDirty},{id:"discard",label:"Discard",enabled:powerDirty}]}),
+                field("","buttons",()=>powerDirty?"Unsaved changes":"",id=>{ if(id==="apply")applyPower(); else dropDraft(); },
+                    {name:"Custom limits",join:true,scope:true,visible:()=>powerLoaded && powerPreset==="custom",available:()=>!!s("get_caps").tdp_available && !!s("get_settings").enabled,
+                     choices:()=>[{id:"apply",label:applyLabel(),tone:"primary",enabled:powerDirty && profileReady()},{id:"discard",label:"Discard",enabled:powerDirty}]}),
                 text("Limits now",()=>Tdp.limitsText(s("get_tdp_info"))),
                 text("Set by",()=>Tdp.sourceText(s("get_tdp_info"))),
                 text("APU power",()=>{
