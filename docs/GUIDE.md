@@ -106,7 +106,8 @@ for slower and shorter bursts. These are APU limits, not the whole console's con
 
 Custom limits are a draft: the section title shows **· unsaved** until you press **Apply**
 (**Apply for &lt;game&gt;** or **Apply for &lt;game&gt; on charger**, depending on what you edit).
-Picking a preset or a change of the game drops an unsaved draft. The limits you applied last in Custom are remembered while a
+Picking a preset drops an unsaved draft. So does a change of the game in Decky; the Desktop app keeps the draft until
+you apply or discard it. The limits you applied last in Custom are remembered while a
 preset runs, separately for Global, each game and its charger settings: choose **Custom** again and the
 sliders start from them, unsaved until you press **Apply**.
 
