@@ -227,7 +227,7 @@ Fan Control on again. If the page says **Another app controls the fan**,
 Set **Vibration strength** for both handles (Off, Low, Medium, High) and a **Vibration mode**
 pattern (for example FPS, Racing, Standard, SPG or RPG). **Touchpad vibration** and
 **Touchpad strength** are separate. **Test vibration** plays a short buzz. A new installation starts from the
-values the controllers already have; if they are asleep, it waits for them. On the Legion Go S
+values the controllers already have. One controller that is awake is enough; the other one follows when it wakes. On the Legion Go S
 (beta) only **Vibration strength** and **Touchpad vibration** are offered; the controller cannot
 report them, so the page shows what Companion set. Companion sends that controller only the settings
 you change here, so the values from Legion Space stay for the others.

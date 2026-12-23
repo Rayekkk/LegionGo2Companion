@@ -642,7 +642,7 @@ fn a_new_installation_takes_the_values_of_the_pads_over() {
             if asleep {
                 for level in [3, 0] {
                     let answer = rig.call("vibe_set_intensity", vec![json!(level)]).await;
-                    assert_eq!(answer["error"], NOT_CONFIRMED);
+                    assert_eq!(answer["error"], NO_ANSWER);
                 }
                 rig.hw.lock().unwrap().fail_reads = false;
                 let answer = rig.call("vibe_set_active_app", vec![json!("1")]).await;
@@ -677,30 +677,96 @@ fn a_new_installation_takes_the_values_of_the_pads_over() {
     });
 }
 
+fn set_mode(rig: &Rig, side: &str, value: &str) {
+    let attr = format!("{side}_handle/rumble_mode");
+    rig.hw.lock().unwrap().attrs.insert(attr, value.into());
+}
+
 /// hid-lenovo-go answers "unknown" for a pad that has not answered yet.
 #[test]
 fn an_unknown_mode_is_no_value_of_a_pad() {
     run(async {
-        for asleep in [&["left"][..], &["left", "right"]] {
+        let rig = Rig::go2();
+        set_mode(&rig, "left", "unknown");
+        set_mode(&rig, "right", "unknown");
+        rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+        assert_eq!(rig.settings_json()["baseline"], json!({"pending": true}));
+        let answer = rig.call("vibe_set_intensity", vec![json!(3)]).await;
+        assert_eq!(answer["error"], NO_ANSWER);
+        set_mode(&rig, "left", "standard");
+        set_mode(&rig, "right", "standard");
+        rig.call("vibe_set_active_app", vec![json!("1")]).await;
+        assert_eq!(rig.writes(), []);
+        let state = rig.call("vibe_get_settings", vec![]).await;
+        assert_eq!(state["settings"], own());
+        rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+    });
+}
+
+/// The other pad is left alone until its own value was read, and gets that back.
+#[test]
+fn one_pad_that_answers_is_enough() {
+    for (awake, asleep) in [("right", "left"), ("left", "right")] {
+        run(async {
             let rig = Rig::go2();
-            let mode = |value: &str| {
-                for side in asleep {
-                    let attr = format!("{side}_handle/rumble_mode");
-                    rig.hw.lock().unwrap().attrs.insert(attr, value.into());
-                }
+            set_mode(&rig, asleep, "unknown");
+            let mode = |side: &str| {
+                rig.hw.lock().unwrap().attrs[&format!("{side}_handle/rumble_mode")].clone()
             };
-            mode("unknown");
+            let sleeper = format!("{asleep}_handle/rumble_mode");
+            let written = || rig.writes().iter().any(|(attr, _)| *attr == sleeper);
+            let check = || {
+                let (op, _stop) = rig.op(Kind::Work);
+                assert!(rig.module.worker().check_profile(&op).unwrap());
+            };
             rig.module.start(rig.op(Kind::Start).0).await.unwrap();
-            assert_eq!(rig.settings_json()["baseline"], json!({"pending": true}));
-            let answer = rig.call("vibe_set_intensity", vec![json!(3)]).await;
-            assert_eq!(answer["error"], NOT_CONFIRMED);
-            mode("standard");
-            rig.call("vibe_set_active_app", vec![json!("1")]).await;
-            assert_eq!(rig.writes(), [], "{asleep:?}");
             let state = rig.call("vibe_get_settings", vec![]).await;
-            assert_eq!(state["settings"], own());
-            rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
-        }
+            assert_eq!(state["settings"], own(), "{awake}");
+            for (rpc, value) in [("vibe_set_intensity", 3), ("vibe_set_rumble_mode", 4)] {
+                let answer = rig.call(rpc, vec![json!(value)]).await;
+                assert_eq!(answer["ok"], true, "{awake}: {answer}");
+            }
+            assert_eq!(rig.hw.lock().unwrap().attrs["rumble_intensity"], "high");
+            assert_eq!(mode(awake), "rpg");
+            rig.call("vibe_reset_to_default", vec![]).await;
+            check();
+            assert!(!written(), "{awake}");
+            assert_eq!(rig.settings_json()["baseline"].get(&sleeper), None);
+
+            // it answers for the first time: its own value is kept, then it follows the other
+            set_mode(&rig, asleep, "racing");
+            check();
+            assert_eq!(rig.settings_json()["baseline"][&sleeper], "racing");
+            assert_eq!([mode(awake), mode(asleep)], ["fps", "fps"]);
+
+            // later a pad that says nothing since a restart of the console holds nothing up either
+            set_mode(&rig, asleep, "unknown");
+            let answer = rig.call("vibe_set_rumble_mode", vec![json!(4)]).await;
+            assert_eq!(answer["ok"], true, "{answer}");
+            assert_eq!([mode(awake), mode(asleep)], ["rpg", "unknown"]);
+            set_mode(&rig, asleep, "fps");
+            check();
+            assert_eq!(mode(asleep), "rpg");
+            rig.module.uninstall(rig.op(Kind::Cleanup).0).await.unwrap();
+            assert_eq!([mode(awake), mode(asleep)], ["standard", "racing"]);
+            assert_eq!(rig.hw.lock().unwrap().attrs["rumble_intensity"], "low");
+        });
+    }
+}
+
+/// An uninstall gives back what was read and writes nothing to the pad that never answered.
+#[test]
+fn a_pad_that_never_answered_is_not_written_by_an_uninstall() {
+    run(async {
+        let rig = Rig::go2();
+        set_mode(&rig, "left", "unknown");
+        rig.module.start(rig.op(Kind::Start).0).await.unwrap();
+        rig.call("vibe_set_rumble_mode", vec![json!(4)]).await;
+        rig.module.uninstall(rig.op(Kind::Cleanup).0).await.unwrap();
+        let writes = rig.writes();
+        assert!(!writes.iter().any(|(attr, _)| attr.starts_with("left")));
+        let attrs = &rig.hw.lock().unwrap().attrs;
+        assert_eq!(attrs["right_handle/rumble_mode"], "standard");
     });
 }
 

@@ -40,6 +40,7 @@ const MAX_NAME_LENGTH: usize = 128;
 const NOT_CONNECTED: &str =
     "Controller not connected. The change is saved and applies when it connects.";
 const NOT_CONFIRMED: &str = "The change wasn't confirmed. Check the current value.";
+const NO_ANSWER: &str = "The controllers don't answer. Press a button on either one to wake it.";
 
 const REAPPLY_WAIT: Duration = Duration::from_secs(12);
 const REAPPLY_STEP: Duration = Duration::from_millis(500);
@@ -67,6 +68,11 @@ const PROFILE_ATTRS: [&str; 5] = [
     "touchpad/vibration_intensity",
     "touchpad/vibration_enabled",
 ];
+
+/// The attributes the driver asks each pad for on its own: one that sleeps holds up only its own.
+const PAD_ATTRS: [&str; 2] = ["left_handle/rumble_mode", "right_handle/rumble_mode"];
+/// What hid-lenovo-go says for a pad that has not answered yet.
+const UNKNOWN: &str = "unknown";
 
 const GO_S_LED_REL: &str = "sys/class/leds/go_s:rgb:joystick_rings";
 const GO_S_DRIVER: &str = "hid-lenovo-go-s";
@@ -113,7 +119,10 @@ impl Profile {
         let def = Self::default();
         Self {
             level: at(&caps.intensity, "rumble_intensity", def.level),
-            mode: at(&caps.mode, "left_handle/rumble_mode", def.mode),
+            mode: match held.contains_key(PAD_ATTRS[0]) {
+                true => at(&caps.mode, PAD_ATTRS[0], def.mode),
+                false => at(&caps.mode, PAD_ATTRS[1], def.mode), // only this pad answered
+            },
             tp_intensity: at(
                 &caps.tp_intensity,
                 "touchpad/vibration_intensity",
@@ -674,6 +683,16 @@ impl Vibration {
     }
 }
 
+/// The pads whose own value is still to be read; nothing was written to them.
+fn unread_pads(baseline: Option<&Value>) -> Vec<&'static str> {
+    let read = baseline.and_then(Value::as_object);
+    let read = read.filter(|read| read.contains_key(SIGNATURE_ATTR));
+    PAD_ATTRS
+        .into_iter()
+        .filter(|attr| read.is_some_and(|read| !read.contains_key(*attr)))
+        .collect()
+}
+
 /// No vibration setting was ever saved here.
 fn nothing_chosen(store: &Store) -> Result<bool, Error> {
     let saved = store.get(SETTINGS_KEY_GAME_PROFILES)?;
@@ -1043,26 +1062,50 @@ impl Worker {
     }
 
     /// Capture the driver's pre-plugin values using `settled_read`.
-    /// Returns `Ok(true)` if baseline is already captured or captured now; `Ok(false)` if any
+    /// Returns `Ok(true)` if baseline is already captured or captured now; `Ok(false)` if an
     /// attribute failed to settle, leaving `{"pending": true}` intact so no write proceeds yet.
+    /// One pad is enough: the value of the other is added when it answers ([`unread_pads`]).
     fn capture_baseline(&self, op: &Op, sys_path: &Path) -> Result<bool, Error> {
         let store = self.valid_store(&op.env)?;
-        if store.get(SETTINGS_KEY_BASELINE)? != Some(json!({"pending": true})) {
+        let own = |attr: &str| {
+            let path = sys_path.join(attr);
+            let value = settled_read(op, || self.hw.read_attr(&path)).ok().flatten();
+            value.filter(|value| value != UNKNOWN)
+        };
+        let saved = store.get(SETTINGS_KEY_BASELINE)?;
+        if saved != Some(json!({"pending": true})) {
+            let unread = unread_pads(saved.as_ref());
+            let Some(mut read) = saved.and_then(|saved| saved.as_object().cloned()) else {
+                return Ok(true);
+            };
+            let known = read.len();
+            if !unread.is_empty() {
+                let _held = op.controller()?;
+                for attr in unread {
+                    if let Some(value) = own(attr) {
+                        read.insert(attr.to_owned(), json!(value));
+                    }
+                }
+            }
+            if read.len() > known {
+                store.set(SETTINGS_KEY_BASELINE, Value::Object(read))?;
+                store.commit()?;
+            }
             return Ok(true);
         }
         let mut values = Map::new();
         {
             let _held = op.controller()?;
             for attr in PROFILE_ATTRS {
-                let path = sys_path.join(attr);
-                let Ok(Some(val)) = settled_read(op, || self.hw.read_attr(&path)) else {
-                    return Ok(false);
-                };
-                if val == "unknown" {
-                    return Ok(false); // what hid-lenovo-go says until the pad has answered once
+                match own(attr) {
+                    Some(value) => drop(values.insert(attr.to_owned(), json!(value))),
+                    None if PAD_ATTRS.contains(&attr) => {}
+                    None => return Ok(false),
                 }
-                values.insert(attr.to_owned(), json!(val));
             }
+        }
+        if !PAD_ATTRS.iter().any(|attr| values.contains_key(*attr)) {
+            return Ok(false);
         }
         // A new installation goes on with what the pads have; a choice that is already saved stays.
         let adopted = match self.waiting(&op.env)? {
@@ -1226,6 +1269,34 @@ impl Worker {
         self.apply_settings_locked(op, values, sys_path, force, new_fields, verify)
     }
 
+    /// The pad that does not answer while the other one does, or whose own value was not read before the write.
+    fn silent_pads(&self, op: &Op, sys_path: &Path) -> Result<Vec<&'static str>, Error> {
+        let baseline = self.valid_store(&op.env)?.get(SETTINGS_KEY_BASELINE)?;
+        let mut silent = unread_pads(baseline.as_ref());
+        let Ok(_held) = op.controller() else {
+            return Ok(silent);
+        };
+        for attr in PAD_ATTRS {
+            let answer = self.hw.read_attr(&sys_path.join(attr));
+            if !silent.contains(&attr) && answer.is_ok_and(|answer| answer == UNKNOWN) {
+                silent.push(attr);
+            }
+        }
+        if silent.len() == PAD_ATTRS.len() {
+            silent = unread_pads(baseline.as_ref()); // none answers: the write tells
+        }
+        Ok(silent)
+    }
+
+    /// The text for a change that did not reach the pads.
+    fn refusal(&self, env: &Env) -> Result<&'static str, Error> {
+        let baseline = self.valid_store(env)?.get(SETTINGS_KEY_BASELINE)?;
+        Ok(match baseline == Some(json!({"pending": true})) {
+            true => NO_ANSWER,
+            false => NOT_CONFIRMED,
+        })
+    }
+
     fn apply_settings_locked(
         &self,
         op: &Op,
@@ -1259,8 +1330,12 @@ impl Worker {
             false => values,
         };
         let caps = self.capabilities(&p);
+        let silent = self.silent_pads(op, &p)?;
         let mut all_ok = true;
         for (attr, val) in profile_targets(&caps, values) {
+            if silent.contains(&attr) {
+                continue; // it gets the profile when it answers
+            }
             if verify && op.stopped() {
                 all_ok = false;
                 break;
@@ -1305,23 +1380,30 @@ impl Worker {
             ("touchpad/vibration_intensity", &caps.tp_intensity),
             ("touchpad/vibration_enabled", &bool_vals),
         ];
+        // never read, so never written
+        let unread = unread_pads(baseline.as_ref());
+        let allowed = allowed
+            .into_iter()
+            .filter(|(attr, _)| !unread.contains(attr));
         let valid_baseline = baseline.as_ref().and_then(Value::as_object).filter(|obj| {
-            obj.len() == PROFILE_ATTRS.len()
-                && allowed.iter().all(|(attr, vals)| {
-                    obj.get(*attr)
+            obj.len() + unread.len() == PROFILE_ATTRS.len()
+                && allowed.clone().all(|(attr, vals)| {
+                    obj.get(attr)
                         .and_then(Value::as_str)
                         .is_some_and(|v| vals.iter().any(|a| a == v))
                 })
         });
-        let targets: Vec<(&str, String)> = match valid_baseline {
+        let mut targets: Vec<(&str, String)> = match valid_baseline {
             Some(obj) => PROFILE_ATTRS
                 .iter()
+                .filter(|attr| !unread.contains(attr))
                 .map(|a| (*a, obj[*a].as_str().unwrap().to_owned()))
                 .collect(),
             None => profile_targets(&caps, &Profile::default())
                 .into_iter()
                 .collect(),
         };
+        targets.retain(|(attr, _)| !unread.contains(attr));
         let mut all_ok = true;
         for (attr, val) in targets {
             if !self.write_attr(op, &p, attr, &val, false, true) {
@@ -1389,7 +1471,7 @@ impl Worker {
         if applied {
             Ok(ok(Some(payload)))
         } else {
-            Ok(fail(NOT_CONFIRMED, Some(payload)))
+            Ok(fail(self.refusal(&op.env)?, Some(payload)))
         }
     }
 
@@ -1415,7 +1497,7 @@ impl Worker {
             ));
         }
         if asleep {
-            return Ok(fail(NOT_CONFIRMED, Some(payload)));
+            return Ok(fail(NO_ANSWER, Some(payload)));
         }
         let profile_id = cur_profile.to_owned();
         let prev_values = Profile::coerce(payload.get("settings"));
@@ -1462,7 +1544,7 @@ impl Worker {
                 .unwrap()
                 .insert("settings".into(), reverted.to_json());
         }
-        Ok(fail(NOT_CONFIRMED, Some(payload)))
+        Ok(fail(self.refusal(&op.env)?, Some(payload)))
     }
 
     fn reset_to_default(
@@ -1516,7 +1598,7 @@ impl Worker {
                 if offline {
                     NOT_CONNECTED
                 } else {
-                    NOT_CONFIRMED
+                    self.refusal(&op.env)?
                 },
                 Some(payload),
             ))
@@ -1592,7 +1674,7 @@ impl Worker {
         } else if self.get_device_path(&op.env.root).is_none() {
             Ok(fail(NOT_CONNECTED, Some(state)))
         } else {
-            Ok(fail(NOT_CONFIRMED, Some(state)))
+            Ok(fail(self.refusal(&op.env)?, Some(state)))
         }
     }
 
@@ -1651,7 +1733,7 @@ async fn run_reapply(op: &Op, worker: &Worker) -> Result<Value, Error> {
                 return Ok(ok(Some(state)));
             }
             ev.warning().log();
-            return Ok(fail(NOT_CONFIRMED, Some(state)));
+            return Ok(fail(worker.refusal(&op.env)?, Some(state)));
         }
         op.sleep(REAPPLY_STEP).await?;
     }
