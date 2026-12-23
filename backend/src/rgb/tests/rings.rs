@@ -216,6 +216,38 @@ fn a_write_is_confirmed_by_a_whole_write_and_a_readback_within_a_quarter_second(
     assert_eq!(write("60"), (false, Duration::ZERO));
 }
 
+#[test]
+fn only_a_write_that_timed_out_is_settled_by_what_the_rings_report() {
+    for (errno, dropped, read_error, kept) in [
+        (110, false, None, true),
+        (110, true, None, false),
+        (110, false, Some(EIO), false),
+        (EIO, false, None, false),
+    ] {
+        let rig = Rig::go2();
+        {
+            let mut hw = rig.hw.lock().unwrap();
+            hw.write_errors.insert("speed".into(), errno);
+            hw.ignore_write_attr = dropped.then(|| "speed".into());
+            hw.read_errors
+                .extend(read_error.map(|error| ("speed".into(), error)));
+        }
+        let op = rig.op(Kind::Work).0;
+        let worker = rig.module.worker();
+        let confirmed = worker.write_attr(&op, &rig.led_real, "speed", "10", true);
+        let case = format!("errno {errno}, dropped {dropped}, read {read_error:?}");
+        assert_eq!(confirmed, kept, "{case}");
+        assert_eq!(rig.written(), ["speed"], "never written twice");
+        let logged: Vec<Value> = rig.env.diag.records();
+        let failed = logged
+            .iter()
+            .find(|r| r["event"] == json!("attribute_write"));
+        let expected = if kept { Value::Null } else { json!(errno) };
+        let actual = failed.map_or(Value::Null, |r| r["error"]["errno"].clone());
+        assert_eq!(actual, expected, "{case}");
+    }
+}
+
 /// hid-lenovo-go refuses to show a profile out of range, which the one before the write may still be.
 #[test]
 fn a_profile_is_waited_for_while_the_driver_refuses_to_show_it() {

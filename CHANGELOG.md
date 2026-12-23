@@ -117,6 +117,7 @@ All notable changes to Legion Go 2 Companion, newest first.
 - A controller with an unknown lighting profile no longer keeps lighting control off.
 - Stick lights that were dark when lighting control was turned on light up when you pick a color or an effect, or turn
   them on.
+- A change is no longer undone with "The hardware did not confirm the complete change" when the controller had accepted it.
 
 **Vibration**
 - The settings are no longer sent to a sleeping controller every few seconds.

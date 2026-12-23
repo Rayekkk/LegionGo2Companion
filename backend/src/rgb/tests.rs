@@ -65,6 +65,8 @@ struct FakeState {
     ignore_write_attr: Option<String>,
     /// The error of every read of these.
     read_errors: HashMap<String, i32>,
+    /// The error of every write of these, whether the value was taken or not.
+    write_errors: HashMap<String, i32>,
     /// The driver takes all but the last byte.
     short_write: bool,
     dsdt: Option<Vec<u8>>,
@@ -99,6 +101,7 @@ impl Default for FakeState {
             stale_reads_left: HashMap::new(),
             ignore_write_attr: None,
             read_errors: HashMap::new(),
+            write_errors: HashMap::new(),
             short_write: false,
             dsdt: Some(make_dsdt(POWER_LED_GO2)),
             dev_mem_ok: true,
@@ -172,23 +175,26 @@ impl RgbHw for FakeHw {
             .unwrap_or_default()
             .to_owned();
         let text = String::from_utf8_lossy(payload).trim().to_owned();
-        let payload = {
+        let (payload, error) = {
             let mut st = self.state.lock().unwrap();
             if breaks(&mut st) {
                 drop(st);
                 panic!("a bug");
             }
             st.writes.push((attr.clone(), text.clone()));
+            let error = st.write_errors.get(&attr).copied();
+            let error = error.map(|errno| Error::os(Some(errno), "Write failed"));
             if st.ignore_write_attr.as_deref() == Some(attr.as_str()) {
-                return Ok(payload.len());
+                return error.map_or(Ok(payload.len()), Err);
             }
             if attr == "profile" && matches!(text.as_str(), "1" | "2" | "3") {
                 st.out_of_range_profile = false;
             }
-            &payload[..payload.len() - usize::from(st.short_write)]
+            let taken = payload.len() - usize::from(st.short_write);
+            (&payload[..taken], error)
         };
         std::fs::write(path, payload)?;
-        Ok(payload.len())
+        error.map_or(Ok(payload.len()), Err)
     }
 
     fn is_writable(&self, path: &Path) -> bool {

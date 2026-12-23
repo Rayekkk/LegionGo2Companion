@@ -52,6 +52,7 @@ const REAPPLY_WAIT: Duration = Duration::from_secs(12);
 const REAPPLY_STEP: Duration = Duration::from_millis(500);
 const POWER_CAPABILITY_RETRY: Duration = Duration::from_secs(5);
 const EINVAL: i32 = 22;
+const ETIMEDOUT: i32 = 110;
 /// The name of the error for a driver with another layout: its text is the reason.
 const ABI: &str = "AbiError";
 
@@ -1007,8 +1008,8 @@ impl Worker {
             }
         }
         let payload = format!("{}\n", value.trim());
-        match self.hw.write_raw(&target, payload.as_bytes()) {
-            Ok(written) if written == payload.len() => {}
+        let timeout = match self.hw.write_raw(&target, payload.as_bytes()) {
+            Ok(written) if written == payload.len() => None,
             Ok(written) => {
                 op.event("attribute_write")
                     .warning()
@@ -1019,6 +1020,8 @@ impl Worker {
                     .log();
                 return false;
             }
+            // hid-lenovo-go can report a timeout for a value the pad took, so the reads decide.
+            Err(err) if err.errno() == Some(ETIMEDOUT) => Some(err),
             Err(err) => {
                 op.event("attribute_write")
                     .warning()
@@ -1029,9 +1032,9 @@ impl Worker {
                     .log();
                 return false;
             }
-        }
+        };
         // MCU-backed sysfs reads can briefly report the preceding configuration.
-        // Wait only for readback of this successful write; never replay it.
+        // Wait only for readback of this write; never replay it.
         let deadline = op.env.clock.now() + Duration::from_millis(250);
         for _ in 0..14 {
             let actual = match self.hw.read_attr(&target) {
@@ -1040,7 +1043,7 @@ impl Worker {
                 Err(err) => {
                     op.event("attribute_write")
                         .warning()
-                        .error(&err)
+                        .error(timeout.as_ref().unwrap_or(&err))
                         .with(Key::Attribute, attr)
                         .with(Key::Outcome, "failed")
                         .repeat()
@@ -1056,12 +1059,17 @@ impl Worker {
             }
             op.env.clock.wait(Duration::from_millis(20));
         }
-        op.event("attribute_write")
+        let event = op
+            .event("attribute_write")
             .warning()
             .with(Key::Attribute, attr)
-            .with(Key::Reason, "readback_unconfirmed")
-            .repeat()
-            .log();
+            .with(Key::Reason, "readback_unconfirmed");
+        match &timeout {
+            Some(err) => event.error(err),
+            None => event,
+        }
+        .repeat()
+        .log();
         false
     }
 
