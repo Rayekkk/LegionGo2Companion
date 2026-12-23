@@ -279,6 +279,8 @@ struct Inner {
     sleep_due: Instant,
     gyro_retry: Duration,
     gyro_due: Instant,
+    /// The last check failed. `error` does not tell: a pad that sleeps is no error, and its setting still waits.
+    failed: bool,
     /// How often the pads may have come back with their own values, and how many of those the gyro source was
     /// confirmed after.
     reconnects: u64,
@@ -305,6 +307,7 @@ impl Inner {
             sleep_due: now,
             gyro_retry: RECOVERY_RETRY,
             gyro_due: now + CHECK_INTERVAL,
+            failed: false,
             reconnects: 0,
             reconnects_seen: 0,
             silent: [false; 2],
@@ -956,6 +959,7 @@ impl Worker {
     fn note(&self, env: &Env, checked: Result<(), Error>) {
         let conflict = {
             let mut g = self.lock();
+            g.failed = checked.is_err();
             // what is still to be given back has said so itself
             if !matches!(&checked, Err(error) if error.name() == RESTORE_PENDING) {
                 g.error = checked.as_ref().err().map(shown).unwrap_or_default();
@@ -1531,7 +1535,7 @@ async fn watch(op: Op, worker: Worker, wake: Arc<Notify>) -> Result<(), Error> {
         let mut g = worker.lock();
         g.sleep_due = now;
         g.gyro_due = now
-            + match !g.error.is_empty() && !g.conflict {
+            + match g.failed && !g.conflict {
                 true => g.gyro_retry,
                 false => CHECK_INTERVAL,
             };
@@ -1695,6 +1699,7 @@ impl Module for Controller {
                 g.generation = None;
                 g.service_watch.clear();
                 g.error.clear();
+                g.failed = false;
                 g.status_cache = None;
             }
             if state.ownership.is_some() {

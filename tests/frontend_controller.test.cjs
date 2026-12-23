@@ -119,6 +119,7 @@ run(async () => {
     [{}, /Waiting for a controller Your choice is saved/, 'Gyro: Left controller · finishes when a controller wakes', false],
     [{ error: 'No answer.' }, /A controller change didn't finish/, 'An interrupted gyro change needs recovery', true],
     [{ conflict: true, reason: 'Changed.' }, /Another app changed the controller settings Changed\./, 'Controller control is in use elsewhere', true],
+    [{ available: false, reason: 'No answer.', gyro_source: 'system' }, /Waiting for a controller Your choice is saved/, 'Gyro: System default · finishes when a controller wakes', false],
     [{ available: false, reason: 'No InputPlumber.' }, /Gyro not available No InputPlumber\./, 'No InputPlumber.', false],
   ]) {
     const waiting = harness(); waiting.render();

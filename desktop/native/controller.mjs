@@ -5,8 +5,9 @@
 export const SOURCE_LABELS = { system: "System default", combined: "Both controllers", left: "Left controller", right: "Right controller" };
 export const sourceLabel = source => source ? SOURCE_LABELS[source] || "Unknown" : "Not confirmed";
 
-/** A change that waits for a sleeping controller: it goes on by itself, so nothing asks to undo it. */
-export const gyroFinishing = status => !!status?.recovery_pending && status.available !== false && !status.conflict && !status.error;
+/** A change that waits for a sleeping controller: it goes on by itself, so nothing asks to undo it.
+ *  With both asleep the gyro reads as unavailable; System default still finishes. */
+export const gyroFinishing = status => !!status?.recovery_pending && (status.available !== false || status.gyro_source === "system") && !status.conflict && !status.error;
 export const FINISHING_TITLE = "Waiting for a controller";
 export const FINISHING_TEXT = "Your choice is saved. The rest finishes when the sleeping controller wakes.";
 /** The way out of what does not finish by itself. */

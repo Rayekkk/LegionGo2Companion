@@ -70,8 +70,8 @@ const sourceOptions: DropdownOption[] = Object.entries(sourceLabels).map(([data,
 
 export const controllerSummary = (status?: ControllerStatus) => {
   if (!status) return "Gyro source and controller diagnostics";
-  if (!status.available) return status.reason || "Controller unavailable";
   if (gyroFinishing(status)) return `Gyro: ${sourceLabel(status.gyro_source)} · finishes when a controller wakes`;
+  if (!status.available) return status.reason || "Controller unavailable";
   if (status.recovery_pending && status.error && !status.conflict) return "An interrupted gyro change needs recovery";
   if (status.conflict) return "Controller control is in use elsewhere";
   if (status.error) return "Controller setting needs attention";

@@ -262,6 +262,23 @@ mod a_pad_that_does_not_answer {
     }
 
     #[test]
+    fn is_given_back_soon_after_a_start_when_the_pad_wakes() {
+        run(async {
+            let rig = Rig::new();
+            let before = rig.hw();
+            rig.start().await;
+            rig.choose("right").await.unwrap();
+            rig.state().hw.pads[1].asleep = true;
+            rig.choose("system").await.unwrap();
+            let rig = rig.restart().await;
+            rig.state().hw.pads[1].asleep = false;
+            tokio::time::sleep(Duration::from_secs(11)).await;
+            assert_eq!(rig.hw(), before);
+            rig.unload().await;
+        });
+    }
+
+    #[test]
     fn keeps_the_module_pending_when_it_is_turned_off() {
         run(async {
             let rig = Rig::new();
