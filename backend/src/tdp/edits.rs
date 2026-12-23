@@ -84,7 +84,8 @@ impl Control {
         let game = self.game(&op.env);
         let ac = self.ac_online(op)?;
         let limits = self.shown();
-        let running = limits.running(&state, profile_of(&profiles, &game), ac);
+        let mut running = limits.running(&state, profile_of(&profiles, &game), ac);
+        running["held"] = json!(self.held());
         for prefix in ["", "active_", "custom_"] {
             if let Some(values) = limits.values(&state, prefix) {
                 put(&mut state, prefix, values);

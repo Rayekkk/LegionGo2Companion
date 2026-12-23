@@ -1007,7 +1007,8 @@ fn a_go_s_keeps_53_w_and_never_runs_ryzenadj() {
         assert_eq!(bench.firmware(), [40, 43, 53], "after a restart");
         let state = bench.call("get_settings", json!([])).await;
         assert_eq!(state["fppt"], 53_000);
-        let running = json!({"spl": 40, "sppt": 43, "fppt": 53, "preset": "max", "battery": false, "game": false});
+        let running = json!({"spl": 40, "sppt": 43, "fppt": 53, "preset": "max", "battery": false, "game": false,
+            "held": true});
         assert_eq!(state["running"], running);
         assert_eq!(
             bench.refusal("set_extras_unlocked", json!([true])).await,

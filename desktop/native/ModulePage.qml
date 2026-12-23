@@ -271,7 +271,7 @@ RowLayout {
     // is not the running game's, so then the values tell whether Global runs.
     function tdpSummary() {
         const settings=s("get_settings"),now=Tdp.activeLimits(settings,presetTable());
-        if(settings.enabled===false)return Tdp.powerSummary(false);
+        if(settings.enabled===false)return Tdp.powerSummary(false,settings.running?.game===true?"game":"Global");
         if(settings.enabled!==true || !now)return "";
         const profile=stored()?null:gameProfile(),own=profile?!!profile.exists && profile.active!==false:!now.global;
         const info=s("get_tdp_info");
@@ -354,7 +354,7 @@ RowLayout {
         const gyro=()=>s("controller_get_status");
         const battery=()=>s("battery_get_status");
         return {
-            tdp:[{title:"Power",column:0,fields:[
+            tdp:[{title:"Power",column:0,note:Tdp.TAKEOVER_NOTE,fields:[
                 notice("",tdpNoticeText),
                 notice("Could not load profile",profileReadError),
                 field("Retry profile","button",()=>"Retry profile",()=>backend.issue("get_game_profile",[app()]),{visible:()=>profileReadError().length>0,scope:true}),

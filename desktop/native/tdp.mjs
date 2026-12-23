@@ -100,7 +100,7 @@ export function runningNow(settings) {
 /** What runs now according to get_settings, in watts with its preset label; null while unknown. */
 export function activeLimits(settings, table = PRESETS) {
   const run = runningNow(settings);
-  if (run) return { spl: run.spl, sppt: run.sppt, fppt: run.fppt, global: run.game !== true, label: PRESET_LABELS[run.preset] };
+  if (run) return { spl: run.spl, sppt: run.sppt, fppt: run.fppt, held: run.held, global: run.game !== true, label: PRESET_LABELS[run.preset] };
   const spl = settings?.active_spl ?? settings?.spl, sppt = settings?.active_sppt ?? settings?.sppt;
   const fppt = settings?.active_fppt ?? settings?.fppt;
   if (spl == null || sppt == null || fppt == null) return null;
@@ -134,13 +134,18 @@ export const presetNote = (key, table) => key === "custom" || !table[key] ? "Set
   : `${PRESET_LABELS[key]} · ${table[key].spl} W (boost ${table[key].sppt}/${table[key].fppt} W)`;
 
 // ── Power texts ───────────────────────────────────────────────────────────────
-/** The note under "Enable TDP control": who sets the limits, the limits now, the draw and the warning
- *  for limits above Lenovo's while 50 W is not allowed. `now` is {spl, sppt, fppt} in watts. */
+/** The note under "Enable TDP control": who sets the limits ("Global" or the game whose profile is in use), the limits
+ *  now, the draw and the warning for limits above Lenovo's while 50 W is not allowed or for ones the plugin gave up
+ *  keeping (`held` false). `now` is {spl, sppt, fppt, held} in watts. */
 export function powerSummary(enabled, owner, label, now, draw, unlocked, std) {
-  if (!enabled) return "Off · the console uses Lenovo's power limits.";
+  if (!enabled) return `Off · the console uses Lenovo's power limits.${owner && owner !== "Global" ? " Game settings are paused." : ""}`;
   return `${owner}: ${label} · ${now.spl} W${draw == null ? "" : ` · drawing ${Number(draw).toFixed(1)} W`}${
-    !unlocked && exceedsCaps(now.spl, now.sppt, now.fppt, std) ? " · above Lenovo's limit" : ""}`;
+    !unlocked && exceedsCaps(now.spl, now.sppt, now.fppt, std) ? " · above Lenovo's limit" : ""}${
+    now.held === false ? " · not held by the firmware" : ""}`;
 }
+
+/** Said on the page: both power controls are on screen, and Steam's has no lasting effect. */
+export const TAKEOVER_NOTE = "While on, Companion's limits replace Steam's TDP slider and the console's power mode.";
 
 /** The note under "Settings for <game>"; use is "global", "game" or "charger". */
 export const scopeNote = (use, name) => use === "global" ? `${name} uses Global settings, shared by all games.`
@@ -172,7 +177,7 @@ export const extrasShown = state => state.extrasAvailable || state.helperRetryAv
 export const helperRetryShown = (state, unlocked) => state.helperRetryAvailable && (!state.tdpAvailable || (!state.extrasAvailable && unlocked));
 
 export const extrasNote = (unlocked, state, std) => unlocked
-  ? `Boosts go up to ${FALLBACK_MAX.fppt} W; sustained power stays at ${std.spl} W, the firmware's limit. Turning off lowers boosts above ${std.sppt}/${std.fppt} W.`
+  ? `In Custom, boosts can go up to ${FALLBACK_MAX.fppt} W; sustained power stays at ${std.spl} W. Turning this off lowers saved boosts above ${std.sppt}/${std.fppt} W for good, also in game profiles.`
   : state.extrasAvailable ? "Beyond Lenovo's limits. Hotter, louder, shorter battery." : "Downloads a verified helper from GitHub first.";
 
 export const extrasConfirm = state => ({ title: `Allow up to ${FALLBACK_MAX.fppt} W?`, ok: `Allow ${FALLBACK_MAX.fppt} W`,

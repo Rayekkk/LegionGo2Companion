@@ -129,6 +129,8 @@ struct Drift {
     failures: u32,
     retry_at: Duration,
     profile_lost: bool,
+    /// The tries ended or wait a minute each, and the limits are not ours: the panels say so.
+    gave_up: bool,
     live: Option<(f64, f64)>,
     /// The last try without a readable table.
     tried_at: Option<Duration>,
@@ -235,6 +237,11 @@ impl Control {
             writes,
             io,
         }
+    }
+
+    /// Whether the limits shown are kept on the hardware.
+    pub(crate) fn held(&self) -> bool {
+        !self.inner().drift.gave_up
     }
 
     /// For a moment only: no hardware, program or other lock while it is held.
@@ -1034,12 +1041,14 @@ impl Control {
                 // attributes nobody checked cannot end a disagreement that is known
                 if source != "wmi" || overridden == Some(false) || drift.live.is_none() {
                     (drift.attempts, drift.profile_lost, drift.live) = (0, false, None);
+                    drift.gave_up = false;
                 }
                 return Ok(());
             }
             (drift.profile_lost, drift.live) = (lost, live);
             if drift.attempts >= DRIFT_ATTEMPTS {
                 drift.settled = Some(now);
+                drift.gave_up = lost || live.is_some(); // else it is as near as the hardware goes
                 return Ok(());
             }
         }
@@ -1105,6 +1114,10 @@ impl Control {
             let drift = &mut self.inner().drift;
             drift.attempts += 1;
             (drift.failures, drift.retry_at) = (0, Duration::ZERO);
+            drift.gave_up = false;
+        } else {
+            let drift = &mut self.inner().drift;
+            drift.gave_up = drift.failures >= GENTLE_AFTER;
         }
         if !applied.success {
             let event = op

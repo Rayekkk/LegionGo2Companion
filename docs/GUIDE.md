@@ -82,6 +82,8 @@ now (Global or the game, the preset, the power limit and the live APU power).
 | Performance | 20 W | 32 W | 35 W |
 | Maximum | 35 W | 37 W | 45 W |
 
+- While TDP control is on, Companion's limits replace Steam's TDP slider and the console's power mode: a change
+  made there lasts a few seconds.
 - A preset applies and saves as soon as you press it.
 - **Custom** opens sliders for your own limits; press **Apply** to use them.
 - **Settings for &lt;game&gt;** (while a game runs) chooses **Global**, **This game**, or
@@ -103,7 +105,7 @@ for slower and shorter bursts. These are APU limits, not the whole console's con
 
 Custom limits are a draft: the section title shows **· unsaved** until you press **Apply**
 (**Apply for &lt;game&gt;** or **Apply for &lt;game&gt; on charger**, depending on what you edit).
-Picking a preset drops an unsaved draft. The limits you applied last in Custom are remembered while a
+Picking a preset or a change of the game drops an unsaved draft. The limits you applied last in Custom are remembered while a
 preset runs, separately for Global, each game and its charger settings: choose **Custom** again and the
 sliders start from them, unsaved until you press **Apply**.
 
@@ -127,7 +129,12 @@ once for the settings chosen above.
 Performance use the lower limits the firmware sets on battery, and their usual values on the
 charger; Maximum and Custom are unchanged. Off, the presets use the charger values on battery too.
 
-Turning **Allow up to 50 W** off lowers saved boosts above the standard limits. If the helper is
+**Allow up to 50 W** raises only the range of **Custom**: raise the boost sliders there and press **Apply**.
+Turning it off lowers every saved boost above the standard limits for good, in Global and in all game
+profiles.
+
+While TDP control is off, a game's own CPU settings are paused too and the game uses the global ones. If
+the console refuses the limits several times, the line under the switch says **not held by the firmware**. If the helper is
 unavailable, the normal range and your profiles stay available; use **Retry helper download**
 when offered. If status or a profile could not load, use **Try again** or **Retry profile**.
 

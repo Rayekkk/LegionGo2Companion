@@ -9,7 +9,7 @@ import { confirmAction, detailsRows, infoRow } from "@rayek/deckykit/frontend/ui
 import {
   absolute, BATTERY_PRESETS_LABEL, BATTERY_PRESETS_NOTE, extrasConfirm, extrasNote, extrasShown, FALLBACK_MAX,
   fromAbsolute, helperRetryShown, limitsText, normalise, offsetMax, ownTuning, powerSummary, PRESET_LABELS, PRESET_ORDER,
-  presetNote, resolvedPreset, scopeNote, simpleTuning, sourceNote, shownPresets, sourceText, tdpNotice,
+  presetNote, resolvedPreset, scopeNote, simpleTuning, sourceNote, shownPresets, sourceText, TAKEOVER_NOTE, tdpNotice,
   boostRoomNote, withFppt, withSpl, withSppt, type PresetKey, type Tuning,
 } from "../desktop/native/tdp.mjs";
 import {
@@ -258,6 +258,7 @@ export const powerSection = (s: TdpState) => {
           </ButtonItem>
         </PanelSectionRow>
       ))}
+      {enabled && infoRow("Steam's own power settings", TAKEOVER_NOTE)}
     </PanelSection>
   );
 };

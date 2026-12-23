@@ -372,7 +372,11 @@ run(async () => {
     assert.equal(enableDescription(h), 'Game 222: Custom · 24 W · drawing 9.4 W', 'on charger the charger values run');
     h.unmount();
     const off = mount({ responses: { get_settings: { enabled: false, spl: 15000, sppt: 18000, fppt: 23000 } } }); await ready(off);
-    assert.equal(enableDescription(off), "Off · the console uses Lenovo's power limits."); off.unmount();
+    assert.equal(enableDescription(off), "Off · the console uses Lenovo's power limits.");
+    assert.equal(field(off.render(), "Steam's own power settings"), undefined); off.unmount();
+    const paused = mount({ game: 111, responses: { get_settings: { enabled: false, spl: 15000, sppt: 18000, fppt: 23000,
+      running: { spl: 15, sppt: 18, fppt: 23, preset: 'custom', battery: false, game: true } } } }); await ready(paused);
+    assert.match(enableDescription(paused), /Game settings are paused\.$/); paused.unmount();
   });
   await test('late profile metadata cannot revive an earlier visit to the same app or an unmounted page', async () => {
     const h = mount({ game: 111 }); h.defer('get_game_profile'); await ready(h);
@@ -585,6 +589,13 @@ run(async () => {
     assert.ok(field(view, 'Sustained power · 20 W'), 'Discard brings the saved limits back');
     assert.equal(customSection(view).props.title, 'Custom limits'); charger.unmount();
   });
+  await test('a game change says that it dropped an unsaved draft', async () => {
+    const h = mount({ game: 111 }); await ready(h);
+    const dropped = () => h.toasts.filter(t => t.body === 'Unsaved limits dropped: the game changed.').length;
+    await h.game(222); assert.equal(dropped(), 0, 'nothing was unsaved');
+    const slider = find(h.render(), n => /^Sustained power · /.test(n.props?.label)); slider.props.onChange(14);
+    await h.game(111); assert.equal(dropped(), 1); h.unmount();
+  });
   await test('Discard after 50 W was turned off brings back the lowered limits', async () => {
     const h = mount({ game: 222, responses: { ...withAdvanced({ spl: 15000, sppt: 18000, fppt: 23000, active_preset: 'custom', enabled: true }), get_extras_unlocked: true, get_game_profile: () =>
       separateProfile([30, 48, 50], 'custom', [20, 26, 33], 'custom') } }); await ready(h);
@@ -784,15 +795,20 @@ run(async () => {
     assert.equal(T.powerSummary(true, 'Game 1', 'Custom', high, 18.25, false, caps.std), "Game 1: Custom · 40 W · drawing 18.3 W · above Lenovo's limit");
     assert.equal(T.powerSummary(true, 'Global', 'Custom', high, null, true, caps.std), 'Global: Custom · 40 W');
     assert.equal(T.powerSummary(false, 'Global', 'Custom', high, null, false, caps.std), "Off · the console uses Lenovo's power limits.");
+    assert.equal(T.powerSummary(false, 'Game 1', 'Custom', high, null, false, caps.std), "Off · the console uses Lenovo's power limits. Game settings are paused.");
+    assert.equal(T.powerSummary(true, 'Global', 'Custom', { ...high, held: false }, null, true, caps.std), 'Global: Custom · 40 W · not held by the firmware');
+    const extras = T.extrasNote(true, T.capsState(caps), caps.std);
+    assert.match(extras, /^In Custom, boosts can go up to 50 W/); assert.match(extras, /above 37\/45 W for good, also in game profiles\.$/);
     // A game's limits are named by their values; the saved name belongs to Global.
     assert.deepEqual(T.activeLimits({ spl: 16000, sppt: 25000, fppt: 30000, active_preset: 'balanced' }),
       { spl: 16, sppt: 25, fppt: 30, global: true, label: 'Balanced' });
+    assert.equal(T.activeLimits({ running: { spl: 12, sppt: 12, fppt: 20, preset: 'silent', battery: true, game: false, held: false } }).held, false);
     assert.equal(T.activeLimits({ spl: 15000, sppt: 20000, fppt: 25000, active_spl: 35000, active_sppt: 37000, active_fppt: 45000, active_preset: 'custom' }).label, 'Maximum');
     assert.equal(T.activeLimits({}), null);
     // The backend's `running` is taken as it is; an incomplete one falls back to the saved and active_* values.
     const run = { spl: 12, sppt: 12, fppt: 20, preset: 'silent', battery: true, game: false };
     assert.deepEqual(T.activeLimits({ spl: 16000, sppt: 25000, fppt: 30000, active_preset: 'balanced', running: run }),
-      { spl: 12, sppt: 12, fppt: 20, global: true, label: 'Silent' });
+      { spl: 12, sppt: 12, fppt: 20, held: undefined, global: true, label: 'Silent' });
     assert.equal(T.activeLimits({ spl: 1000, sppt: 2000, fppt: 3000, running: { ...run, game: true, preset: 'custom' } }).global, false);
     assert.equal(T.activeLimits({ spl: 16000, sppt: 25000, fppt: 30000, active_preset: 'balanced', running: { ...run, preset: 'x' } }).label, 'Balanced');
     assert.equal(T.runningNow({ running: { ...run, sppt: null } }), null);

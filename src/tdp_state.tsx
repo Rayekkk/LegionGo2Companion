@@ -405,6 +405,7 @@ export const useTdpState = (tabShown: boolean) => {
         const restored = resolvedPreset(global.spl, global.sppt, global.fppt, global.preset, presets);
         setBatteryPreset(restored);
         setAcPreset(restored);
+        if (dirtyRef.current) notify("TDP", "Unsaved limits dropped: the game changed.");
         clearDraft();
         operationRef.current += 1;
         operationBusyRef.current = false;

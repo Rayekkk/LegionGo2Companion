@@ -169,6 +169,10 @@ TestCase {
         compare(field("Enable TDP control").note(),"App 20: Balanced · 16 W · drawing 18.3 W","The game is named and its preset follows its values");
         fake.data=Object.assign({},fake.data,{get_settings:{enabled:false}});
         compare(field("Enable TDP control").note(),"Off · the console uses Lenovo's power limits.");
+        fake.data=Object.assign({},fake.data,{get_settings:{enabled:false,running:{spl:16,sppt:25,fppt:30,preset:"balanced",game:true}}});
+        compare(field("Enable TDP control").note(),"Off · the console uses Lenovo's power limits. Game settings are paused.");
+        fake.data=Object.assign({},fake.data,{get_settings:{enabled:true,running:{spl:16,sppt:25,fppt:30,preset:"balanced",game:false,held:false}}});
+        verify(field("Enable TDP control").note().endsWith(" · not held by the firmware"));
         fake.gameProfileApp="";
     }
     function test_helperNoticesAndRetryFollowTheMissingHelper() {

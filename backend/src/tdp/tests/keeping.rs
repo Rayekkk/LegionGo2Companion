@@ -784,6 +784,7 @@ fn a_mode_someone_keeps_taking_is_taken_back_three_times() {
         // "custom" for over a minute: the next loss gets all three, also when some passes see "custom" in between
         bench.machine.put(&format!("{PROFILE}/profile"), "custom");
         bench.pass_after(61).await;
+        assert!(held(&bench).await);
         assert_eq!(tries(2).await, 3);
         bench.unload().await;
     });
@@ -1362,6 +1363,11 @@ fn a_write_that_works_ends_the_wait_after_the_failed_ones() {
     }
 }
 
+/// Whether the panels may say that the limits run.
+async fn held(bench: &Bench) -> bool {
+    bench.call("get_settings", json!([])).await["running"]["held"] == true
+}
+
 /// How often the console went through a low profile.
 fn dips(wrote: &[String]) -> usize {
     wrote.iter().filter(|w| *w == "profile=low-power").count()
@@ -1382,12 +1388,14 @@ fn a_firmware_that_refuses_for_good_is_left_in_its_mode_after_three_tries() {
         }
         assert_eq!(dips(&bench.wrote()), 3);
         assert_eq!(bench.mode(), "custom");
+        assert!(!held(&bench).await);
         bench.state().refused.clear();
         for _ in 0..12 {
             bench.pass_after(5).await;
         }
         assert_eq!(bench.firmware(), [16, 25, 30]);
         assert_eq!(dips(&bench.wrote()), 0);
+        assert!(held(&bench).await);
     });
     // it refuses "custom", RyzenAdj fails, or the limits are refused: the mode chosen after that stays
     for fault in ["profile=custom", "ryzenadj", "ppt"] {
@@ -1415,6 +1423,7 @@ fn a_firmware_that_refuses_for_good_is_left_in_its_mode_after_three_tries() {
                 assert_eq!(bench.mode(), "performance", "{fault} {minute}");
             }
             assert_eq!(bench.wrote(), [""; 0], "{fault}");
+            assert!(!held(&bench).await, "{fault}");
             // the next change takes the mode again
             bench.state().refused.clear();
             bench.state().smu_code = 0;

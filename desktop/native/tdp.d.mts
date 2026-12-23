@@ -12,7 +12,7 @@ export interface CapsInfo {
 export interface CapsState { tdpAvailable: boolean; extrasAvailable: boolean; helperRetryAvailable: boolean; tdpError: string }
 export interface TdpValues { spl_limit?: number; sppt_limit?: number; fppt_limit?: number; package_draw?: number; source?: string }
 export interface TdpInfo { values: TdpValues; sample_age_seconds?: number | null }
-export interface RunningLimits { spl: number; sppt: number; fppt: number; preset: PresetKey; battery: boolean; game: boolean }
+export interface RunningLimits { spl: number; sppt: number; fppt: number; preset: PresetKey; battery: boolean; game: boolean; held?: boolean }
 export interface SettingsLimits {
   running?: RunningLimits; spl?: number; sppt?: number; fppt?: number; active_spl?: number; active_sppt?: number; active_fppt?: number; active_preset?: string;
   battery_preset?: string;
@@ -48,7 +48,7 @@ export const PRESET_ORDER: PresetKey[];
 export function resolvedPreset(spl: number, sppt: number, fppt: number, stored: string | undefined, table: PresetTable): PresetKey;
 export function runningNow(settings: SettingsLimits | null | undefined): RunningLimits | null;
 export function activeLimits(settings: SettingsLimits | null | undefined, table?: PresetTable):
-  { spl: number; sppt: number; fppt: number; global: boolean; label: string } | null;
+  { spl: number; sppt: number; fppt: number; held?: boolean; global: boolean; label: string } | null;
 export function overviewSummary(settings: (SettingsLimits & { enabled?: boolean }) | null | undefined, table?: PresetTable): string;
 export function presetNote(key: PresetKey, table: PresetTable): string;
 export const BATTERY_PRESETS_LABEL: string;
@@ -56,8 +56,9 @@ export const BATTERY_PRESETS_NOTE: string;
 export function shownPresets(table: PresetTable, batteryTable: PresetTable | null | undefined, separate: boolean,
   onBattery: boolean): PresetTable;
 
-export function powerSummary(enabled: boolean, owner: string, label: string, now: Caps, draw: number | null | undefined,
+export function powerSummary(enabled: boolean, owner: string, label: string, now: Caps & { held?: boolean }, draw: number | null | undefined,
   unlocked: boolean, std: Caps): string;
+export const TAKEOVER_NOTE: string;
 export function scopeNote(use: "global" | "game" | "charger", name: string): string;
 export function sourceNote(acOnline: boolean, charger: boolean): string;
 export function boostRoomNote(spl: number, offset: number, room: number): string;

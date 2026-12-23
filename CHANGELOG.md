@@ -35,6 +35,10 @@ All notable changes to Legion Go 2 Companion, newest first.
 ### 🐛 Fixed
 
 **Plugin**
+- The page says that its limits replace Steam's TDP slider, that **Allow up to 50 W** changes the range of **Custom**
+  only, and that turning it off lowers saved boosts in all game profiles for good.
+- It also says when the firmware does not keep the limits, and that a game's settings are paused while TDP is off.
+- Limits you had not applied yet are dropped when the game changes; a message now says so.
 - A controller that Steam lost comes back also when the InputPlumber restart it needs fails or comes too soon after the
   last one: it is tried again after 10 minutes.
 - A controller found while the installed plugins could not be checked no longer leaves its module shown as working
