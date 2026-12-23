@@ -664,11 +664,12 @@ fn a_target_the_hardware_never_reaches_is_accepted_after_three_tries() {
             }
             tries
         };
-        assert_eq!(tries("20", 8).await, 3);
+        assert_eq!(tries("20", 2).await, 2);
         let failed = bench.events("drift_apply_failed");
         assert_eq!(failed[0]["level"], "info", "one miss is expected");
-        assert_eq!(failed[1]["level"], "warning");
+        assert_eq!(failed[1]["level"], "warning", "the second is not");
         assert_eq!(failed[1]["context"]["count"], 2);
+        assert_eq!(tries("20", 6).await, 1);
         // it moved again: three more
         assert_eq!(tries("15", 8).await, 3);
         // reached again, the next drift gets all three
