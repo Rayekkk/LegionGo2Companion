@@ -44,6 +44,7 @@ public:
     static QString steamName(const QString &steamRoot, const QString &appId);
     bool updateWaiting() const { return updateWaiting_; }
     bool relaunchRequested() const { return relaunch_; }
+    QStringList relaunchCommand() const; // --tray for a window that waited in the tray
     QString launcherPath() const;
     void setWindow(QQuickWindow *window);
     bool installed() const { return installed_; }
@@ -75,7 +76,7 @@ signals:
     void quitAsked(); // the tray's Quit: an unsaved draft asks first
 private:
     QString sessionPath_;
-    bool capture_=false, installed_=true, desktop_=false, trayAvailable_=false, starting_=false, updateWaiting_=false, relaunch_=false;
+    bool capture_=false, installed_=true, desktop_=false, trayAvailable_=false, starting_=false, updateWaiting_=false, relaunch_=false, relaunchHidden_=false;
     QSettings settings_;
     QSystemTrayIcon tray_;
     QMenu menu_;

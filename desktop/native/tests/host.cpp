@@ -92,6 +92,16 @@ private slots:
         host.restartNow();QVERIFY(!host.relaunchRequested());
         host.startInTray();QVERIFY(!host.desktopMode());
     }
+    void anUpdateRestartsAWindowInTheTrayInTheTray() {
+        QTemporaryDir root;const QString launcher=root.filePath("launch.py");
+        for(const bool shown:{false,true}) {
+            AppHost host(root.filePath("session.json"),false);QQuickWindow window;host.setWindow(&window);
+            if(shown)window.show();
+            connect(&host,&AppHost::quitRequested,&window,[&window]{ window.setVisible(!window.isVisible()); }); // too late to ask
+            host.restartNow();QVERIFY(host.relaunchRequested());
+            QCOMPARE(host.relaunchCommand(),shown?QStringList({launcher}):QStringList({launcher,"--tray"}));
+        }
+    }
     void gameNamesComeFromSteamManifestsLibrariesAndShortcuts() {
         QTemporaryDir root;QDir steam(root.path());
         QVERIFY(steam.mkpath("steamapps"));QVERIFY(steam.mkpath("card/steamapps"));QVERIFY(steam.mkpath("userdata/1/config"));

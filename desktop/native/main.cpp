@@ -128,7 +128,7 @@ int main(int argc, char **argv) {
     if(host.relaunchRequested()) {
         server.close();lock.unlock();
         // Same command as the .desktop entry; the launcher checks the new registration itself.
-        QProcess::startDetached("/usr/bin/python3",{host.launcherPath()});
+        QProcess::startDetached("/usr/bin/python3",host.relaunchCommand());
     }
     return code;
 }

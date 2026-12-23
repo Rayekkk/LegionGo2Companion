@@ -124,7 +124,12 @@ void AppHost::checkReplaced(bool replaced) {
 void AppHost::restartNow() {
     if(capture_)return;
     // main() starts the launcher after the event loop ends and the single-instance lock is released.
+    // Quitting closes the window, so whether it was shown is asked before.
+    relaunchHidden_=window_ && !window_->isVisible();
     relaunch_=true;emit quitRequested();
+}
+QStringList AppHost::relaunchCommand() const {
+    return relaunchHidden_?QStringList{launcherPath(),"--tray"}:QStringList{launcherPath()};
 }
 void AppHost::setWindow(QQuickWindow *window) { window_=window; }
 void AppHost::startInTray() {
