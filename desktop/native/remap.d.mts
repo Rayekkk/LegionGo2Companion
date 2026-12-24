@@ -3,11 +3,15 @@
 // Types of remap.mjs for the Decky panel (the Desktop app imports the module from QML).
 type Status = {
   supported?: boolean; enabled?: boolean; active?: boolean;
+  app_id?: string; per_game?: boolean;
   controllers?: { id: string; label: string }[]; controller?: string; controller_active?: string | null;
   controller_trial?: { id: string; seconds_left: number } | null; controller_error?: string;
 };
 export const BUTTONS: { id: "desktop" | "page" | "m1" | "m2"; label: string; note: string }[];
 export function mappingEditable(status?: Status | null): boolean;
+export const USES: { id: string; label: string }[];
+export function gameUse(status?: Status | null): "global" | "game";
+export function scope(status?: Status | null): string;
 export function enableNote(status?: Status | null): string;
 export const CONTROLLER_TITLE: string;
 export const CONTROLLER_LABEL: string;

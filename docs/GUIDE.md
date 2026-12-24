@@ -18,7 +18,7 @@ same controls are also available as a native [Desktop app](#desktop-app).
 | [Fan Control](#fan-control) | Draw your own fan curve with touch or controller and see the measured fan speed and temperature |
 | [Vibration](#vibration) | Set handle vibration and touchpad feedback, also per game |
 | [Lighting](#lighting) | Set the stick-light effect, colour, brightness and speed, and switch the power-button light |
-| [Button mapping](#button-mapping) | Give the Desktop, Page, M1 and M2 buttons your own actions |
+| [Button mapping](#button-mapping) | Give the Desktop, Page, M1 and M2 buttons your own actions, also for a single game |
 | [Gyro & touchpad](#gyro--touchpad) | Choose which controller's gyro Steam uses, test the gyro and touchpad, and set when the detached controllers turn off and the mouse sensitivity |
 | [Controller firmware](#controller-firmware) | Update the controllers and their receiver with Lenovo's firmware (experimental) |
 | [Battery](#battery) | Limit charging to about 80% and see the console and both controller batteries |
@@ -288,6 +288,10 @@ window switching, navigation keys, Tab, left, right or middle mouse clicks, F1â€
 
 **Default** restores a button's original action and **Restore defaults** restores all four.
 
+**Settings for &lt;game&gt;** (while a game runs) chooses **Global** or **This game**. The first time, **This game**
+starts with your global actions; what you change then, also with **Restore defaults**, is for that game only. **Global**
+keeps the game's own actions for later: choose **This game** again to bring them back.
+
 <details>
 <summary><b>How mappings are applied</b></summary>
 
@@ -297,6 +301,9 @@ elsewhere.
 
 A change waits up to two seconds for a pressed Desktop, Page, M1 or M2 button to be released, so
 that no key stays pressed.
+
+A game's own actions apply while Steam shows that game in front and give way to the global ones when it ends. When
+Steam does not say which game is in front, for example in Desktop Mode, the last one counts for as long as it runs.
 
 </details>
 

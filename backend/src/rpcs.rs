@@ -219,8 +219,20 @@ pub fn table(core: &Rc<Core>) -> Table {
         .rpc(&rpc, "rgb_restore_original", &[], &[])
         .rpc(&rpc, "remap_get_status", &[], &[])
         .rpc(&rpc, "remap_set_enabled", &["enabled"], &[])
-        .rpc(&rpc, "remap_set_action", &["button", "action"], &[])
-        .rpc(&rpc, "remap_restore_defaults", &[], &[])
+        .rpc(&rpc, "remap_set_active_app", &["app_id"], &[])
+        .rpc(&rpc, "remap_set_per_game", &["app_id", "enabled"], &[])
+        .rpc(
+            &rpc,
+            "remap_set_action",
+            &["button", "action"],
+            &[("scope", json!(null))],
+        )
+        .rpc(
+            &rpc,
+            "remap_restore_defaults",
+            &[],
+            &[("scope", json!(null))],
+        )
         .rpc(&rpc, "remap_set_controller", &["kind"], &[])
         .rpc(&rpc, "remap_keep_controller", &[], &[])
         .rpc(&rpc, "battery_get_status", &[], &[])
@@ -291,7 +303,7 @@ mod tests {
             let root = Scratch::go2();
             let core = core(&root, crate::modules);
             let table = table(&core);
-            assert_eq!(table.names().count(), 83);
+            assert_eq!(table.names().count(), 85);
             core.start().await;
             let answer = table.answer(Source::Decky, "save_device_report", vec![]);
             assert_eq!(answer.unwrap().await.unwrap()["ok"], json!(true));

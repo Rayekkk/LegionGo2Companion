@@ -12,12 +12,13 @@ import {
 } from "@decky/ui";
 import { FC, useCallback, useEffect, useRef, useState } from "react";
 import type { Result } from "@rayek/deckykit/frontend/result";
-import { mutationQueue, rpc } from "./shared";
+import { CALL_LIMIT_MS, mutationQueue, rpc, runningApp, watchRunningApp } from "./shared";
 import { infoRow, notify as toast, statusPlaceholder, Switch } from "@rayek/deckykit/frontend/ui";
 import {
   BUTTONS, CONTROLLER_LABEL, CONTROLLER_TITLE, KEEP_TITLE, LIMITS_TITLE, controllerLabel, controllerNote, controllerShown,
-  controllerValue, enableNote, limitsNote, mappingEditable, trialLeft,
+  controllerValue, enableNote, gameUse, limitsNote, mappingEditable, scope, trialLeft, USES,
 } from "../desktop/native/remap.mjs";
+import { scopeNote } from "../desktop/native/tdp.mjs";
 
 interface ActionOption {
   id: string;
@@ -33,6 +34,9 @@ export interface RemapStatus {
   page_action: string;
   m1_action: string;
   m2_action: string;
+  /** The running game, "" for none, and whether it uses its own buttons: the actions above are those in use. */
+  app_id: string;
+  per_game: boolean;
   actions: ActionOption[];
   /** The kinds of virtual controller on offer. */
   controllers: ActionOption[];
@@ -56,10 +60,46 @@ export const getRemapStatus = async () => {
   return readRemapStatus();
 };
 const setRemapEnabled = callable<[boolean], RemapResult>("remap_set_enabled");
-const setRemapAction = callable<[string, string], RemapResult>("remap_set_action");
+const setRemapAction = callable<[string, string, string], RemapResult>("remap_set_action");
+const setPerGame = callable<[string, boolean], RemapResult>("remap_set_per_game");
+const setActiveApp = rpc<[string], void>("remap_set_active_app");
 const setController = callable<[string], RemapResult>("remap_set_controller");
 const keepController = callable<[], RemapResult>("remap_keep_controller");
-const restoreRemapDefaults = callable<[], RemapResult>("remap_restore_defaults");
+const restoreRemapDefaults = callable<[string], RemapResult>("remap_restore_defaults");
+
+// The backend trusts a report for 12 seconds and looks at the processes after that.
+const PUSH_INTERVAL_MS = 6000;
+const gameListeners = new Set<() => void>();
+let unwatch: (() => void) | undefined;
+
+/** Tells the backend the foreground game, also with the panel closed: it sets that game's buttons. */
+export const startRemapWatcher = () => {
+  if (unwatch) return;
+  let told: string | undefined, toldAt = 0;
+  let busySince = 0; // When the call in flight started; 0 when none. One that hangs is given up.
+  unwatch = watchRunningApp({
+    async check(app) {
+      const now = Date.now(), id = String(app?.appid || "");
+      if ((busySince && now - busySince < CALL_LIMIT_MS) || (id === told && now - toldAt < PUSH_INTERVAL_MS)) return;
+      busySince = now;
+      try {
+        await setActiveApp(id);
+        if (busySince !== now) return;
+        const changed = id !== told;
+        told = id; toldAt = now;
+        if (changed) gameListeners.forEach((listener) => listener());
+      } catch { // The next tick tells it again.
+      } finally { if (busySince === now) busySince = 0; }
+    },
+    resume() {},
+  });
+};
+export const stopRemapWatcher = () => { unwatch?.(); unwatch = undefined; };
+
+const gameName = (appId: string) => {
+  const app = runningApp();
+  return String(app?.appid) === appId && app?.display_name || `App ${appId}`;
+};
 
 // Every status lists all actions with labels, and saved actions are always one of them.
 const actionLabel = (status: RemapStatus | undefined, action: string) =>
@@ -120,6 +160,16 @@ export const RemapPage: FC<{ visible?: boolean }> = ({ visible: tabShown = true 
     return () => { clearInterval(timer); readRevision.current += 1; };
   }, [refresh, visible, trial]);
 
+  // The buttons of another game are in use now.
+  useEffect(() => {
+    const changed = () => {
+      if (readInFlight.current) refreshAfterRead.current = true;
+      void refresh();
+    };
+    gameListeners.add(changed);
+    return () => { gameListeners.delete(changed); };
+  }, [refresh]);
+
   const enqueue = useCallback((operation: () => Promise<RemapResult>, message: string, control: string) => {
     if (!mounted.current) return Promise.resolve();
     readRevision.current += 1;
@@ -179,7 +229,7 @@ export const RemapPage: FC<{ visible?: boolean }> = ({ visible: tabShown = true 
             [`${button}_action`]: action,
           } : current);
           void enqueue(
-            () => setRemapAction(button, action),
+            () => setRemapAction(button, action, scope(status)),
             `${label}: ${actionLabel(status, action)}.`,
             button,
           );
@@ -206,11 +256,28 @@ export const RemapPage: FC<{ visible?: boolean }> = ({ visible: tabShown = true 
       />
     </PanelSectionRow>
     {status.supported && <>
+      {status.enabled && !!status.app_id && <PanelSectionRow>
+        <DropdownItem
+          label={`Settings for ${gameName(status.app_id)}`}
+          description={failure("scope") ?? scopeNote(gameUse(status), gameName(status.app_id))}
+          selectedOption={gameUse(status)}
+          rgOptions={USES.map(({ id, label }) => ({ data: id, label }))}
+          disabled={busy}
+          onChange={({ data }) => {
+            if (!mounted.current || data === gameUse(status)) return;
+            const own = data === "game";
+            const { app_id } = status, name = gameName(app_id);
+            setStatus((current) => current ? { ...current, per_game: own } : current);
+            void enqueue(() => setPerGame(app_id, own),
+              own ? `Only ${name} uses these buttons.` : `${name} uses the global buttons.`, "scope");
+          }}
+        />
+      </PanelSectionRow>}
       {BUTTONS.map(({ id, label, note }) => dropdown(id, status[`${id}_action`], label, note))}
       {/* The page's last row: always enabled; the mutation queue orders presses. */}
       <PanelSectionRow>
         <ButtonItem layout="below" description={failure("defaults")}
-          onClick={() => void enqueue(() => restoreRemapDefaults(), "Defaults restored.", "defaults")}>
+          onClick={() => void enqueue(() => restoreRemapDefaults(scope(status)), "Defaults restored.", "defaults")}>
           Restore defaults
         </ButtonItem>
       </PanelSectionRow>

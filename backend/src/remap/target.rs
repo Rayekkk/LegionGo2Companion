@@ -8,7 +8,8 @@
 //! - SteamOS puts Steam Deck back on every new device (after a sleep, a detached pad, the FPS switch), so the choice is
 //!   set again then. Only Steam Deck and what we set are replaced, never a kind another program chose.
 //! - InputPlumber answers before it changes anything: only the kind read back counts.
-//! - A change that failed, or a pad that died, is not tried again before the next choice, wake or controller event.
+//! - A kind that failed is not set in the place of Steam Deck again before the next choice, wake or controller event;
+//!   after a pad died, not before the next choice or wake. The way back is tried until it works.
 
 use std::time::Duration;
 
@@ -212,10 +213,10 @@ impl Worker {
         }
         if pad == Pad::Dead {
             // the restart that brings a pad back must not lead straight to the one that died
-            inner.refused = true;
+            inner.died = true;
             return Err(remap_err(DEAD));
         }
-        let refused = inner.refused;
+        let refused = inner.refused || inner.died;
         drop(inner);
         let want = trial.unwrap_or(saved.want);
         match next_target(&pad, want, saved.applied) {
@@ -228,7 +229,7 @@ impl Worker {
                 }
                 Ok(())
             }
-            Some(_) if refused => Ok(()),
+            Some(_) if refused && pad.is(DECK) => Ok(()),
             Some(kind) => {
                 let set = self.set_target(env, &device, kind, saved.applied);
                 let mut inner = self.lock();
@@ -345,8 +346,14 @@ impl Worker {
         self.status(env)
     }
 
-    /// A new choice, a wake or a new physical pad: no trial goes on, and what failed is tried again.
+    /// A new choice or a wake: no trial goes on, and what failed or died is tried again.
     pub(super) fn forget_target(&self) {
+        self.lock().died = false;
+        self.forget_failure();
+    }
+
+    /// The same for a controller event, but InputPlumber's restart causes one too: a pad that died stays away.
+    pub(super) fn forget_failure(&self) {
         let mut inner = self.lock();
         inner.trial = None;
         inner.refused = false;

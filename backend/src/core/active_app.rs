@@ -44,6 +44,16 @@ pub fn reported(app: &str, at: Option<Duration>, now: Duration) -> Option<String
 /// The game Steam started, "" for none (blocking). Steam's reaper is visible outside the game's container, and its
 /// launch id is more exact than the environment other processes inherit.
 pub fn scan(root: &Root) -> String {
+    find(root, |_| true)
+}
+
+/// [`scan`], where the game reported last stays the one while it runs, also beside others (blocking).
+pub fn scan_after(root: &Root, last: &str) -> String {
+    let same = find(root, |id| id == last);
+    if same.is_empty() { scan(root) } else { same }
+}
+
+fn find(root: &Root, wanted: impl Fn(&str) -> bool) -> String {
     for (file, key) in [("cmdline", "AppId="), ("environ", "SteamAppId=")] {
         for process in processes(root) {
             // a process that ended or is another user's is skipped
@@ -51,7 +61,8 @@ pub fn scan(root: &Root) -> String {
             let found = data.split(|b| *b == 0).find_map(|item| {
                 let id = item.strip_prefix(key.as_bytes())?;
                 let number = !id.is_empty() && id.iter().all(u8::is_ascii_digit) && id != b"0";
-                number.then(|| String::from_utf8_lossy(id).into_owned())
+                let id = String::from_utf8_lossy(id);
+                (number && wanted(&id)).then(|| id.into_owned())
             });
             if let Some(id) = found {
                 return id;
@@ -108,6 +119,21 @@ mod tests {
             let root = Scratch::new();
             root.write("proc/7/cmdline", &format!("AppId={id}\0"));
             assert_eq!(scan(&root.root()), "", "{id}");
+        }
+    }
+
+    #[test]
+    fn the_game_reported_last_stays_beside_others() {
+        let root = Scratch::new();
+        root.write("proc/7/cmdline", "reaper\0AppId=111\0");
+        root.write("proc/8/cmdline", "reaper\0AppId=222\0");
+        root.write("proc/9/environ", "SteamAppId=333\0");
+        let root = root.root();
+        for running in ["111", "222", "333"] {
+            assert_eq!(scan_after(&root, running), running);
+        }
+        for ended in ["444", "", "22"] {
+            assert_eq!(scan_after(&root, ended), scan(&root));
         }
     }
 

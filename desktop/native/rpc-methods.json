@@ -42,6 +42,7 @@
   "remap_set_action",
   "remap_set_controller",
   "remap_set_enabled",
+  "remap_set_per_game",
   "retry_extras",
   "rgb_get_status",
   "rgb_restore_original",

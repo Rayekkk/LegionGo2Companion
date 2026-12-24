@@ -386,15 +386,37 @@ fn a_dead_pad_is_not_brought_back_before_the_next_wake() {
             rig.becomes(kind(new)).await;
         }
         rig.seconds(200).await;
-        assert_eq!((rig.pad(), rig.asked().len()), (kind(DECK), 0));
+        // InputPlumber hides the real pads again after its restart, which looks like new ones
         rig.module.controller_event();
-        rig.seconds(1).await;
+        rig.seconds(200).await;
+        assert_eq!((rig.pad(), rig.asked().len()), (kind(DECK), 0));
+        rig.env.clock.sleep_until(Some(Duration::from_secs(900)));
+        rig.seconds(6).await;
         assert_eq!(rig.pad(), kind(XBOX));
 
         // it dies while it is set
         rig.state().turns = Some(Pad::Dead);
         assert_eq!(rig.choose(EDGE).await["error"], DEAD);
         rig.unload().await;
+    });
+}
+
+#[test]
+fn a_way_back_that_fails_is_tried_until_it_works() {
+    run(async {
+        for saved in [DECK, EDGE] {
+            let rig = Rig::with(saved).await;
+            rig.choose(XBOX).await;
+            rig.state().fail_set = Some(STALLED.into());
+            rig.seconds(17).await;
+            assert_eq!(rig.pad(), kind(XBOX));
+            assert_eq!(rig.status().await["controller_error"], STALLED);
+            rig.state().fail_set = None;
+            rig.seconds(60).await;
+            assert_eq!(rig.pad(), kind(saved));
+            assert_eq!(rig.status().await["controller_error"], "");
+            rig.unload().await;
+        }
     });
 }
 

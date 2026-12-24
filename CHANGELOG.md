@@ -7,6 +7,7 @@ All notable changes to Legion Go 2 Companion, newest first.
 ### ✨ Added
 
 - **Button mapping:** actions for the **M1** and **M2** buttons, unchanged until you choose one.
+- **Button mapping:** **Settings for &lt;game&gt;** gives a game its own Desktop, Page, M1 and M2 buttons while it runs.
 - **Button mapping:** the actions **Tab** and **Middle mouse click**. Version 3.0.0 reads them as **Default**.
 - **Gyro & touchpad:** **Mouse sensitivity** (500, 800, 1200 or 1800 DPI) for the controller's mouse mode, unchanged until
   you choose one.

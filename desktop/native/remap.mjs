@@ -12,6 +12,12 @@ export const BUTTONS = [
 /** The button choices apply only while mapping is supported and on; Restore defaults needs support only. */
 export const mappingEditable = status => status?.supported === true && status.enabled === true;
 
+/** What "Settings for <game>" offers, and what the running game uses. */
+export const USES = [{ id: "global", label: "Global" }, { id: "game", label: "This game" }];
+export const gameUse = status => status?.per_game ? "game" : "global";
+/** Whose buttons the status shows, as a change names it: the game with its own ones, else "". */
+export const scope = status => status?.per_game ? status.app_id : "";
+
 export const enableNote = status => `Change what the Desktop, Page, M1 and M2 buttons do.${
   status?.enabled && !status.active ? " Waiting to reapply…" : ""}`;
 

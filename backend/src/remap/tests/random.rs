@@ -24,6 +24,12 @@ fn actions() -> impl Strategy<Value = BTreeMap<&'static str, String>> {
     })
 }
 
+fn games() -> impl Strategy<Value = BTreeMap<String, GameButtons>> {
+    let own = prop::collection::btree_map(select(BUTTON_IDS.to_vec()), action(), 0..=4);
+    let own = (any::<bool>(), own).prop_map(|(active, actions)| GameButtons { active, actions });
+    prop::collection::btree_map("[1-9][0-9]{0,2}", own, 0..4)
+}
+
 /// The events of each button in the profile.
 fn own_events(profile: &str) -> Vec<String> {
     let blocks = mapping_blocks(profile).unwrap().1.into_iter();
@@ -118,7 +124,7 @@ proptest! {
             enabled: true,
             actions,
             baseline_profile: Some(base.clone()),
-            previous_actions: None,
+            ..RemapState::default()
         };
         let built = build_profile(&base, &state).unwrap();
         prop_assert!(profile_matches(&built, &state), "{}", built);
@@ -140,6 +146,29 @@ proptest! {
             let whole = build_profile(&base, &state).unwrap();
             prop_assert!(profile_matches(&whole, &state));
             prop_assert_eq!(own_events(&again), own_events(&whole), "{}", again);
+        }
+    }
+
+    /// Whatever ran before, a game's profile is the one made for it from the original.
+    #[test]
+    fn a_change_of_the_game_leaves_nothing_of_the_one_before(
+        base in profile(), actions in actions(), games in games(), order in prop::collection::vec(any::<Index>(), 1..6)
+    ) {
+        let mut state = RemapState {
+            enabled: true,
+            actions,
+            baseline_profile: Some(base.clone()),
+            games,
+            ..RemapState::default()
+        };
+        let all = Vec::from_iter(state.games.keys().cloned().chain([String::new()]));
+        let mut now = base.clone();
+        for next in order {
+            state.game = all[next.index(all.len())].clone();
+            now = build_profile(&now, &state).unwrap();
+            prop_assert!(profile_matches(&now, &state));
+            let whole = build_profile(&base, &state).unwrap();
+            prop_assert_eq!(own_events(&now), own_events(&whole), "{}", now);
         }
     }
 
@@ -170,12 +199,15 @@ proptest! {
     #[test]
     fn the_saved_state_reads_back_the_same(
         base in prop::option::of(profile()), on in any::<bool>(), actions in actions(),
-        previous_actions in prop::option::of(prop::collection::btree_map(select(BUTTON_IDS.to_vec()), action(), 0..=4))
+        previous_actions in prop::option::of(prop::collection::btree_map(select(BUTTON_IDS.to_vec()), action(), 0..=4)),
+        games in games()
     ) {
         let state = RemapState {
             enabled: on && base.is_some(),
             actions,
             baseline_profile: base,
+            games,
+            game: String::new(),
             previous_actions,
         };
         prop_assert_eq!(RemapState::sanitize(&state.to_json(), &Value::Object(state.extras_json())).unwrap(), state);

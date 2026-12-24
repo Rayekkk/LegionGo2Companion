@@ -706,6 +706,19 @@ TestCase {
         fake.data=Object.assign({},fake.data,{remap_get_status:{supported:false,enabled:true}});
         verify(!field("remap","Page button").visible());verify(!field("remap","Restore defaults").visible());
     }
+    function test_aRunningGameCanHaveItsOwnButtons() {
+        const show=extra=>{ fake.data=Object.assign({},fake.data,{remap_get_status:Object.assign({supported:true,enabled:true,active:true,actions:[],app_id:"",per_game:false},extra)}); };
+        const use=field("remap","Settings for this game");
+        show({});verify(!use.visible(),"no game runs");
+        show({app_id:"620",enabled:false});verify(!use.visible());
+        show({app_id:"620"});verify(use.visible());compare(use.get(),"global");verify(use.note().endsWith(" uses Global settings, shared by all games."));
+        use.set("global");compare(fake.calls.length,0);
+        use.set("game");compare(fake.calls[0].method,"remap_set_per_game");compare(fake.calls[0].args.join(),"620,true");
+        field("remap","M1 button").set("f1");compare(fake.calls[1].args.join(),"m1,f1,");
+        show({app_id:"620",per_game:true});compare(use.get(),"game");verify(use.note().startsWith("Only "));
+        field("remap","M1 button").set("f1");compare(fake.calls[2].args.join(),"m1,f1,620");
+        field("remap","Restore defaults").set();compare(fake.calls[3].args.join(),"620");
+    }
     function test_gyroSourceIsConfirmedByTheBackendAndWaitsForTheTest() {
         fake.data=Object.assign({},fake.data,{controller_get_status:{available:true,gyro_source:"left",applied_source:"left",controlled:false}});
         const source=field("controller","Gyro source");

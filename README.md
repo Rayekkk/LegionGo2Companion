@@ -49,7 +49,7 @@ The same controls in the Desktop Mode app:
 | **[Fan Control](docs/GUIDE.md#fan-control)** | Draw your own 8-point fan curve with touch or controller, and see the measured fan speed and temperature |
 | **[Vibration](docs/GUIDE.md#vibration)** | Set handle vibration and touchpad feedback, also per game |
 | **[Lighting](docs/GUIDE.md#lighting)** | Set the stick-light effect, colour, brightness and speed, and switch the power-button light |
-| **[Button mapping](docs/GUIDE.md#button-mapping)** | Give the Desktop, Page, M1 and M2 buttons your own actions |
+| **[Button mapping](docs/GUIDE.md#button-mapping)** | Give the Desktop, Page, M1 and M2 buttons your own actions, also for a single game |
 | **[Gyro & touchpad](docs/GUIDE.md#gyro--touchpad)** | Choose which controller's gyro Steam uses, test the gyro and touchpad, and set when detached controllers turn off and the mouse sensitivity |
 | **[Battery](docs/GUIDE.md#battery)** | Stop charging at about 80%, and see the console and both controller batteries |
 | **[Display](docs/GUIDE.md#display)** | Fix the HDR brightness that games read |
@@ -139,7 +139,7 @@ Plugins from the official store stay installed, but get no update offers while t
 1. Open **Manage modules** and keep the modules you want to use.
 2. Open **TDP**, turn on **Enable TDP control** and pick a preset.
 3. Open **Fan Control**, check the curve, save any edits and turn on **Enable fan control**.
-4. For a game's own settings, start the game first. On **TDP** choose **This game**; on **Vibration** turn on **Per-game profile**.
+4. For a game's own settings, start the game first. On **TDP** and **Button mapping** choose **This game**; on **Vibration** turn on **Per-game profile**.
 
 ## Common problems
 

@@ -32,7 +32,12 @@ const PANEL_LEASE: Duration = Duration::from_secs(90);
 /// These may download or take long: they run beside the module's other calls.
 const BESIDE: [&str; 2] = ["retry_extras", "set_extras_unlocked"];
 /// Hints the frontends repeat all the time.
-const ADVISORY: [&str; 3] = ["set_panel_active", "set_active_app", "vibe_set_active_app"];
+const ADVISORY: [&str; 4] = [
+    "set_panel_active",
+    "set_active_app",
+    "vibe_set_active_app",
+    "remap_set_active_app",
+];
 
 /// Who calls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

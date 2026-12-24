@@ -76,7 +76,7 @@ run(async () => {
   {
     const h = harness('remap.tsx', 'RemapPage'); h.render(); h.respond('remap_get_status', remap); await settle();
     find(h.render(), 'M2 button').props.onChange({ data: 'f3' }); h.render(); await settle();
-    assert.deepEqual(h.calls.findLast(c => c.name === 'remap_set_action').args, ['m2', 'f3']);
+    assert.deepEqual(h.calls.findLast(c => c.name === 'remap_set_action').args, ['m2', 'f3', '']);
     h.respond('remap_set_action', { ok: true, state: { ...remap, m2_action: 'f3' } }); await settle();
     assert.deepEqual(['Desktop', 'Page', 'M1', 'M2'].map(b => find(h.render(), `${b} button`).props.selectedOption),
       ['f1', 'f2', 'default', 'f3']);
@@ -123,6 +123,50 @@ run(async () => {
     assert.doesNotMatch(M.limitsNote(kinds), /Xbox/);
     assert.match(M.limitsNote({ controllers: [{ id: 'xbox-elite' }] }), /Xbox Elite has no gyro/);
     assert.equal(M.controllerShown({}), false, 'a status without the choice');
+  }
+  {
+    // The running game (111 in the harness): its own buttons or the global ones, and every change names whose it is.
+    const game = { ...remap, app_id: '111' }, own = { ...game, per_game: true, page_action: 'f3' };
+    const h = harness('remap.tsx', 'RemapPage'); h.render(); h.respond('remap_get_status', remap); await settle();
+    assert.equal(find(h.render(), 'Settings for Game'), undefined, 'no game runs');
+    h.advance(10000); h.fire(); await settle(); h.respond('remap_get_status', game); await settle();
+    const use = () => find(h.render(), 'Settings for Game').props;
+    assert.deepEqual([use().selectedOption, use().description], ['global', 'Game uses Global settings, shared by all games.']);
+    use().onChange({ data: 'global' }); await settle();
+    assert.equal(h.calls.filter(c => c.name === 'remap_set_per_game').length, 0);
+    use().onChange({ data: 'game' }); assert.equal(use().selectedOption, 'game'); await settle();
+    assert.deepEqual(h.calls.at(-1).args, ['111', true]);
+    h.respond('remap_set_per_game', { ok: false, error: 'The running game changed.', state: game }); await settle();
+    assert.deepEqual([use().selectedOption, use().description], ['global', 'The running game changed.']);
+    use().onChange({ data: 'game' }); h.render(); await settle();
+    h.respond('remap_set_per_game', { ok: true, state: own }); await settle();
+    assert.deepEqual([use().description, find(h.render(), 'Page button').props.selectedOption], ['Only Game uses these settings.', 'f3']);
+    find(h.render(), 'M1 button').props.onChange({ data: 'f1' }); h.render(); await settle();
+    assert.deepEqual(h.calls.at(-1).args, ['m1', 'f1', '111']);
+    h.respond('remap_set_action', { ok: true, state: own }); await settle();
+    findButton(h.render(), 'Restore defaults').props.onClick(); await settle();
+    assert.deepEqual(h.calls.at(-1).args, ['111']);
+    h.respond('remap_restore_defaults', { ok: true, state: { ...own, app_id: '222' } }); await settle();
+    assert.ok(find(h.render(), 'Settings for App 222'), 'a game Steam does not show in front');
+    h.unmount();
+  }
+  {
+    // The game is told at once, every 6 s and again after a failure; the open page then reads whose buttons are in use.
+    const h = harness('remap.tsx', 'RemapPage'), { startRemapWatcher, stopRemapWatcher } = h.moduleExports;
+    const told = () => h.calls.filter(c => c.name === 'remap_set_active_app').map(c => c.args[0]);
+    const reads = () => h.calls.filter(c => c.name === 'remap_get_status').length;
+    h.render(); h.respond('remap_get_status', remap); await settle();
+    startRemapWatcher(); startRemapWatcher(); await settle(); assert.deepEqual(told(), ['111']);
+    h.advance(6000); h.fire(); await settle(); assert.equal(told().length, 1, 'one call at a time');
+    const before = reads();
+    h.respond('remap_set_active_app', { ok: true }); await settle();
+    if (reads() === before) { h.respond('remap_get_status', remap); await settle(); }
+    assert.ok(reads() > before, 'another game: the page reads again');
+    h.advance(6000); h.fire(); await settle(); assert.equal(told().length, 2);
+    h.reject('remap_set_active_app'); await settle();
+    h.advance(2000); h.fire(); await settle(); assert.equal(told().length, 3, 'told again after a failure');
+    h.advance(20000); h.fire(); await settle(); assert.equal(told().length, 4, 'a call that hangs is given up');
+    h.unmount(); stopRemapWatcher(); assert.equal(h.timers.size, 0);
   }
   console.log('Remap page verified.');
 });

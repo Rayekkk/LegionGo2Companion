@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 
+mod games;
 mod random;
 mod target;
 
@@ -13,9 +14,9 @@ use dk::Error;
 use serde_json::{Value, json};
 
 use super::profile::{
-    ACTION_LABELS, PROFILE_NAME, RemapState, action_events, build_profile, events_for_block,
-    join_profile, mapping_blocks, previous_actions, profile_matches, profile_name, render_mapping,
-    restore_confirmed, source_for_block, valid_profile,
+    ACTION_LABELS, BUTTONS, GameButtons, PROFILE_NAME, RemapState, action_events, build_profile,
+    events_for_block, join_profile, mapping_blocks, previous_actions, profile_matches,
+    profile_name, render_mapping, restore_confirmed, source_for_block, valid_profile,
 };
 use super::{RealHw, Remap, RemapHw, remap_err};
 use crate::core::root::Root;
@@ -347,12 +348,16 @@ fn the_buttons_change_and_the_original_profile_comes_back() {
             assert_eq!(shown, &json!({"id": id, "label": label}));
         }
         assert_eq!(rig.call("remap_get_status", vec![]).await, reply["state"]);
-        for (button, action) in [("up", "escape"), ("page", "jump")] {
+        let before = (rig.saved(), rig.profile());
+        for (button, action) in [("up", "escape"), ("page", "jump"), ("m2", "jump")] {
             let bad = rig.set(button, action).await;
             assert_eq!(bad["ok"], false);
             assert_eq!(bad["error"], "Unsupported button or action.");
             assert_eq!(bad["state"]["supported"], true);
         }
+        let bad = rig.call("remap_set_enabled", vec![json!("x")]).await;
+        assert_eq!(bad["error"], "invalid remapper setting");
+        assert_eq!((rig.saved(), rig.profile()), before);
         let reply = rig.call("remap_restore_defaults", vec![]).await;
         assert_eq!(reply["state"]["desktop_action"], "default");
         assert!(!rig.profile().contains("KeyLeftMeta"));
@@ -656,26 +661,6 @@ fn a_running_system_is_not_shutting_down() {
     assert!(!RealHw.system_stopping());
 }
 
-#[test]
-fn an_unknown_action_is_never_saved() {
-    run(async {
-        let rig = Rig::new();
-        rig.start().await;
-        rig.enable(true).await;
-        let (saved, profile) = (rig.saved(), rig.profile());
-        for key in ["desktop_action", "m2_action", "up_action", "_action"] {
-            let change = [(key.to_owned(), json!("jump"))];
-            let refused = rig.module.worker().mutate(&rig.env, &change).unwrap_err();
-            assert_eq!(refused.message(), "invalid remapper setting", "{key}");
-            assert_eq!(
-                (rig.saved(), rig.profile()),
-                (saved.clone(), profile.clone())
-            );
-        }
-        rig.unload().await;
-    });
-}
-
 /// Only then may they be replaced when the buttons are given back.
 #[test]
 fn mappings_are_ours_only_in_our_profile_and_while_it_is_on() {
@@ -925,7 +910,7 @@ fn profiles_are_read_and_built_as_in_2_5_0() {
                     .map(|(button, action)| (button, action.as_str().unwrap().to_owned()))
                     .collect(),
                 baseline_profile: Some(profile.into()),
-                previous_actions: None,
+                ..RemapState::default()
             };
             let result = build_profile(profile, &state);
             if let Ok(text) = &result {
@@ -1128,7 +1113,7 @@ fn the_settings_stay_readable_for_3_0_0_and_come_back_from_it() {
         assert_eq!(state["previous_actions"], previous);
         assert_eq!(
             file["extras"],
-            json!({"buttons": {"m1": "f2"}, "previous": {"m1": "f1", "m2": "default"}})
+            json!({"buttons": {"m1": "f2"}, "games": {}, "previous": {"m1": "f1", "m2": "default"}})
         );
 
         // 3.0.0 confirmed its own buttons and changed one; what it left of a change of M1 is only one more of ours
@@ -1146,7 +1131,7 @@ fn the_settings_stay_readable_for_3_0_0_and_come_back_from_it() {
         );
         assert_eq!(
             rig.file()["extras"],
-            json!({"buttons": {"m1": "f2"}, "previous": {}})
+            json!({"buttons": {"m1": "f2"}, "games": {}, "previous": {}})
         );
         rig.unload().await;
         assert_eq!(rig.profile(), BASELINE_YAML);
@@ -1229,7 +1214,7 @@ fn a_bad_entry_in_extras_is_left_out_alone() {
         rig.start().await;
         rig.enable(true).await;
         assert_eq!(rig.set("m2", "f3").await["ok"], true);
-        let extras = json!({"later": [1], "buttons": {"m2": "f3"}, "previous": {}});
+        let extras = json!({"later": [1], "buttons": {"m2": "f3"}, "games": {}, "previous": {}});
         assert_eq!(rig.file()["extras"], extras);
         rig.unload().await;
     });

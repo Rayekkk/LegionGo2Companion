@@ -17,7 +17,7 @@ import { FanPage, fanSummary } from "./fan";
 import { VibrationPage, startVibrationWatcher, stopVibrationWatcher } from "./vibration";
 import { WifiPage, wifiSummary } from "./wifi";
 import { RgbPage, rgbSummary } from "./rgb";
-import { RemapPage, remapSummary } from "./remap";
+import { RemapPage, remapSummary, startRemapWatcher, stopRemapWatcher } from "./remap";
 import { BatteryPage, batterySummary } from "./battery";
 import { ControllerPage, controllerSummary } from "./controller";
 import { DeviceReportSection } from "./report";
@@ -63,6 +63,7 @@ let guardStatus: GuardStatus | null = null;
 const guardListeners = new Set<(status: GuardStatus) => void>();
 let tdpWatcherEnabled = false;
 let vibeWatcherEnabled = false;
+let remapWatcherEnabled = false;
 let frontendActive = false;
 let guardRead: Promise<GuardStatus> | null = null;
 let guardUnavailable = false;
@@ -72,8 +73,8 @@ const pauseUnavailableGuard = (failure?: unknown) => {
   if (!guardUnavailable) console.warn("[legiongo2companion] frontend.connection_unavailable");
   guardUnavailable = true;
   // A missing/malformed reply is transient, not a latched plugin conflict.
-  tdpWatcherEnabled = vibeWatcherEnabled = false;
-  stopTdpWatcher(); stopVibrationWatcher();
+  tdpWatcherEnabled = vibeWatcherEnabled = remapWatcherEnabled = false;
+  stopTdpWatcher(); stopVibrationWatcher(); stopRemapWatcher();
   pauseOverview();
   const text = errorText(failure, "");
   guardListeners.forEach(listener => listener({version: PLUGIN_VERSION, blocked: true,
@@ -91,8 +92,10 @@ const updateGuard = (status: GuardStatus) => {
   const enabled = status.blocked === false;
   const tdpEnabled = enabled && moduleEnabled(status.modules ?? {}, "tdp");
   const vibeEnabled = enabled && moduleEnabled(status.modules ?? {}, "vibration");
+  const remapEnabled = enabled && moduleEnabled(status.modules ?? {}, "remap");
   if (tdpEnabled !== tdpWatcherEnabled) { tdpWatcherEnabled = tdpEnabled; tdpEnabled ? startTdpWatcher() : stopTdpWatcher(); }
   if (vibeEnabled !== vibeWatcherEnabled) { vibeWatcherEnabled = vibeEnabled; vibeEnabled ? startVibrationWatcher() : stopVibrationWatcher(); }
+  if (remapEnabled !== remapWatcherEnabled) { remapWatcherEnabled = remapEnabled; remapEnabled ? startRemapWatcher() : stopRemapWatcher(); }
   guardListeners.forEach(listener => listener(status));
 };
 const refreshGuard = async () => {
@@ -370,11 +373,12 @@ export default definePlugin(() => {
       updates = null;
       frontendActive = false;
       resetSession(false);
-      tdpWatcherEnabled = vibeWatcherEnabled = false;
+      tdpWatcherEnabled = vibeWatcherEnabled = remapWatcherEnabled = false;
       removeEventListener("companion_guard", listener);
       guardListeners.clear();
       stopTdpWatcher();
       stopVibrationWatcher();
+      stopRemapWatcher();
     },
   };
 });

@@ -5,8 +5,8 @@
 //!
 //! `remap_settings.json` has two keys. `state` is as 3.0.0 wrote it, with the choices for Desktop and Page: 3.0.0
 //! refuses one with more buttons, and keeps a key it does not know. `extras` has the rest: `buttons` (the action of
-//! M1 and M2, absent for Default) and `previous` (theirs before a change that is not confirmed yet, and one of Desktop
-//! or Page that 3.0.0 does not know), `controller` (the chosen kind of virtual pad, absent for Steam Deck) and
+//! M1 and M2, absent for Default), `games` (by app id: `active`, and all four `buttons` of that game) and `previous`
+//! (theirs before a change that is not confirmed yet, and one of Desktop or Page that 3.0.0 does not know), `controller` (the chosen kind of virtual pad, absent for Steam Deck) and
 //! `target_applied` (the kind we set, until it is given back).
 
 mod profile;
@@ -26,6 +26,7 @@ use serde_json::{Map, Value, json};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
+use crate::core::active_app::{DEFAULT_APP, app_id_or_none, reported, scan_after};
 use crate::core::clock::ResumeWatch;
 use crate::core::device::{Console, Device};
 use crate::core::root::Root;
@@ -49,6 +50,8 @@ const RESUME_CHECK: Duration = Duration::from_secs(5);
 const SETTLE_WINDOW: Duration = Duration::from_secs(30);
 const BUSCTL_DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 const BUSCTL_LOAD_TIMEOUT: Duration = Duration::from_secs(8);
+
+const GAME_CHANGED: &str = "The running game changed. Check the buttons and try again.";
 
 const ABSENT_PATTERNS: [&str; 5] = [
     "not activatable",
@@ -105,9 +108,16 @@ struct Inner {
     device_path: String,
     last_error: String,
     service_watch: ProcessWatch,
+    /// The running game as the panel reported it, "" for none, and when.
+    app: String,
+    app_at: Option<Duration>,
+    /// The game the buttons were last set for; `None` while no game has its own.
+    set_for: Option<String>,
     trial: Option<target::Trial>,
-    /// A kind of pad could not be set, or the pad died: not again before the next choice, wake or controller event.
+    /// A kind of pad could not be set: not again before the next choice, wake or controller event.
     refused: bool,
+    /// The pad died: no other kind than Steam Deck before the next choice or wake.
+    died: bool,
     target_error: String,
 }
 
@@ -119,8 +129,12 @@ impl Inner {
             device_path: String::new(),
             last_error: String::new(),
             service_watch: ProcessWatch::default(),
+            app: String::new(),
+            app_at: None,
+            set_for: None,
             trial: None,
             refused: false,
+            died: false,
             target_error: String::new(),
         }
     }
@@ -168,7 +182,35 @@ impl Worker {
         let raw = store
             .get("state")?
             .unwrap_or_else(|| RemapState::default().to_json());
-        RemapState::sanitize(&raw, &store.get("extras")?.unwrap_or_default())
+        let mut state = RemapState::sanitize(&raw, &store.get("extras")?.unwrap_or_default())?;
+        state.game = self.running_game(env);
+        Ok(state)
+    }
+
+    /// "" for none. Blocking when the panel does not say.
+    fn running_game(&self, env: &Env) -> String {
+        let (app, at) = {
+            let inner = self.lock();
+            (inner.app.clone(), inner.app_at)
+        };
+        reported(&app, at, env.clock.now()).unwrap_or_else(|| scan_after(&env.root, &app))
+    }
+
+    /// What the panel says; whether the buttons may have to change.
+    fn report_game(&self, env: &Env, app: String) -> bool {
+        let mut inner = self.lock();
+        inner.app_at = Some(env.clock.now());
+        // also when it is the one they were set for: a change to the game in between may be running
+        let set_for = inner.set_for.as_ref();
+        let news = set_for.is_some_and(|set_for| *set_for != app || inner.app != app);
+        inner.app = app;
+        news
+    }
+
+    /// Whether another game runs than the one the buttons were set for.
+    fn game_changed(&self, env: &Env) -> bool {
+        let set_for = self.lock().set_for.clone();
+        set_for.is_some_and(|set_for| set_for != self.running_game(env))
     }
 
     fn save_state(&self, env: &Env, state: &RemapState) -> Result<(), Error> {
@@ -338,6 +380,8 @@ impl Worker {
         state: &RemapState,
         adopt_external: bool,
     ) -> Result<(RemapState, String), Error> {
+        let own = state.games.values().any(|own| own.active);
+        self.lock().set_for = own.then(|| state.game.clone());
         let (path, _) = self.find_device()?;
         let current = self.get_profile(&path)?;
         let mut working = state.clone();
@@ -464,6 +508,8 @@ impl Worker {
         for (button, ..) in BUTTONS {
             out.insert(format!("{button}_action"), json!(state.action(button)));
         }
+        out.insert("app_id".into(), json!(state.game));
+        out.insert("per_game".into(), json!(!state.scope().is_empty()));
         out.insert("actions".into(), actions_json());
         out.insert("profile_name".into(), json!(""));
         out.insert("reason".into(), json!(""));
@@ -499,23 +545,21 @@ impl Worker {
         Ok(Value::Object(out))
     }
 
-    fn mutate(&self, env: &Env, changes: &[(String, Value)]) -> Result<Value, Error> {
+    /// `scope` is the game whose own buttons the user saw, "" for the global ones; `None` when it does not matter.
+    fn mutate(
+        &self,
+        env: &Env,
+        scope: Option<&Value>,
+        change: impl FnOnce(&mut RemapState) -> Result<(), Error>,
+    ) -> Result<Value, Error> {
         {
             let _guard = self.op_lock.lock().unwrap_or_else(|e| e.into_inner());
             let before = self.load_state(env)?;
-            let mut desired = before.clone();
-            for (key, value) in changes {
-                let button = key.strip_suffix("_action").and_then(button_id);
-                match (button, value) {
-                    (Some(button), Value::String(s)) if is_valid_action(s) => {
-                        desired.set_action(button, s);
-                    }
-                    (None, Value::Bool(b)) if key == "enabled" => {
-                        desired.enabled = *b;
-                    }
-                    _ => return Err(Error::refusal("invalid remapper setting")),
-                }
+            if scope.is_some_and(|scope| !scope.is_null() && scope != before.scope()) {
+                return Err(Error::refusal(GAME_CHANGED));
             }
+            let mut desired = before.clone();
+            change(&mut desired)?;
 
             if desired.enabled {
                 let (path, _) = self.find_device()?;
@@ -546,8 +590,10 @@ impl Worker {
                     desired.baseline_profile = None;
                     desired.previous_actions = None;
                     self.save_state(env, &desired)?;
-                    self.lock().service_watch.clear();
-                    self.lock().last_error.clear();
+                    let mut inner = self.lock();
+                    inner.service_watch.clear();
+                    inner.last_error.clear();
+                    inner.set_for = None;
                     Ok(())
                 })();
                 if let Err(exc) = res {
@@ -584,7 +630,10 @@ impl Worker {
             }
         };
         if !state.enabled {
-            self.lock().service_watch.clear();
+            let mut inner = self.lock();
+            inner.service_watch.clear();
+            inner.set_for = None;
+            drop(inner);
             env.diag
                 .transition("remap", "managed_profile", "unmanaged")
                 .with(Key::Outcome, "unmanaged")
@@ -645,8 +694,11 @@ async fn watch(
         let now = Instant::now();
         let resumed = resume.resumed();
         let controller_event = woke_flag.swap(false, Ordering::SeqCst);
-        if resumed || controller_event {
+        if resumed {
             worker.forget_target();
+        }
+        if resumed || controller_event {
+            worker.forget_failure();
             settle_until = now + SETTLE_WINDOW;
             retry_at = None;
             retry_delay = RESUME_CHECK;
@@ -665,7 +717,15 @@ async fn watch(
             }
         };
         let trial_over = worker.trial_left().is_some_and(|left| left.is_zero());
-        if due || woken || trial_over {
+        let mut check = due || woken || trial_over;
+        let per_game = worker.lock().set_for.is_some();
+        if !check && per_game {
+            // the panel may have stopped reporting
+            let w = worker.clone();
+            let changed = op.blocking(move |op| Ok(w.game_changed(&op.env))).await;
+            check = matches!(changed, Ok(true));
+        }
+        if check {
             let w = worker.clone();
             let repaired = op.blocking(move |op| Ok(w.repair(&op.env))).await;
             last_check = Instant::now();
@@ -719,10 +779,25 @@ impl Remap {
         }
     }
 
-    async fn mutate_reply(&self, op: &Op, changes: Vec<(String, Value)>) -> Result<Value, Error> {
+    async fn mutate_reply(
+        &self,
+        op: &Op,
+        scope: Option<Value>,
+        change: impl FnOnce(&mut RemapState) -> Result<(), Error> + Send + 'static,
+    ) -> Result<Value, Error> {
         let w = self.worker();
-        let res = op.blocking(move |op| w.mutate(&op.env, &changes)).await;
+        let mutate = move |op: &Op| w.mutate(&op.env, scope.as_ref(), change);
+        let res = op.blocking(mutate).await;
         self.reply(op, res).await
+    }
+
+    async fn set_enabled(&self, op: &Op, enabled: Value) -> Result<Value, Error> {
+        let change = move |state: &mut RemapState| {
+            let enabled = enabled.as_bool();
+            state.enabled = enabled.ok_or_else(|| Error::refusal("invalid remapper setting"))?;
+            Ok(())
+        };
+        self.mutate_reply(op, None, change).await
     }
 
     /// The new status, also with a refusal.
@@ -783,29 +858,60 @@ impl Module for Remap {
                 }
                 "remap_set_enabled" => {
                     let enabled = args.into_iter().next().unwrap_or(Value::Null);
-                    self.mutate_reply(&op, vec![("enabled".into(), enabled)])
-                        .await
+                    self.set_enabled(&op, enabled).await
+                }
+                "remap_set_active_app" => {
+                    let Some(mut app) = args.first().and_then(app_id_or_none) else {
+                        return Ok(fail("invalid app id", None));
+                    };
+                    if app == DEFAULT_APP {
+                        app.clear();
+                    }
+                    // the watch sets the buttons: of several changes in a row only the last one counts
+                    if self.worker().report_game(&op.env, app) {
+                        self.wake.notify_one();
+                    }
+                    Ok(ok(None))
+                }
+                "remap_set_per_game" => {
+                    let mut it = args.into_iter();
+                    let app = it.next().unwrap_or_default();
+                    let on = it.next().and_then(|on| on.as_bool());
+                    let change = move |state: &mut RemapState| {
+                        let on = on.ok_or_else(|| Error::refusal("invalid remapper setting"))?;
+                        if state.game.is_empty() || app != state.game.as_str() {
+                            return Err(Error::refusal(GAME_CHANGED));
+                        }
+                        state.set_per_game(on)
+                    };
+                    self.mutate_reply(&op, None, change).await
                 }
                 "remap_set_action" => {
                     let mut it = args.into_iter();
                     let button = it.next().and_then(|v| v.as_str().map(str::to_owned));
                     let action = it.next().and_then(|v| v.as_str().map(str::to_owned));
-                    let (Some(btn), Some(act)) = (button, action) else {
+                    let button = button.and_then(|button| button_id(&button));
+                    let action = action.filter(|action| is_valid_action(action));
+                    let (Some(button), Some(action)) = (button, action) else {
                         let w = self.worker();
                         let state = op.blocking(move |op| w.status(&op.env)).await.ok();
                         return Ok(fail("Unsupported button or action.", state));
                     };
-                    if button_id(&btn).is_none() || !is_valid_action(&act) {
-                        let w = self.worker();
-                        let state = op.blocking(move |op| w.status(&op.env)).await.ok();
-                        return Ok(fail("Unsupported button or action.", state));
-                    }
-                    self.mutate_reply(&op, vec![(format!("{btn}_action"), Value::String(act))])
-                        .await
+                    let change = move |state: &mut RemapState| {
+                        state.set_action(button, &action);
+                        Ok(())
+                    };
+                    self.mutate_reply(&op, it.next(), change).await
                 }
                 "remap_restore_defaults" => {
-                    let defaults = BUTTONS.map(|(b, ..)| (format!("{b}_action"), json!("default")));
-                    self.mutate_reply(&op, defaults.into()).await
+                    let change = |state: &mut RemapState| {
+                        for (button, ..) in BUTTONS {
+                            state.set_action(button, "default");
+                        }
+                        Ok(())
+                    };
+                    self.mutate_reply(&op, args.into_iter().next(), change)
+                        .await
                 }
                 "remap_set_controller" => {
                     let kind = args.into_iter().next().unwrap_or_default();
@@ -895,9 +1001,7 @@ impl Module for Remap {
 
     fn withdraw(&self, op: Op) -> Fut<'_, ()> {
         Box::pin(async move {
-            let reply = self
-                .mutate_reply(&op, vec![("enabled".into(), Value::Bool(false))])
-                .await?;
+            let reply = self.set_enabled(&op, Value::Bool(false)).await?;
             let w = self.worker();
             let target = op.blocking(move |op| w.withdraw_target(&op.env)).await;
             crate::core::require_ok(&reply).and(target)
@@ -917,9 +1021,7 @@ impl Module for Remap {
     fn restore(&self, op: Op, resume: Map<String, Value>) -> Fut<'_, ()> {
         Box::pin(async move {
             if resume.get("enabled") == Some(&Value::Bool(true)) {
-                let reply = self
-                    .mutate_reply(&op, vec![("enabled".into(), Value::Bool(true))])
-                    .await?;
+                let reply = self.set_enabled(&op, Value::Bool(true)).await?;
                 crate::core::require_ok(&reply)?;
             }
             Ok(())

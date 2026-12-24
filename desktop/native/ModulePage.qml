@@ -449,10 +449,13 @@ RowLayout {
                 notice("",()=>s("remap_get_status").supported===false?"Button mapping unavailable. "+(s("remap_get_status").reason || ""):s("remap_get_status").error || ""),
                 switcher("Enable button mapping",()=>s("remap_get_status").enabled,"remap_set_enabled",null,{available:()=>!!s("remap_get_status").supported,
                     note:()=>Remap.enableNote(s("remap_get_status"))}),
+                choices("Settings for this game",()=>Remap.gameUse(s("remap_get_status")),v=>{ if(v!==Remap.gameUse(s("remap_get_status")))change("remap_set_per_game",[s("remap_get_status").app_id,v==="game"]); },
+                    ()=>Remap.USES,{kind:"options",visible:()=>Remap.mappingEditable(s("remap_get_status")) && !!s("remap_get_status").app_id,
+                        note:()=>Tdp.scopeNote(Remap.gameUse(s("remap_get_status")),gameTitle(s("remap_get_status").app_id))}),
                 // As in Decky: the choices wait for mapping to be on, and an unsupported controller shows none of them.
-                ...Remap.BUTTONS.map(b=>choices(b.label,()=>s("remap_get_status")[b.id+"_action"],v=>change("remap_set_action",[b.id,v]),()=>s("remap_get_status").actions || [],
+                ...Remap.BUTTONS.map(b=>choices(b.label,()=>s("remap_get_status")[b.id+"_action"],v=>change("remap_set_action",[b.id,v,Remap.scope(s("remap_get_status"))]),()=>s("remap_get_status").actions || [],
                     {note:b.note,visible:()=>s("remap_get_status").supported===true,available:()=>Remap.mappingEditable(s("remap_get_status"))})),
-                action("Restore defaults","remap_restore_defaults",null,{button:"Restore",visible:()=>s("remap_get_status").supported===true})
+                action("Restore defaults","remap_restore_defaults",()=>[Remap.scope(s("remap_get_status"))],{button:"Restore",visible:()=>s("remap_get_status").supported===true})
             ]},{title:Remap.CONTROLLER_TITLE,icon:"controller",visible:()=>Remap.controllerShown(s("remap_get_status")),fields:[
                 choices(Remap.CONTROLLER_LABEL,()=>Remap.controllerValue(s("remap_get_status")),v=>{ if(v!==Remap.controllerValue(s("remap_get_status")))change("remap_set_controller",[v]); },
                     ()=>s("remap_get_status").controllers || [],{note:()=>Remap.controllerNote(s("remap_get_status"))}),

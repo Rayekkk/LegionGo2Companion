@@ -8,7 +8,10 @@ use std::collections::{BTreeMap, HashMap};
 use dk::Error;
 use serde_json::{Map, Value, json};
 
+use crate::core::active_app::{DEFAULT_APP, app_id};
+
 pub(crate) const MAX_PROFILE_BYTES: usize = 128 * 1024;
+const MAX_GAMES: usize = 512;
 pub(crate) const PROFILE_NAME: &str = "Legion Go 2 Companion Buttons";
 
 /// Each button: its id, InputPlumber's name for it and the one in our mapping.
@@ -91,27 +94,81 @@ pub(crate) fn actions_json() -> Value {
     )
 }
 
+/// The buttons of one game.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct GameButtons {
+    /// False: kept for later, the game uses the global ones.
+    pub active: bool,
+    /// By button; one that is missing has the global action.
+    pub actions: BTreeMap<&'static str, String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RemapState {
     pub enabled: bool,
-    /// By button; one that is missing has `default`.
+    /// The global ones, by button; one that is missing has `default`.
     pub actions: BTreeMap<&'static str, String>,
+    /// By app id.
+    pub games: BTreeMap<String, GameButtons>,
+    /// The running game, "" for none. Not saved.
+    pub game: String,
     pub baseline_profile: Option<String>,
     /// What was active before a change that is not confirmed yet.
     pub previous_actions: Option<BTreeMap<&'static str, String>>,
 }
 
 impl RemapState {
-    pub(crate) fn action(&self, button: &str) -> &str {
+    /// The running game when it uses its own buttons, else "".
+    pub(crate) fn scope(&self) -> &str {
+        match self.games.get(&self.game) {
+            Some(own) if own.active => &self.game,
+            _ => "",
+        }
+    }
+
+    fn global(&self, button: &str) -> &str {
         self.actions.get(button).map_or("default", String::as_str)
     }
 
+    /// The action that counts now: the running game's or the global one.
+    pub(crate) fn action(&self, button: &str) -> &str {
+        let own = self.games.get(self.scope());
+        own.and_then(|own| own.actions.get(button))
+            .map_or_else(|| self.global(button), String::as_str)
+    }
+
+    /// Change what [`RemapState::action`] reads.
     pub(crate) fn set_action(&mut self, button: &'static str, action: &str) {
-        if action == "default" {
+        let scope = self.scope().to_owned();
+        if let Some(own) = self.games.get_mut(&scope) {
+            own.actions.insert(button, action.to_owned());
+        } else if action == "default" {
             self.actions.remove(button);
         } else {
             self.actions.insert(button, action.to_owned());
         }
+    }
+
+    /// Whether the running game uses its own buttons; the first time they are those it had until now.
+    pub(crate) fn set_per_game(&mut self, on: bool) -> Result<(), Error> {
+        let known = self.games.contains_key(&self.game);
+        if on && !known {
+            if self.games.len() >= MAX_GAMES {
+                return Err(remap_err(
+                    "The limit of games with their own buttons has been reached.",
+                ));
+            }
+            let actions = BUTTONS.map(|(button, ..)| (button, self.global(button).to_owned()));
+            let actions = actions.into();
+            let own = GameButtons {
+                active: on,
+                actions,
+            };
+            self.games.insert(self.game.clone(), own);
+        } else if let Some(own) = self.games.get_mut(&self.game) {
+            own.active = on;
+        }
+        Ok(())
     }
 
     /// From the saved `state` and `extras`. Nothing in `extras` is an error: a bad entry is left out alone.
@@ -158,6 +215,21 @@ impl RemapState {
                 previous.entry(button).or_insert(action.to_owned());
             }
         }
+        for (id, saved) in extras["games"].as_object().into_iter().flatten() {
+            if id == DEFAULT_APP || app_id(&json!(id)).is_none() || !saved.is_object() {
+                continue;
+            }
+            let actions = BUTTONS.into_iter().filter_map(|(button, ..)| {
+                let action = saved["buttons"][button].as_str();
+                let action = action.filter(|action| is_valid_action(action))?;
+                Some((button, action.to_owned()))
+            });
+            let own = GameButtons {
+                active: saved["active"] == true,
+                actions: actions.collect(),
+            };
+            state.games.insert(id.clone(), own);
+        }
         Ok(state)
     }
 
@@ -173,8 +245,8 @@ impl RemapState {
         });
         json!({
             "enabled": self.enabled,
-            "desktop_action": self.action("desktop"),
-            "page_action": self.action("page"),
+            "desktop_action": self.global("desktop"),
+            "page_action": self.global("page"),
             "baseline_profile": self.baseline_profile,
             "previous_actions": previous,
         })
@@ -186,8 +258,13 @@ impl RemapState {
         buttons.retain(|button, _| !in_state(button));
         let mut previous = self.previous_actions.clone().unwrap_or_default();
         previous.retain(|button, action| !previous_in_state(button, action));
+        let games = self.games.iter().map(|(id, own)| {
+            let own = json!({"active": own.active, "buttons": own.actions});
+            (id.clone(), own)
+        });
         Map::from_iter([
             ("buttons".to_owned(), json!(buttons)),
+            ("games".to_owned(), games.collect()),
             ("previous".to_owned(), json!(previous)),
         ])
     }
@@ -508,15 +585,14 @@ pub(crate) fn expected_blocks(
 fn wanted_blocks(state: &RemapState, button: &str, now: &[String]) -> Result<Vec<String>, Error> {
     let action = state.action(button);
     if action == "default" && !in_state(button) {
-        let previous = state.previous_actions.as_ref().and_then(|p| p.get(button));
-        let made = match previous.filter(|action| *action != "default") {
-            Some(action) => Some(render_mapping(button, action)?),
-            None => None,
-        };
-        if !now
-            .iter()
-            .any(|b| made.as_deref().is_some_and(|made| mapping_matches(b, made)))
-        {
+        let mut made = owned_actions(state, button);
+        made.retain(|action| *action != "default");
+        let made = made
+            .into_iter()
+            .map(|action| render_mapping(button, action));
+        let made = made.collect::<Result<Vec<_>, _>>()?;
+        let ours = |block: &String| made.iter().any(|made| mapping_matches(block, made));
+        if !now.iter().any(ours) {
             return Ok(now.to_vec());
         }
     }
@@ -671,12 +747,17 @@ pub(crate) fn profile_matches(profile: &str, state: &RemapState) -> bool {
     })
 }
 
+/// Every action a mapping of ours can have, the one that counts now first. Those of all games: after a crash, or a
+/// stay on 3.0.0, nobody knows for which one the active profile was made.
 pub(crate) fn owned_actions<'a>(state: &'a RemapState, button: &str) -> Vec<&'a str> {
     let mut actions = vec![state.action(button)];
-    if let Some(previous) = state.previous_actions.as_ref().and_then(|p| p.get(button))
-        && !actions.contains(&previous.as_str())
-    {
-        actions.push(previous);
+    let previous = state.previous_actions.iter().filter_map(|p| p.get(button));
+    let games = state.games.values().filter_map(|g| g.actions.get(button));
+    let more = previous.chain(games).map(String::as_str);
+    for action in std::iter::once(state.global(button)).chain(more) {
+        if !actions.contains(&action) {
+            actions.push(action);
+        }
     }
     actions
 }
