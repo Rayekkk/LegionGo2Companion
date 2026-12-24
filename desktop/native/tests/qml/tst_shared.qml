@@ -580,6 +580,10 @@ TestCase {
         verify(first.indexOf("rgb_get_status")<0,"Lighting has its own page");
         fake.clock=11;compare(model.panelMethods().slice().sort(),["controller_get_status","firmware_get_status"].sort());
         fake.clock=13;verify(model.panelMethods().indexOf("remap_get_status")>=0);
+        fake.clock=14;verify(model.panelMethods().indexOf("remap_get_status")<0);
+        model.snapshots=Object.assign({},model.snapshots,{remap_get_status:{controller_trial:{id:"ds5-edge",seconds_left:9}}});
+        verify(model.panelMethods().indexOf("remap_get_status")>=0,"each second while a controller type is on trial");
+        model.snapshots=Object.assign({},model.snapshots,{remap_get_status:{}});
         model.page="rgb";compare(model.panelMethods().join(","),"rgb_get_status");model.page="controller";
         model.diagnosticToken="test-token";model.page="battery";
         const stop=fake.calls.find(c=>c.method==="controller_stop_diagnostics");

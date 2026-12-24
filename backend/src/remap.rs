@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 
-//! Mapping of the Desktop, Page, M1 and M2 buttons through InputPlumber.
+//! Mapping of the Desktop, Page, M1 and M2 buttons through InputPlumber, and the kind of its virtual pad (`target.rs`).
 //!
 //! `remap_settings.json` has two keys. `state` is as 3.0.0 wrote it, with the choices for Desktop and Page: 3.0.0
 //! refuses one with more buttons, and keeps a key it does not know. `extras` has the rest: `buttons` (the action of
 //! M1 and M2, absent for Default) and `previous` (theirs before a change that is not confirmed yet, and one of Desktop
-//! or Page that 3.0.0 does not know).
+//! or Page that 3.0.0 does not know), `controller` (the chosen kind of virtual pad, absent for Steam Deck) and
+//! `target_applied` (the kind we set, until it is given back).
 
 mod profile;
+mod target;
 #[cfg(test)]
 mod tests;
 
@@ -66,6 +68,8 @@ trait RemapHw: Send + Sync {
     fn system_stopping(&self) -> bool;
     /// Wait until the mapped buttons are released, for a limited time; false when one is still pressed.
     fn wait_released(&self, root: &Root) -> bool;
+    /// Whether the switch on the right controller surely stands on FPS.
+    fn fps_mode(&self, op: &Op) -> bool;
 }
 
 struct RealHw;
@@ -89,6 +93,10 @@ impl RemapHw for RealHw {
     fn wait_released(&self, root: &Root) -> bool {
         crate::controller::wait_released(root, Console::Go2)
     }
+
+    fn fps_mode(&self, op: &Op) -> bool {
+        crate::controller::fps_mode(op, Console::Go2)
+    }
 }
 
 struct Inner {
@@ -97,6 +105,10 @@ struct Inner {
     device_path: String,
     last_error: String,
     service_watch: ProcessWatch,
+    trial: Option<target::Trial>,
+    /// A kind of pad could not be set, or the pad died: not again before the next choice, wake or controller event.
+    refused: bool,
+    target_error: String,
 }
 
 impl Inner {
@@ -107,8 +119,19 @@ impl Inner {
             device_path: String::new(),
             last_error: String::new(),
             service_watch: ProcessWatch::default(),
+            trial: None,
+            refused: false,
+            target_error: String::new(),
         }
     }
+}
+
+/// The keys of `extras` in the file, also those of a later version.
+fn saved_extras(store: &Store) -> Result<Map<String, Value>, Error> {
+    Ok(match store.get("extras")? {
+        Some(Value::Object(saved)) => saved,
+        _ => Map::new(),
+    })
 }
 
 #[derive(Clone)]
@@ -116,6 +139,8 @@ struct Worker {
     inner: Arc<Mutex<Inner>>,
     op_lock: Arc<Mutex<()>>,
     hw: Arc<dyn RemapHw>,
+    /// Whether a kind of virtual pad may be chosen.
+    offered: fn(&str) -> bool,
 }
 
 impl Worker {
@@ -150,10 +175,7 @@ impl Worker {
         let ours = state.extras_json();
         let sanitized = RemapState::sanitize(&state.to_json(), &Value::Object(ours.clone()))?;
         let store = self.open_store(env)?;
-        let mut extras = match store.get("extras")? {
-            Some(Value::Object(saved)) => saved,
-            _ => Map::new(),
-        };
+        let mut extras = saved_extras(&store)?;
         extras.extend(ours);
         store.set("state", sanitized.to_json())?;
         store.set("extras", extras)?;
@@ -411,8 +433,15 @@ impl Worker {
         self.restore_if_owned_locked(env, &state)
     }
 
+    /// The profile and the virtual pad, also when one of them fails; the first error is returned.
+    fn give_back(&self, env: &Env) -> Result<(), Error> {
+        let profile = self.restore_current_if_owned(env);
+        let target = self.restore_target(env);
+        profile.and(target)
+    }
+
     fn restore_at_unload(&self, env: &Env) -> Result<bool, Error> {
-        match self.restore_current_if_owned(env) {
+        match self.give_back(env) {
             Ok(_) => Ok(true),
             Err(exc) => {
                 if self.hw.system_stopping() {
@@ -440,10 +469,10 @@ impl Worker {
         out.insert("reason".into(), json!(""));
         out.insert("error".into(), json!(last_error));
 
-        match self
-            .find_device()
-            .and_then(|(path, _)| self.get_profile(&path))
-        {
+        let device = self.find_device();
+        let path = device.as_ref().ok().map(|(path, _)| path.as_str());
+        self.target_status(env, path, &mut out)?;
+        match device.and_then(|(path, _)| self.get_profile(&path)) {
             Ok(current) => {
                 out.insert("supported".into(), json!(true));
                 out.insert("profile_name".into(), json!(profile_name(&current)));
@@ -530,8 +559,16 @@ impl Worker {
         self.status(env)
     }
 
+    /// False when something is to be tried again.
     fn repair(&self, env: &Env) -> bool {
         let _guard = self.op_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mapped = self.keep_mapping(env);
+        // after the profile, which may bring its own kind of pad
+        let target = self.repair_target(env);
+        mapped && target
+    }
+
+    fn keep_mapping(&self, env: &Env) -> bool {
         let state = match self.load_state(env) {
             Ok(s) => s,
             Err(exc) => {
@@ -592,8 +629,11 @@ async fn watch(
     let mut retry_delay = RESUME_CHECK;
 
     loop {
+        // a trial that is over while nothing may be changed waits like the rest
+        let left = worker.trial_left().filter(|left| !left.is_zero());
+        let wait = left.map_or(RESUME_CHECK, |left| left.min(RESUME_CHECK));
         let woken = tokio::select! {
-            waited = op.wait_stop(RESUME_CHECK) => {
+            waited = op.wait_stop(wait) => {
                 waited?;
                 false
             }
@@ -604,8 +644,9 @@ async fn watch(
         }
         let now = Instant::now();
         let resumed = resume.resumed();
-        let controller_event = woken || woke_flag.swap(false, Ordering::SeqCst);
+        let controller_event = woke_flag.swap(false, Ordering::SeqCst);
         if resumed || controller_event {
+            worker.forget_target();
             settle_until = now + SETTLE_WINDOW;
             retry_at = None;
             retry_delay = RESUME_CHECK;
@@ -620,12 +661,11 @@ async fn watch(
         let due = match retry_at {
             Some(at) => now >= at,
             None => {
-                controller_event
-                    || now < settle_until
-                    || now.saturating_duration_since(last_check) >= CHECK_INTERVAL
+                now < settle_until || now.saturating_duration_since(last_check) >= CHECK_INTERVAL
             }
         };
-        if due {
+        let trial_over = worker.trial_left().is_some_and(|left| left.is_zero());
+        if due || woken || trial_over {
             let w = worker.clone();
             let repaired = op.blocking(move |op| Ok(w.repair(&op.env))).await;
             last_check = Instant::now();
@@ -649,15 +689,16 @@ pub struct Remap {
     monitor: RefCell<Option<Monitor>>,
     wake: Arc<Notify>,
     woke_flag: Arc<AtomicBool>,
+    offered: fn(&str) -> bool,
 }
 
 impl Remap {
     /// Create the module.
     pub fn new(_env: &Env) -> Self {
-        Self::with_hw(Arc::new(RealHw))
+        Self::with_hw(Arc::new(RealHw), target::offered)
     }
 
-    fn with_hw(hw: Arc<dyn RemapHw>) -> Self {
+    fn with_hw(hw: Arc<dyn RemapHw>, offered: fn(&str) -> bool) -> Self {
         Self {
             inner: Arc::new(Mutex::new(Inner::new())),
             op_lock: Arc::new(Mutex::new(())),
@@ -665,6 +706,7 @@ impl Remap {
             monitor: RefCell::new(None),
             wake: Arc::new(Notify::new()),
             woke_flag: Arc::new(AtomicBool::new(false)),
+            offered,
         }
     }
 
@@ -673,12 +715,18 @@ impl Remap {
             inner: self.inner.clone(),
             op_lock: self.op_lock.clone(),
             hw: self.hw.clone(),
+            offered: self.offered,
         }
     }
 
     async fn mutate_reply(&self, op: &Op, changes: Vec<(String, Value)>) -> Result<Value, Error> {
         let w = self.worker();
         let res = op.blocking(move |op| w.mutate(&op.env, &changes)).await;
+        self.reply(op, res).await
+    }
+
+    /// The new status, also with a refusal.
+    async fn reply(&self, op: &Op, res: Result<Value, Error>) -> Result<Value, Error> {
         match res {
             Ok(status) => Ok(ok(Some(status))),
             Err(exc) => {
@@ -710,6 +758,7 @@ impl Module for Remap {
         let woke_flag = self.woke_flag.clone();
         Box::pin(async move {
             worker.lock().service_watch.clear();
+            worker.forget_target();
             let w = worker.clone();
             op.blocking(move |op| {
                 w.load_state(&op.env)?;
@@ -757,6 +806,22 @@ impl Module for Remap {
                 "remap_restore_defaults" => {
                     let defaults = BUTTONS.map(|(b, ..)| (format!("{b}_action"), json!("default")));
                     self.mutate_reply(&op, defaults.into()).await
+                }
+                "remap_set_controller" => {
+                    let kind = args.into_iter().next().unwrap_or_default();
+                    let w = self.worker();
+                    let choose =
+                        move |op: &Op| w.choose_target(op, kind.as_str().unwrap_or_default());
+                    let res = op.blocking(choose).await;
+                    // the watch learns of the trial, or brings the saved kind back after a failure
+                    self.wake.notify_one();
+                    self.reply(&op, res).await
+                }
+                "remap_keep_controller" => {
+                    let w = self.worker();
+                    let res = op.blocking(move |op| w.confirm_target(&op.env)).await;
+                    self.wake.notify_one();
+                    self.reply(&op, res).await
                 }
                 _ => Err(Error::refusal(format!("Unknown remap call: {rpc}"))),
             }
@@ -810,9 +875,7 @@ impl Module for Remap {
                 m.stop().await;
             }
             let w = worker.clone();
-            let res = op
-                .blocking(move |op| w.restore_current_if_owned(&op.env))
-                .await;
+            let res = op.blocking(move |op| w.give_back(&op.env)).await;
             worker.lock().service_watch.clear();
             if let Err(exc) = res {
                 op.env
@@ -835,7 +898,9 @@ impl Module for Remap {
             let reply = self
                 .mutate_reply(&op, vec![("enabled".into(), Value::Bool(false))])
                 .await?;
-            crate::core::require_ok(&reply)
+            let w = self.worker();
+            let target = op.blocking(move |op| w.withdraw_target(&op.env)).await;
+            crate::core::require_ok(&reply).and(target)
         })
     }
 
@@ -863,6 +928,10 @@ impl Module for Remap {
 
     fn controller_event(&self) {
         self.woke_flag.store(true, Ordering::SeqCst);
+        self.wake.notify_one();
+    }
+
+    fn virtual_pad(&self) {
         self.wake.notify_one();
     }
 

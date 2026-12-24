@@ -77,6 +77,12 @@ impl Tools for Fake {
             a if a.contains("DaemonVersion") => Some(json!({"data": "2.0.18"}).to_string()),
             a if a.contains("GetDevices") => Some(json!({"data": [[device, other]]}).to_string()),
             a if a.contains(" tree ") => Some(format!("/org\n{composite}\n{composite}/x\n")),
+            a if a.contains("TargetDevices") => {
+                let paths = ["mouse0", "gamepad0"].map(|name| format!("/target/{name}"));
+                Some(json!({"data": paths}).to_string())
+            }
+            a if a.contains("/target/mouse0") => Some(json!({"data": "mouse"}).to_string()),
+            a if a.contains("/target/gamepad0") => Some(json!({"data": "ds5-edge"}).to_string()),
             a if a.contains(composite) => Some(json!({"data": "Legion Go 2"}).to_string()),
             "/usr/bin/iw phy" => Some(
                 "Wiphy phy0\n\tPermanent MAC: 12:34:56:78:9A:BC\n\tSSID: MyHomeNet\n\
@@ -364,7 +370,8 @@ fn the_finished_report_has_every_section_and_nothing_private() {
          status=Charging model_name=L24D4PG3\nperipheral2 type=Battery\n",
         "== RyzenAdj limits ==\nnot installed or not verified",
         "USB 17ef:61eb product=Legion Controller bcdDevice=0101 drivers=none\n",
-        "InputPlumber CompositeDevice0: Legion Go 2\n",
+        "InputPlumber CompositeDevice0: Legion Go 2\n\
+         InputPlumber CompositeDevice0 targets: ds5-edge, mouse\n",
         "hwmon5 name=lenovo_wmi_other files=fan1_input,pwm1_enable fan1_input=3100\nhwmon6 name=mt7925_phy0\n\
          hwmon7 name=<removed>\n",
         "conflicting fan drivers: none\nEC ports 0x4E-0x4F claimed by: none\n/dev/port open by: none\n",
@@ -403,7 +410,7 @@ fn programs_get_fixed_arguments_a_time_limit_and_start_no_service() {
     let tools = Arc::new(Fake::default());
     collect::collect(&context(&root, facts(), &tools));
     let calls = tools.calls.lock().unwrap();
-    assert_eq!(calls.len(), 6);
+    assert_eq!(calls.len(), 9);
     for (args, lang, limit) in &*calls {
         assert!(*limit <= collect::COMMAND_LIMIT && lang == "C.UTF-8");
         let bus = args.starts_with("/usr/bin/busctl --system --auto-start=no ");

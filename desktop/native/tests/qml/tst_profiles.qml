@@ -353,7 +353,7 @@ TestCase {
         const hidden=["Fan Control","Vibration","Button mapping","Gyro & touchpad","Display"],kept=["TDP","Lighting","Battery","Wi-Fi"];
         fake.data=Object.assign({},fake.data,{get_version:all,rgb_get_status:{settings:{control_enabled:true},rgb:{supported:true},power_led:{supported:true,current:true}}});
         panel.page="controller";
-        compare(panel.cards.map(card=>card.owner).join(","),"vibration,remap,controller,controller,controller,firmware");
+        compare(panel.cards.map(card=>card.owner).join(","),"vibration,remap,remap,controller,controller,controller,firmware");
         for(const name of hidden.concat(kept))verify(field("modules",name).visible(),name);
         compare(field("modules","Lighting").note(),"Stick lights and power button light. Off: the previous lighting returns.");
         verify(field("rgb","Power button light").visible());
@@ -575,7 +575,7 @@ TestCase {
             vibe_is_ready:{ready:true},vibe_get_settings:{settings:{},app_id:"0",profile_id:"0"},
             rgb_get_status:{settings:{control_enabled:true},rgb:{supported:true}},remap_get_status:{supported:true}});
         panel.page="controller";
-        compare(panel.cards.map(card=>card.owner).join(","),"vibration,remap,controller,controller,controller,firmware","Firmware stays last");
+        compare(panel.cards.map(card=>card.owner).join(","),"vibration,remap,remap,controller,controller,controller,firmware","Firmware stays last");
         const firmware=panel.cards.find(c=>c.owner==="firmware");
         verify(firmware!==undefined);
         panel.page="rgb";compare(panel.cards.map(card=>card.owner).join(","),"rgb,rgb");panel.page="controller";
@@ -679,6 +679,22 @@ TestCase {
         compare(field("vibration","Vibration strength").choices().map(c=>c.label).join(),"Off,Low,Medium,High");
         compare(field("vibration","Vibration mode").choices().map(c=>c.label).join(),"FPS,Racing,Standard,SPG,RPG");
         verify(!field("vibration","Touchpad strength").available(),"touchpad strength waits for touchpad vibration");
+    }
+    function test_controllerTypeIsOfferedOnlyWithAChoiceAndKeptOnTrial() {
+        const status=extra=>Object.assign({supported:true,enabled:false,actions:[],controller:"deck-uhid",controller_active:null,controller_trial:null,controller_error:"",
+            controllers:[{id:"deck-uhid",label:"Steam Deck"},{id:"ds5-edge",label:"DualSense Edge"}]},extra);
+        const show=extra=>{ fake.data=Object.assign({},fake.data,{remap_get_status:status(extra)}); };
+        const card=()=>panel.forms().remap.find(item=>item.title==="Controller type");
+        show({controllers:[{id:"deck-uhid",label:"Steam Deck"}]});verify(!card().visible());
+        show({});verify(card().visible());
+        const list=field("remap","Steam sees"),keep=field("remap","Keep this controller?");
+        compare(list.get(),"deck-uhid");verify(!keep.visible());verify(list.available(),"button mapping is off");
+        list.set("deck-uhid");compare(fake.calls.length,0);
+        list.set("ds5-edge");compare(fake.calls[0].method,"remap_set_controller");compare(fake.calls[0].args[0],"ds5-edge");
+        show({controller_active:"ds5-edge",controller_trial:{id:"ds5-edge",seconds_left:12}});
+        compare(list.get(),"ds5-edge");verify(keep.visible());compare(keep.note(),"12 s left");
+        keep.set();compare(fake.calls[1].method,"remap_keep_controller");
+        show({controller_error:"It failed."});compare(list.note(),"It failed.");verify(!keep.visible());
     }
     function test_remapChoicesWaitForMapping() {
         fake.data=Object.assign({},fake.data,{remap_get_status:{supported:true,enabled:false,active:false,actions:[{id:"default",label:"Default"}]}});

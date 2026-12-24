@@ -218,6 +218,9 @@ pub trait Module {
     /// A controller came or went, or its driver did.
     fn controller_event(&self) {}
 
+    /// InputPlumber's virtual pad came or may be gone, also by a change of ours.
+    fn virtual_pad(&self) {}
+
     /// Controller maintenance ended: the pads may have other device paths now.
     fn resumed(&self) {}
 }

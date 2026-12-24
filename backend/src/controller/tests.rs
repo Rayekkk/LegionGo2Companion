@@ -1533,7 +1533,8 @@ mod diagnostics {
             assert_eq!(test["physical"]["invalid_reports"], 1);
             let text = "The controller disconnected.";
             assert_eq!(test["physical"]["error"], text);
-            let text = "The controller report endpoint is unavailable.";
+            let text =
+                "Steam readings are available only while Steam sees a Steam Deck controller.";
             assert_eq!(test["virtual"]["error"], text);
             let records = rig.env.diag.records();
             let streams: Vec<_> = records

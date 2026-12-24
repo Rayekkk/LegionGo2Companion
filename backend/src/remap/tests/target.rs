@@ -1,0 +1,579 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
+
+//! The kind of virtual pad: chosen, tried, kept, set again and given back.
+
+use super::super::target::{DECK, KINDS, offered};
+use super::*;
+
+const EDGE: &str = "ds5-edge";
+const XBOX: &str = "xbox-elite";
+/// One nobody here ever sets.
+const OTHER: &str = "xb360";
+const DEAD: &str = "The virtual controller stopped working. Companion is restoring it.";
+const UNCHANGED: &str = "InputPlumber did not change the controller type. Try again.";
+
+fn kind(id: &str) -> Pad {
+    Pad::Kind(id.to_owned())
+}
+
+impl Rig {
+    async fn choose(&self, id: &str) -> Value {
+        self.call("remap_set_controller", vec![json!(id)]).await
+    }
+
+    async fn keep(&self) -> Value {
+        self.call("remap_keep_controller", vec![]).await
+    }
+
+    async fn status(&self) -> Value {
+        self.call("remap_get_status", vec![]).await
+    }
+
+    /// Started, past its first checks, with this kind chosen and kept.
+    async fn with(id: &str) -> Self {
+        let rig = Self::new();
+        rig.start().await;
+        rig.seconds(40).await;
+        assert_eq!(rig.choose(id).await["ok"], true);
+        assert_eq!(rig.keep().await["ok"], id != DECK, "{id}");
+        rig.state().sets.clear();
+        rig
+    }
+
+    fn pad(&self) -> Pad {
+        self.state().pad.clone()
+    }
+
+    /// Something else makes the pad this; InputPlumber's new device is seen a second later.
+    async fn becomes(&self, pad: Pad) {
+        self.state().pad = pad;
+        self.module.virtual_pad();
+        self.seconds(1).await;
+    }
+
+    fn asked(&self) -> Vec<String> {
+        self.state()
+            .sets
+            .iter()
+            .map(|(kind, _)| kind.clone())
+            .collect()
+    }
+
+    fn extra(&self, key: &str) -> Value {
+        self.file()["extras"][key].clone()
+    }
+}
+
+#[test]
+fn a_kind_is_on_trial_until_it_is_kept() {
+    run(async {
+        let rig = Rig::new();
+        rig.start().await;
+        let reply = rig.choose(EDGE).await;
+        assert_eq!(reply["ok"], true, "{reply}");
+        let state = &reply["state"];
+        assert_eq!(state["controller"], DECK);
+        assert_eq!(state["controller_active"], EDGE);
+        let trial = json!({"id": EDGE, "seconds_left": 15});
+        assert_eq!(state["controller_trial"], trial);
+        assert_eq!(rig.pad(), kind(EDGE));
+        rig.seconds(10).await;
+        assert_eq!(rig.status().await["controller_trial"]["seconds_left"], 5);
+        assert_eq!(rig.extra("controller"), Value::Null);
+        assert_eq!(rig.extra("target_applied"), EDGE);
+
+        let reply = rig.keep().await;
+        assert_eq!(reply["state"]["controller"], EDGE);
+        assert_eq!(reply["state"]["controller_trial"], Value::Null);
+        assert_eq!(rig.extra("controller"), EDGE);
+        rig.seconds(100).await;
+        assert_eq!((rig.pad(), rig.asked()), (kind(EDGE), vec![EDGE.into()]));
+        // back without a question, and nothing of ours is left
+        let reply = rig.choose(DECK).await;
+        assert_eq!(reply["state"]["controller"], DECK);
+        assert_eq!(reply["state"]["controller_trial"], Value::Null);
+        assert_eq!(rig.pad(), kind(DECK));
+        for key in ["controller", "target_applied"] {
+            assert_eq!(rig.extra(key), Value::Null);
+        }
+        rig.unload().await;
+    });
+}
+
+#[test]
+fn a_kind_that_is_not_kept_gives_way_to_the_saved_one_after_15_seconds() {
+    run(async {
+        for saved in [DECK, EDGE] {
+            let rig = Rig::with(saved).await;
+            rig.choose(XBOX).await;
+            rig.seconds(14).await;
+            assert_eq!(rig.pad(), kind(XBOX));
+            rig.seconds(2).await;
+            assert_eq!(rig.pad(), kind(saved));
+            let refused = rig.keep().await;
+            assert_eq!(refused["ok"], false);
+            assert_eq!(refused["state"]["controller"], saved);
+            assert_eq!(rig.pad(), kind(saved));
+            rig.unload().await;
+            assert_eq!(rig.pad(), kind(DECK));
+        }
+    });
+}
+
+#[test]
+fn with_steam_deck_the_pad_is_never_asked_for() {
+    run(async {
+        let rig = Rig::new();
+        rig.start().await;
+        rig.enable(true).await;
+        rig.set("m1", "f1").await;
+        rig.choose(DECK).await;
+        rig.module.virtual_pad();
+        rig.seconds(100).await;
+        rig.module.withdraw(rig.op()).await.unwrap();
+        rig.unload().await;
+        rig.module.uninstall(rig.op()).await.unwrap();
+        assert!(rig.asked().is_empty());
+        assert_eq!(rig.state().pad_reads, 0);
+    });
+}
+
+/// The kinds of the table that the user may not choose yet.
+#[test]
+fn only_an_offered_kind_can_be_chosen_or_is_used() {
+    run(async {
+        for (id, label, open) in KINDS {
+            let mut rig = Rig::new();
+            let file = json!({"extras": {"controller": id}}).to_string();
+            rig.scratch.write("settings/remap_settings.json", &file);
+            Rc::get_mut(&mut rig.module).unwrap().offered = offered;
+            rig.start().await;
+            let status = rig.status().await;
+            let used = if open { id } else { DECK };
+            assert_eq!(status["controller"], used);
+            assert_eq!(rig.pad(), kind(used));
+            let shown = status["controllers"].as_array().unwrap();
+            assert_eq!(shown.contains(&json!({"id": id, "label": label})), open);
+            let reply = rig.choose(id).await;
+            assert_eq!(reply["ok"], open, "{reply}");
+            rig.unload().await;
+        }
+        let rig = Rig::new();
+        rig.start().await;
+        for bad in [json!(OTHER), json!(""), Value::Null] {
+            let reply = rig.call("remap_set_controller", vec![bad]).await;
+            assert_eq!(reply["error"], "Unsupported controller type.");
+        }
+        rig.unload().await;
+    });
+}
+
+/// It is still given back when it was set by a version that offered it.
+#[test]
+fn a_kind_no_longer_offered_is_cleaned_up() {
+    run(async {
+        let mut rig = Rig::new();
+        let extras = json!({"controller": EDGE, "target_applied": EDGE});
+        let file = json!({"extras": extras}).to_string();
+        rig.scratch.write("settings/remap_settings.json", &file);
+        rig.state().pad = kind(EDGE);
+        Rc::get_mut(&mut rig.module).unwrap().offered = |id| id == DECK;
+        rig.start().await;
+        assert_eq!(rig.pad(), kind(DECK));
+        rig.unload().await;
+    });
+}
+
+/// SteamOS puts Steam Deck on every new device; InputPlumber's own default there is an Xbox pad.
+#[test]
+fn the_choice_is_set_again_on_a_new_device_also_with_mapping_off() {
+    run(async {
+        for (chosen, mapping) in [(EDGE, false), (EDGE, true), (XBOX, false)] {
+            let rig = Rig::with(chosen).await;
+            rig.enable(mapping).await;
+            rig.seconds(40).await;
+            rig.becomes(kind(XBOX)).await;
+            assert_eq!(rig.pad(), kind(XBOX), "not Steam Deck and not ours");
+            rig.becomes(kind(DECK)).await;
+            assert_eq!(rig.pad(), kind(chosen));
+            // without the event
+            rig.state().pad = kind(DECK);
+            rig.seconds(10).await;
+            assert_eq!(rig.pad(), kind(DECK));
+            rig.seconds(60).await;
+            assert_eq!(rig.pad(), kind(chosen));
+            rig.unload().await;
+        }
+    });
+}
+
+#[test]
+fn a_new_device_or_a_wake_ends_the_trial() {
+    run(async {
+        for saved in [DECK, EDGE] {
+            let deck = |rig: &Rig| rig.state().pad = kind(DECK);
+            let ends: [&dyn Fn(&Rig); 4] = [
+                &|rig| {
+                    deck(rig);
+                    rig.module.virtual_pad();
+                },
+                &|rig| rig.module.controller_event(),
+                &|rig| {
+                    rig.state().pad = Pad::None;
+                    rig.module.virtual_pad();
+                },
+                &|rig| {
+                    let slept = Some(Duration::from_secs(900));
+                    rig.env.clock.sleep_until(slept);
+                },
+            ];
+            for (number, end) in ends.into_iter().enumerate() {
+                let rig = Rig::with(saved).await;
+                rig.choose(XBOX).await;
+                rig.seconds(1).await;
+                end(&rig);
+                rig.seconds(6).await;
+                assert_eq!(rig.status().await["controller_trial"], Value::Null);
+                assert_eq!(rig.keep().await["ok"], false);
+                if rig.pad() == Pad::None {
+                    rig.becomes(kind(DECK)).await;
+                }
+                assert_eq!(rig.pad(), kind(saved), "{number}");
+                assert_ne!(rig.extra("controller"), XBOX);
+                rig.unload().await;
+            }
+        }
+    });
+}
+
+/// The new device came just now and the watch has not looked yet.
+#[test]
+fn only_the_kind_that_runs_can_be_kept() {
+    run(async {
+        let rig = Rig::with(DECK).await;
+        rig.choose(EDGE).await;
+        rig.state().pad = kind(DECK);
+        assert_eq!(rig.keep().await["ok"], false);
+        assert_eq!(rig.extra("controller"), Value::Null);
+        rig.unload().await;
+    });
+}
+
+/// A profile may bring its own kind.
+#[test]
+fn the_kind_is_set_after_the_profile_and_neither_stops_the_other() {
+    run(async {
+        let rig = Rig::with(EDGE).await;
+        rig.enable(true).await;
+        rig.set("page", "f12").await;
+        let loaded = rig.state().load_calls;
+        rig.state().profile = BASELINE_YAML.to_owned();
+        rig.becomes(kind(DECK)).await;
+        assert_eq!(rig.state().sets, [(EDGE.to_owned(), loaded + 1)]);
+        assert!(rig.profile().contains("KeyF12"));
+
+        // the mapping cannot be repaired
+        rig.state().profile = "x".to_owned();
+        rig.becomes(kind(DECK)).await;
+        assert_eq!(rig.pad(), kind(EDGE));
+        // the pad does not answer
+        rig.state().fail_pad = Some(STALLED.into());
+        rig.state().profile = BASELINE_YAML.to_owned();
+        rig.module.controller_event();
+        rig.seconds(1).await;
+        assert!(rig.profile().contains("KeyF12"));
+        assert_eq!(rig.status().await["controller_error"], STALLED);
+        rig.state().fail_pad = None;
+        rig.seconds(6).await;
+        assert_eq!(rig.status().await["controller_error"], "");
+        rig.unload().await;
+        assert_eq!(
+            (rig.profile(), rig.pad()),
+            (BASELINE_YAML.into(), kind(DECK))
+        );
+    });
+}
+
+#[test]
+fn a_kind_another_program_set_is_left_alone() {
+    run(async {
+        let rig = Rig::with(EDGE).await;
+        rig.becomes(kind(OTHER)).await;
+        rig.seconds(100).await;
+        let refused = rig.choose(XBOX).await;
+        assert!(
+            refused["error"]
+                .as_str()
+                .unwrap()
+                .starts_with("Another program")
+        );
+        assert_eq!(refused["state"]["controller_active"], OTHER);
+        assert_eq!(rig.choose(DECK).await["ok"], true);
+        rig.module.withdraw(rig.op()).await.unwrap();
+        rig.unload().await;
+        rig.module.uninstall(rig.op()).await.unwrap();
+        assert_eq!((rig.pad(), rig.asked().len()), (kind(OTHER), 0));
+    });
+}
+
+/// InputPlumber says yes before it does anything.
+#[test]
+fn only_the_kind_that_is_read_back_counts() {
+    run(async {
+        let rig = Rig::with(DECK).await;
+        rig.state().turns = Some(kind(DECK));
+        let reply = rig.choose(EDGE).await;
+        assert_eq!(
+            (&reply["ok"], &reply["error"]),
+            (&json!(false), &json!(UNCHANGED))
+        );
+        assert_eq!(reply["state"]["controller_trial"], Value::Null);
+        rig.seconds(100).await;
+        assert_eq!(rig.asked(), [EDGE], "it is not tried again and again");
+        // a refusal is told in its own words
+        rig.state().fail_set = Some("Access denied".into());
+        assert_eq!(rig.choose(EDGE).await["error"], "Access denied");
+        rig.unload().await;
+    });
+}
+
+#[test]
+fn a_saved_kind_that_fails_is_tried_once_for_each_wake() {
+    run(async {
+        let rig = Rig::with(EDGE).await;
+        rig.state().turns = Some(kind(DECK));
+        rig.becomes(kind(DECK)).await;
+        rig.seconds(200).await;
+        assert_eq!(rig.asked(), [EDGE]);
+        assert_eq!(rig.status().await["controller_error"], UNCHANGED);
+        rig.state().turns = None;
+        rig.module.resumed();
+        rig.seconds(1).await;
+        assert_eq!(rig.pad(), kind(EDGE));
+        assert_eq!(rig.status().await["controller_error"], "");
+        rig.unload().await;
+    });
+}
+
+#[test]
+fn without_a_pad_steam_deck_is_set_at_once() {
+    run(async {
+        let rig = Rig::with(DECK).await;
+        rig.state().turns = Some(Pad::None);
+        assert_eq!(rig.choose(XBOX).await["error"], UNCHANGED);
+        assert_eq!(
+            (rig.pad(), rig.asked()),
+            (kind(DECK), vec![XBOX.into(), DECK.into()])
+        );
+        rig.state().pad = Pad::None;
+        let error = "The controller is not ready. Try again in a moment.";
+        assert_eq!(rig.choose(XBOX).await["error"], error);
+        rig.unload().await;
+    });
+}
+
+/// The restart of InputPlumber brings Steam Deck; a second death within ten minutes would leave no pad at all.
+#[test]
+fn a_dead_pad_is_not_brought_back_before_the_next_wake() {
+    run(async {
+        let rig = Rig::with(XBOX).await;
+        rig.becomes(Pad::Dead).await;
+        assert_eq!(rig.status().await["controller_error"], DEAD);
+        assert_eq!(rig.choose(EDGE).await["error"], DEAD);
+        rig.seconds(5).await;
+        for new in [XBOX, DECK] {
+            rig.becomes(kind(new)).await;
+        }
+        rig.seconds(200).await;
+        assert_eq!((rig.pad(), rig.asked().len()), (kind(DECK), 0));
+        rig.module.controller_event();
+        rig.seconds(1).await;
+        assert_eq!(rig.pad(), kind(XBOX));
+
+        // it dies while it is set
+        rig.state().turns = Some(Pad::Dead);
+        assert_eq!(rig.choose(EDGE).await["error"], DEAD);
+        rig.unload().await;
+    });
+}
+
+#[test]
+fn a_failed_change_between_two_kinds_leaves_the_first_one_ours() {
+    run(async {
+        let rig = Rig::with(EDGE).await;
+        rig.state().turns = Some(kind(EDGE));
+        assert_eq!(rig.choose(XBOX).await["ok"], false);
+        assert_eq!(rig.extra("target_applied"), EDGE);
+        rig.choose(DECK).await;
+        assert_eq!(rig.pad(), kind(DECK));
+        rig.unload().await;
+    });
+}
+
+#[test]
+fn a_failed_change_during_a_trial_brings_the_saved_kind_back() {
+    run(async {
+        let rig = Rig::with(DECK).await;
+        rig.choose(EDGE).await;
+        rig.state().turns = Some(kind(EDGE));
+        assert_eq!(rig.choose(XBOX).await["ok"], false);
+        rig.seconds(1).await;
+        assert_eq!(rig.pad(), kind(DECK));
+        rig.unload().await;
+    });
+}
+
+#[test]
+fn every_way_out_gives_steam_deck_back_and_keeps_the_choice() {
+    run(async {
+        for way in 0..3 {
+            let rig = Rig::with(EDGE).await;
+            match way {
+                0 => rig.unload().await,
+                1 => rig.module.uninstall(rig.op()).await.unwrap(),
+                _ => rig.module.withdraw(rig.op()).await.unwrap(),
+            }
+            assert_eq!(rig.pad(), kind(DECK), "{way}");
+            assert_eq!(rig.extra("controller"), EDGE);
+            assert_eq!(rig.extra("target_applied"), Value::Null);
+            let rig = rig.again();
+            rig.start().await;
+            assert_eq!(rig.pad(), kind(EDGE));
+            rig.unload().await;
+        }
+    });
+}
+
+#[test]
+fn the_pad_is_given_back_although_the_profile_is_not_and_the_other_way_round() {
+    run(async {
+        let rig = Rig::with(EDGE).await;
+        rig.enable(true).await;
+        rig.state().stubborn = true;
+        assert!(rig.module.uninstall(rig.op()).await.is_err());
+        assert_eq!(rig.pad(), kind(DECK));
+        rig.state().stubborn = false;
+
+        let rig = Rig::with(EDGE).await;
+        rig.enable(true).await;
+        rig.state().fail_pad = Some(STALLED.into());
+        let error = rig.module.withdraw(rig.op()).await.unwrap_err();
+        assert_eq!(error.message(), STALLED);
+        assert_eq!(rig.profile(), BASELINE_YAML);
+        rig.state().fail_pad = None;
+        rig.module.withdraw(rig.op()).await.unwrap();
+        assert_eq!(rig.pad(), kind(DECK));
+    });
+}
+
+#[test]
+fn turning_the_module_off_waits_for_a_stalled_inputplumber_but_not_for_a_missing_one() {
+    run(async {
+        let rig = Rig::with(EDGE).await;
+        rig.down(Some(STALLED));
+        assert!(rig.module.withdraw(rig.op()).await.is_err());
+        rig.down(Some(ABSENT));
+        rig.module.withdraw(rig.op()).await.unwrap();
+        rig.unload().await;
+    });
+}
+
+/// Killed in the middle of a trial.
+#[test]
+fn the_next_start_ends_a_trial_that_a_crash_left() {
+    run(async {
+        let rig = Rig::with(DECK).await;
+        rig.choose(XBOX).await;
+        let monitor = rig.module.monitor.borrow_mut().take();
+        monitor.unwrap().stop().await;
+        let rig = rig.again();
+        rig.start().await;
+        assert_eq!(rig.pad(), kind(DECK));
+        assert_eq!(rig.extra("target_applied"), Value::Null);
+        rig.unload().await;
+    });
+}
+
+#[test]
+fn in_fps_mode_only_steam_deck_and_the_saved_kind_can_be_chosen() {
+    run(async {
+        let rig = Rig::with(EDGE).await;
+        rig.state().fps = true;
+        let refused = rig.choose(XBOX).await;
+        assert!(refused["error"].as_str().unwrap().contains("FPS switch"));
+        assert!(rig.asked().is_empty());
+        for kind in [EDGE, DECK] {
+            assert_eq!(rig.choose(kind).await["ok"], true);
+        }
+        rig.unload().await;
+    });
+}
+
+#[test]
+fn a_trial_that_ends_during_controller_maintenance_is_ended_after_it() {
+    run(async {
+        let rig = Rig::with(DECK).await;
+        rig.choose(EDGE).await;
+        rig.seconds(1).await;
+        assert!(rig.env.shared.pause());
+        let refused = rig
+            .module
+            .call(rig.op(), "remap_set_controller", vec![json!(XBOX)]);
+        assert_ne!(refused.await.unwrap()["ok"], true);
+        let reads = rig.state().pad_reads;
+        // a loop without a wait would never let this end
+        rig.seconds(100).await;
+        assert_eq!((rig.pad(), rig.state().pad_reads), (kind(EDGE), reads));
+        rig.env.shared.resume();
+        rig.seconds(6).await;
+        assert_eq!(rig.pad(), kind(DECK));
+        rig.unload().await;
+    });
+}
+
+#[test]
+fn bad_entries_are_left_out_and_the_buttons_keep_the_choice() {
+    run(async {
+        for bad in [
+            json!(5),
+            json!([EDGE]),
+            json!("jump"),
+            json!(DECK),
+            Value::Null,
+        ] {
+            let rig = Rig::new();
+            let file = json!({"extras": {"controller": bad, "target_applied": bad, "buttons": {"m2": "f3"}}});
+            let path = "settings/remap_settings.json";
+            rig.scratch.write(path, &file.to_string());
+            rig.start().await;
+            assert_eq!(rig.status().await["controller"], DECK, "{bad}");
+            assert_eq!(rig.status().await["m2_action"], "f3");
+            assert_eq!(rig.state().pad_reads, 0);
+            rig.unload().await;
+        }
+        let rig = Rig::with(EDGE).await;
+        rig.enable(true).await;
+        rig.set("m1", "f1").await;
+        rig.call("remap_restore_defaults", vec![]).await;
+        assert_eq!(rig.extra("controller"), EDGE);
+        assert_eq!(rig.extra("target_applied"), EDGE);
+        // what 3.0.0 reads is only `state`
+        assert!(rig.saved().get("controller").is_none());
+        rig.unload().await;
+    });
+}
+
+/// What is not noted could not be given back.
+#[test]
+fn a_kind_that_cannot_be_noted_is_not_set() {
+    run(async {
+        let rig = Rig::with(DECK).await;
+        let folder = rig.env.settings.clone();
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::write(&folder, "").unwrap();
+        assert_eq!(rig.choose(EDGE).await["ok"], false);
+        assert_eq!((rig.pad(), rig.asked().len()), (kind(DECK), 0));
+        rig.unload().await;
+    });
+}

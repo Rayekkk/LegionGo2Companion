@@ -453,6 +453,11 @@ RowLayout {
                 ...Remap.BUTTONS.map(b=>choices(b.label,()=>s("remap_get_status")[b.id+"_action"],v=>change("remap_set_action",[b.id,v]),()=>s("remap_get_status").actions || [],
                     {note:b.note,visible:()=>s("remap_get_status").supported===true,available:()=>Remap.mappingEditable(s("remap_get_status"))})),
                 action("Restore defaults","remap_restore_defaults",null,{button:"Restore",visible:()=>s("remap_get_status").supported===true})
+            ]},{title:Remap.CONTROLLER_TITLE,icon:"controller",visible:()=>Remap.controllerShown(s("remap_get_status")),fields:[
+                choices(Remap.CONTROLLER_LABEL,()=>Remap.controllerValue(s("remap_get_status")),v=>{ if(v!==Remap.controllerValue(s("remap_get_status")))change("remap_set_controller",[v]); },
+                    ()=>s("remap_get_status").controllers || [],{note:()=>Remap.controllerNote(s("remap_get_status"))}),
+                action(Remap.KEEP_TITLE,"remap_keep_controller",null,{button:"Keep",note:()=>Remap.trialLeft(s("remap_get_status")),visible:()=>!!s("remap_get_status").controller_trial}),
+                field("","paragraph",()=>Remap.LIMITS_TITLE+": "+Remap.limitsNote(s("remap_get_status")),()=>{},{name:"Controller limits"})
             ]}],
             controller:[{title:"Gyro & touchpad",column:1,barTitle:"Troubleshooting",fields:[
                 notice("",()=>Gyro.gyroFinishing(gyro())?Gyro.FINISHING_TEXT:gyro().recovery_pending && gyro().error && !gyro().conflict?"A controller change didn't finish. Restore the previous settings first.":gyro().error || (gyro().available===false || gyro().conflict?gyro().reason || "":"")),

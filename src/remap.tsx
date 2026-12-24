@@ -14,7 +14,10 @@ import { FC, useCallback, useEffect, useRef, useState } from "react";
 import type { Result } from "@rayek/deckykit/frontend/result";
 import { mutationQueue, rpc } from "./shared";
 import { infoRow, notify as toast, statusPlaceholder, Switch } from "@rayek/deckykit/frontend/ui";
-import { BUTTONS, enableNote, mappingEditable } from "../desktop/native/remap.mjs";
+import {
+  BUTTONS, CONTROLLER_LABEL, CONTROLLER_TITLE, KEEP_TITLE, LIMITS_TITLE, controllerLabel, controllerNote, controllerShown,
+  controllerValue, enableNote, limitsNote, mappingEditable, trialLeft,
+} from "../desktop/native/remap.mjs";
 
 interface ActionOption {
   id: string;
@@ -31,6 +34,12 @@ export interface RemapStatus {
   m1_action: string;
   m2_action: string;
   actions: ActionOption[];
+  /** The kinds of virtual controller on offer. */
+  controllers: ActionOption[];
+  controller: string;
+  controller_active: string | null;
+  controller_trial: { id: string; seconds_left: number } | null;
+  controller_error: string;
   reason?: string;
   error?: string;
 }
@@ -48,6 +57,8 @@ export const getRemapStatus = async () => {
 };
 const setRemapEnabled = callable<[boolean], RemapResult>("remap_set_enabled");
 const setRemapAction = callable<[string, string], RemapResult>("remap_set_action");
+const setController = callable<[string], RemapResult>("remap_set_controller");
+const keepController = callable<[], RemapResult>("remap_keep_controller");
 const restoreRemapDefaults = callable<[], RemapResult>("remap_restore_defaults");
 
 // Every status lists all actions with labels, and saved actions are always one of them.
@@ -100,13 +111,14 @@ export const RemapPage: FC<{ visible?: boolean }> = ({ visible: tabShown = true 
     }
   }, []);
 
+  const trial = !!status?.controller_trial;
   useEffect(() => {
     if (!visible) return;
     if (readInFlight.current) refreshAfterRead.current = true;
     void refresh();
-    const timer = setInterval(() => void refresh(), 10000);
+    const timer = setInterval(() => void refresh(), trial ? 1000 : 10000);
     return () => { clearInterval(timer); readRevision.current += 1; };
-  }, [refresh, visible]);
+  }, [refresh, visible, trial]);
 
   const enqueue = useCallback((operation: () => Promise<RemapResult>, message: string, control: string) => {
     if (!mounted.current) return Promise.resolve();
@@ -176,7 +188,8 @@ export const RemapPage: FC<{ visible?: boolean }> = ({ visible: tabShown = true 
     </PanelSectionRow>
   );
 
-  return <PanelSection title="Button mapping">
+  return <>
+  <PanelSection title="Button mapping">
     {!status.supported ? infoRow("Button mapping unavailable", status.reason || "A compatible controller was not detected.")
       : error && infoRow("Button mapping status not updated", error)}
     <PanelSectionRow>
@@ -202,5 +215,31 @@ export const RemapPage: FC<{ visible?: boolean }> = ({ visible: tabShown = true 
         </ButtonItem>
       </PanelSectionRow>
     </>}
-  </PanelSection>;
+  </PanelSection>
+  {controllerShown(status) && <PanelSection title={CONTROLLER_TITLE}>
+    <PanelSectionRow>
+      <DropdownItem
+        label={CONTROLLER_LABEL}
+        description={failure("controller") ?? controllerNote(status)}
+        strDefaultLabel={controllerLabel(status, controllerValue(status) ?? "")}
+        selectedOption={controllerValue(status)}
+        rgOptions={status.controllers.map(({ id, label }) => ({ data: id, label }))}
+        disabled={busy}
+        onChange={(option) => {
+          if (!mounted.current) return;
+          const kind = String(option.data);
+          setStatus((current) => current ? { ...current, controller: kind, controller_trial: null } : current);
+          void enqueue(() => setController(kind), `${CONTROLLER_LABEL}: ${controllerLabel(status, kind)}.`, "controller");
+        }}
+      />
+    </PanelSectionRow>
+    {status.controller_trial && <PanelSectionRow>
+      <ButtonItem layout="below" label={`${KEEP_TITLE} · ${trialLeft(status)}`}
+        onClick={() => void enqueue(() => keepController(), "Controller type saved.", "controller")}>
+        Keep
+      </ButtonItem>
+    </PanelSectionRow>}
+    {infoRow(LIMITS_TITLE, limitsNote(status))}
+  </PanelSection>}
+  </>;
 };

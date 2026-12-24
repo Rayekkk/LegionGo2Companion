@@ -21,7 +21,8 @@ proptest! {
     fn a_lost_controller_needs_every_answer(
         load in select(vec!["loaded", "not-found", ""]), active in select(vec!["active", "inactive", "failed"]),
         file in select(vec!["enabled", "static", "disabled", "masked", ""]), junk in "[ -<>-~]{0,20}",
-        device in prop::option::of(0..20u32), order in any::<Index>(), damage in damage()
+        device in prop::option::of(0..20u32), order in any::<Index>(), damage in damage(),
+        dead in any::<bool>()
     ) {
         let mut lines = [
             format!("LoadState={load}"), format!("ActiveState={active}"), format!("UnitFileState={file}"), junk
@@ -31,14 +32,14 @@ proptest! {
         let device = device.map(|n| format!("  {PATH}{n}\n")).unwrap_or_default();
         let tree = format!("{TREE}{device}");
         let on = load == "loaded" && active == "active" && !USER_OFF.contains(&file);
-        let expected = (on && device.is_empty()).then(|| Some(file.to_owned()).filter(|f| !f.is_empty()));
-        prop_assert_eq!(parse_lost_controller(true, true, &answer, Some(&tree)), expected);
+        let expected = (on && (dead || device.is_empty())).then(|| Some(file.to_owned()).filter(|f| !f.is_empty()));
+        prop_assert_eq!(parse_lost_controller(true, true, &answer, Some(&tree), dead), expected);
         for (controller, asked, tree) in [(false, true, Some(tree.as_str())), (true, false, Some(&tree)), (true, true, None)] {
-            prop_assert_eq!(parse_lost_controller(controller, asked, &answer, tree), None);
+            prop_assert_eq!(parse_lost_controller(controller, asked, &answer, tree, dead), None);
         }
         // a damaged answer never turns a switched-off service into a lost one
         let damaged = damage.text(&answer);
-        if parse_lost_controller(true, true, &damaged, Some(TREE)).is_some() {
+        if parse_lost_controller(true, true, &damaged, Some(TREE), dead).is_some() {
             prop_assert!(damaged.contains("LoadState=loaded") && damaged.contains("ActiveState=active"));
         }
     }

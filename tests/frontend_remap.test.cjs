@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
-const { assert, run, settle, find, harness, remap } = require('./legion_page_harness.cjs');
+const { assert, run, settle, find, findButton, harness, remap } = require('./legion_page_harness.cjs');
 run(async () => {
   for (const queued of [false,true]) {
     const h=harness('remap.tsx','RemapPage');h.render();h.respond('remap_get_status',remap);await settle();
@@ -81,6 +81,48 @@ run(async () => {
     assert.deepEqual(['Desktop', 'Page', 'M1', 'M2'].map(b => find(h.render(), `${b} button`).props.selectedOption),
       ['f1', 'f2', 'default', 'f3']);
     h.unmount();
+  }
+  {
+    // The controller type: shown only with a choice, on trial until Keep, and read each second meanwhile.
+    const kinds = { ...remap, controllers: [...remap.controllers, { id: 'ds5-edge', label: 'DualSense Edge' }] };
+    const trial = left => ({ ...kinds, controller_active: 'ds5-edge', controller_trial: { id: 'ds5-edge', seconds_left: left } });
+    const h = harness('remap.tsx', 'RemapPage'); h.render(); h.respond('remap_get_status', remap); await settle();
+    assert.equal(find(h.render(), 'Steam sees'), undefined, 'one kind is no choice');
+    h.advance(10000); h.fire(); await settle(); h.respond('remap_get_status', kinds); await settle();
+    const list = () => find(h.render(), 'Steam sees').props;
+    assert.deepEqual([list().selectedOption, list().rgOptions.length, list().disabled], ['deck-uhid', 2, false]);
+    assert.match(list().description, /^Close your game/);
+    assert.equal(findButton(h.render(), 'Keep'), undefined);
+
+    list().onChange({ data: 'ds5-edge' }); h.render(); await settle();
+    assert.deepEqual(h.calls.at(-1).args, ['ds5-edge']);
+    h.respond('remap_set_controller', { ok: false, error: 'Turn off the FPS switch.', state: kinds }); await settle();
+    assert.deepEqual([list().selectedOption, list().description], ['deck-uhid', 'Turn off the FPS switch.'], 'a refusal goes back');
+
+    list().onChange({ data: 'ds5-edge' }); h.render(); await settle();
+    h.respond('remap_set_controller', { ok: true, state: trial(15) }); await settle();
+    assert.equal(list().selectedOption, 'ds5-edge');
+    assert.equal(findButton(h.render(), 'Keep').props.label, 'Keep this controller? · 15 s left');
+    await settle();
+    if (h.calls.at(-1).name === 'remap_get_status') { h.respond('remap_get_status', trial(15)); await settle(); }
+    assert.deepEqual([...h.timers.values()].map(timer => timer.delay), [1000]);
+    h.unmount();
+
+    // Quick Access was closed by the new pad: the page takes the trial up again.
+    const back = harness('remap.tsx', 'RemapPage'); back.render(); back.respond('remap_get_status', trial(9)); await settle();
+    const keep = findButton(back.render(), 'Keep'); assert.equal(keep.props.label, 'Keep this controller? · 9 s left');
+    keep.props.onClick(); back.render(); await settle();
+    assert.equal(back.calls.filter(c => c.name === 'remap_keep_controller').length, 1);
+    back.respond('remap_keep_controller', { ok: true, state: { ...kinds, controller: 'ds5-edge', controller_active: 'ds5-edge' } }); await settle();
+    assert.equal(findButton(back.render(), 'Keep'), undefined);
+    assert.equal(find(back.render(), 'Steam sees').props.selectedOption, 'ds5-edge');
+    back.unmount();
+
+    assert.match(M.controllerNote({ ...kinds, controller: 'ds5-edge', controller_active: 'deck-uhid' }), /^Not active/);
+    assert.equal(M.controllerNote({ ...kinds, controller_error: 'It failed.' }), 'It failed.');
+    assert.doesNotMatch(M.limitsNote(kinds), /Xbox/);
+    assert.match(M.limitsNote({ controllers: [{ id: 'xbox-elite' }] }), /Xbox Elite has no gyro/);
+    assert.equal(M.controllerShown({}), false, 'a status without the choice');
   }
   console.log('Remap page verified.');
 });

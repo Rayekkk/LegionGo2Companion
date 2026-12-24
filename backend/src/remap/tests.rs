@@ -2,6 +2,7 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 
 mod random;
+mod target;
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -21,6 +22,7 @@ use crate::core::root::Root;
 use crate::core::testing::{Scratch, env, op, run, vectors};
 use crate::core::work::{Kind, Op};
 use crate::core::{Env, Module, Name};
+use crate::inputplumber::Pad;
 
 const BASELINE_YAML: &str = "\
 version: 1
@@ -75,6 +77,17 @@ struct FakeState {
     held: bool,
     /// How many profiles had been loaded at each wait for the buttons.
     waits: Vec<usize>,
+    pad: Pad,
+    /// Each kind of pad that was asked for, and how many profiles had been loaded by then.
+    sets: Vec<(String, usize)>,
+    /// What becomes of the pad when another kind than Steam Deck is asked for; `None`: that kind.
+    turns: Option<Pad>,
+    /// InputPlumber answers a change of the pad with this error.
+    fail_set: Option<String>,
+    /// How often the pad was asked for, and the error of its answer.
+    pad_reads: usize,
+    fail_pad: Option<String>,
+    fps: bool,
 }
 
 impl Default for FakeState {
@@ -98,6 +111,13 @@ impl Default for FakeState {
             requotes: false,
             held: false,
             waits: Vec::new(),
+            pad: Pad::Kind("deck-uhid".to_owned()),
+            sets: Vec::new(),
+            turns: None,
+            fail_set: None,
+            pad_reads: 0,
+            fail_pad: None,
+            fps: false,
         }
     }
 }
@@ -139,6 +159,21 @@ impl RemapHw for FakeHw {
                 s.load_calls += 1;
                 Ok(String::new())
             }
+            Some("call") if args.get(4) == Some(&"SetTargetDevices") => {
+                assert_eq!(args[5..7], ["as", "3"]);
+                assert_eq!(args[8..], ["keyboard", "mouse"]);
+                let (kind, loaded) = (args[7].to_owned(), s.load_calls);
+                s.sets.push((kind.clone(), loaded));
+                if let Some(error) = &s.fail_set {
+                    return Err(remap_err(error.clone()));
+                }
+                let turns = s.turns.clone().filter(|_| kind != "deck-uhid");
+                // a dead one makes InputPlumber refuse every change, which it does not tell
+                if s.pad != Pad::Dead {
+                    s.pad = turns.unwrap_or(Pad::Kind(kind));
+                }
+                Ok(String::new())
+            }
             _ => Err(remap_err(format!("unexpected busctl_text: {args:?}"))),
         }
     }
@@ -155,6 +190,19 @@ impl RemapHw for FakeHw {
             Some("get-property") => match args.get(4).copied() {
                 Some("Name") => Ok(json!(s.name)),
                 Some("Capabilities") => Ok(json!(s.caps)),
+                Some("TargetDevices") => {
+                    s.pad_reads += 1;
+                    if let Some(error) = &s.fail_pad {
+                        return Err(remap_err(error.clone()));
+                    }
+                    let mut paths = vec![KEYBOARD];
+                    paths.extend((s.pad != Pad::None).then_some(GAMEPAD));
+                    Ok(json!(paths))
+                }
+                Some("DeviceType") => match &s.pad {
+                    Pad::Kind(kind) => Ok(json!(kind)),
+                    _ => Err(remap_err(format!("Unknown object '{}'", args[2]))),
+                },
                 _ => Err(remap_err("unknown property")),
             },
             Some("call") if args.get(4) == Some(&"GetProfileYaml") => Ok(json!([s.profile])),
@@ -176,8 +224,14 @@ impl RemapHw for FakeHw {
         s.waits.push(loaded);
         !s.held
     }
+
+    fn fps_mode(&self, _op: &Op) -> bool {
+        self.state.lock().unwrap().fps
+    }
 }
 
+const KEYBOARD: &str = "/org/shadowblip/InputPlumber/devices/target/keyboard0";
+const GAMEPAD: &str = "/org/shadowblip/InputPlumber/devices/target/gamepad0";
 const ABSENT: &str = "Failed to introspect object / of service org.shadowblip.InputPlumber: The name is not activatable";
 const STALLED: &str = "InputPlumber did not respond: command timed out";
 
@@ -195,7 +249,7 @@ impl Rig {
 
     fn over(scratch: Scratch, (hw, state): (Arc<FakeHw>, Arc<Mutex<FakeState>>)) -> Self {
         let env = env(&scratch);
-        let module = Rc::new(Remap::with_hw(hw));
+        let module = Rc::new(Remap::with_hw(hw, |_| true));
         module.worker().lock().is_go2 = true;
         Self {
             scratch,

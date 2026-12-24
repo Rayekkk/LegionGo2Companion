@@ -22,6 +22,7 @@ use crate::diag::{Key, shown};
 
 pub const SERVICE: &str = "org.shadowblip.InputPlumber";
 pub const INTERFACE: &str = "org.shadowblip.Input.CompositeDevice";
+const TARGET: &str = "org.shadowblip.Input.Target";
 const BUSCTL: &str = "/usr/bin/busctl";
 const SYSTEMCTL: &str = "/usr/bin/systemctl";
 const UDEVADM: &str = "/usr/bin/udevadm";
@@ -43,8 +44,10 @@ const USER_OFF: [&str; 3] = ["disabled", "masked", "masked-runtime"];
 const FWUPD_DEVICE_WORK: [&str; 8] = ["4", "5", "6", "9", "10", "11", "12", "14"];
 
 const UHID: &str = "/devices/virtual/misc/uhid/";
-/// A USB device of Valve, as InputPlumber makes it; a Bluetooth pad there has the bus 0005.
-const VIRTUAL_PAD: &str = "0003:28DE:";
+/// USB devices of Valve and Sony, as InputPlumber makes them; a Bluetooth pad there has the bus 0005.
+const VIRTUAL_PADS: [&str; 2] = ["0003:28DE:", "0003:054C:"];
+/// Where a virtual pad without hidraw is, and Steam's own.
+const UINPUT: &str = "/devices/virtual/input/input";
 
 static RESTARTS_REQUESTED: AtomicUsize = AtomicUsize::new(0);
 
@@ -122,6 +125,49 @@ pub fn json_value(args: &[&str]) -> Result<Value, Error> {
         .get("data")
         .cloned()
         .ok_or_else(|| ip_err("InputPlumber returned an invalid D-Bus response."))
+}
+
+/// The virtual pad of a CompositeDevice.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pad {
+    /// There is none, as while it is being replaced.
+    None,
+    /// InputPlumber still lists it, but its object is gone: every later change of the virtual devices fails until
+    /// InputPlumber restarts (ShadowBlip/InputPlumber #859).
+    Dead,
+    /// `deck-uhid`, `ds5-edge`...
+    Kind(String),
+}
+
+impl Pad {
+    pub fn is(&self, kind: &str) -> bool {
+        matches!(self, Pad::Kind(now) if now == kind)
+    }
+}
+
+/// `get` reads a property by path, interface and name. An answer that does not come is an error, never a dead pad.
+pub fn read_pad(
+    get: impl Fn(&str, &str, &str) -> Result<Value, Error>,
+    device: &str,
+) -> Result<Pad, Error> {
+    let invalid = || ip_err("InputPlumber returned an invalid list of virtual devices.");
+    let targets = get(device, INTERFACE, "TargetDevices")?;
+    let targets = targets.as_array().ok_or_else(invalid)?;
+    let mut paths = targets.iter().filter_map(Value::as_str);
+    let Some(path) = paths.find(|path| path.contains("/target/gamepad")) else {
+        return Ok(Pad::None);
+    };
+    match get(path, TARGET, "DeviceType") {
+        Ok(kind) => Ok(Pad::Kind(kind.as_str().ok_or_else(invalid)?.to_owned())),
+        Err(error)
+            if ["Unknown object", "Unknown interface"]
+                .iter()
+                .any(|gone| error.message().contains(gone)) =>
+        {
+            Ok(Pad::Dead)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 pub(crate) struct CmdOut {
@@ -327,12 +373,13 @@ impl ProcessWatch {
 }
 
 /// Pure decision: `Some(unit_file_state)` when controller is present, InputPlumber is active/enabled,
-/// and no `CompositeDeviceN` exists in `busctl tree`; else `None`.
+/// and no `CompositeDeviceN` exists in `busctl tree` or its virtual pad is `dead`; else `None`.
 pub fn parse_lost_controller(
     kernel_ctrl: bool,
     systemctl_ok: bool,
     systemctl_out: &str,
     busctl_tree: Option<&str>,
+    dead: bool,
 ) -> Option<Option<String>> {
     if !kernel_ctrl || !systemctl_ok {
         return None;
@@ -349,7 +396,7 @@ pub fn parse_lost_controller(
         return None;
     }
     let tree = busctl_tree?;
-    if tree.lines().any(|l| is_composite_device_path(l.trim())) {
+    if !dead && tree.lines().any(|l| is_composite_device_path(l.trim())) {
         return None;
     }
     Some((!unit_file.is_empty()).then(|| unit_file.to_owned()))
@@ -421,6 +468,10 @@ struct HiddenPad {
     rules: Vec<PathBuf>,
 }
 
+fn is_virtual_pad(device: &str) -> bool {
+    VIRTUAL_PADS.iter().any(|pad| device.starts_with(pad))
+}
+
 fn hidden_pads(root: &Root) -> Vec<HiddenPad> {
     let names = |folder: &str| -> Vec<String> {
         let entries = std::fs::read_dir(root.path(folder)).into_iter().flatten();
@@ -431,7 +482,7 @@ fn hidden_pads(root: &Root) -> Vec<HiddenPad> {
     };
     let mut found = Vec::new();
     for device in names(&format!("sys{UHID}")) {
-        if !device.starts_with(VIRTUAL_PAD) {
+        if !is_virtual_pad(&device) {
             continue;
         }
         for name in names(&format!("sys{UHID}{device}/hidraw")) {
@@ -516,7 +567,21 @@ impl RecoveryOps for RealOps {
             Duration::from_secs(3),
         )
         .ok();
-        parse_lost_controller(kernel_ctrl, sys.code == 0, &sys.stdout, tree.as_deref())
+        let get = |path: &str, interface: &str, name: &str| {
+            let property = [SERVICE, path, interface, name];
+            json_value(&[&["--auto-start=no", "get-property"], &property[..]].concat())
+        };
+        let mut devices = tree.iter().flat_map(|tree| tree.lines().map(str::trim));
+        let dead = devices.any(|device| {
+            is_composite_device_path(device) && read_pad(get, device).is_ok_and(|p| p == Pad::Dead)
+        });
+        parse_lost_controller(
+            kernel_ctrl,
+            sys.code == 0,
+            &sys.stdout,
+            tree.as_deref(),
+            dead,
+        )
     }
 
     fn updating_or_fwupd_busy(&self, root: &Root) -> bool {
@@ -719,7 +784,7 @@ impl Recovery {
 }
 
 /// Runs from startup to the plugin's stop on a Legion Go: tells the core when a controller comes
-/// or goes (`Core::controller_event`) and repairs an InputPlumber that lost or hid it.
+/// or goes (`Core::controller_event`, `Core::virtual_pad`) and repairs an InputPlumber that lost or hid it.
 pub async fn watch(core: Rc<Core>) {
     if core.env.root.path("") != Path::new("/") {
         // Test root: never open real kernel netlink or call host systemctl/busctl.
@@ -727,9 +792,15 @@ pub async fn watch(core: Rc<Core>) {
     }
     let wake = Arc::new(Notify::new());
     let pads = Arc::new(Notify::new());
+    let gone = Arc::new(Notify::new());
     #[cfg(target_os = "linux")]
-    tokio::task::spawn_local(listen(core.clone(), wake.clone(), pads.clone()));
-    recover(&core, Arc::new(RealOps), &wake, &pads).await;
+    tokio::task::spawn_local(listen(
+        core.clone(),
+        wake.clone(),
+        pads.clone(),
+        gone.clone(),
+    ));
+    recover(&core, Arc::new(RealOps), &wake, &pads, &gone).await;
 }
 
 /// Whether an event says that a controller came or went, or may have said it.
@@ -739,17 +810,26 @@ fn is_controller_event(event: &Uevent) -> bool {
             && event.path.rsplit('/').next().is_some_and(is_controller_hid)
 }
 
+fn is_virtual_node(event: &Uevent) -> bool {
+    event.subsystem() == "hidraw" && event.path.strip_prefix(UHID).is_some_and(is_virtual_pad)
+}
+
 /// Whether InputPlumber's virtual pad got its node.
 fn is_virtual_pad_event(event: &Uevent) -> bool {
-    let device = event.path.strip_prefix(UHID);
-    event.action == "add"
-        && event.subsystem() == "hidraw"
-        && device.is_some_and(|device| device.starts_with(VIRTUAL_PAD))
+    event.action == "add" && is_virtual_node(event)
+}
+
+/// Whether a virtual pad went, perhaps InputPlumber's: one of Steam's looks the same.
+fn is_virtual_pad_gone(event: &Uevent) -> bool {
+    let input = event.path.strip_prefix(UINPUT).is_some_and(|number| {
+        event.subsystem() == "input" && number.bytes().all(|b| b.is_ascii_digit())
+    });
+    event.action == "remove" && (input || is_virtual_node(event))
 }
 
 /// Wakes [`recover`] on the kernel's events. Without them the start and every wake still trigger a check.
 #[cfg(target_os = "linux")]
-async fn listen(core: Rc<Core>, wake: Arc<Notify>, pads: Arc<Notify>) {
+async fn listen(core: Rc<Core>, wake: Arc<Notify>, pads: Arc<Notify>, gone: Arc<Notify>) {
     let failed = |exc: Error| {
         core.env
             .diag
@@ -771,6 +851,7 @@ async fn listen(core: Rc<Core>, wake: Arc<Notify>, pads: Arc<Notify>) {
         match event {
             Ok(event) if is_controller_event(&event) => wake.notify_one(),
             Ok(event) if is_virtual_pad_event(&event) => pads.notify_one(),
+            Ok(event) if is_virtual_pad_gone(&event) => gone.notify_one(),
             Ok(_) => {}
             Err(exc) => {
                 wake.notify_one();
@@ -780,7 +861,13 @@ async fn listen(core: Rc<Core>, wake: Arc<Notify>, pads: Arc<Notify>) {
     }
 }
 
-async fn recover(core: &Rc<Core>, ops: Arc<dyn RecoveryOps>, wake: &Notify, pads: &Notify) {
+async fn recover(
+    core: &Rc<Core>,
+    ops: Arc<dyn RecoveryOps>,
+    wake: &Notify,
+    pads: &Notify,
+    gone: &Notify,
+) {
     let closing = core.closing();
     let blocked = || closing.requested() || core.shut() || core.controllers_open().is_err();
     let mut recovery = Recovery::new(ops);
@@ -803,6 +890,13 @@ async fn recover(core: &Rc<Core>, ops: Arc<dyn RecoveryOps>, wake: &Notify, pads
             _ = wake.notified() => true,
             _ = pads.notified() => {
                 look = Some(Instant::now() + PAD_SETTLE);
+                false
+            }
+            _ = gone.notified() => {
+                if due.is_none() {
+                    trigger = "pad";
+                    due = Some(Instant::now() + SETTLE);
+                }
                 false
             }
             _ = tokio::time::sleep(wait) => false,
@@ -832,6 +926,7 @@ async fn recover(core: &Rc<Core>, ops: Arc<dyn RecoveryOps>, wake: &Notify, pads
                 _ = closing.wait() => return,
                 _ = recovery.show_hidden_pads(&core.env.root, &core.env.diag, &blocked) => {}
             }
+            core.virtual_pad();
         }
         if !settled {
             continue;

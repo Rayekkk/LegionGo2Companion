@@ -19,11 +19,18 @@ use crate::core::{Env, Fut, Module, Name, Op};
 
 /// A module this console does not have. It notes when it is told of a controller event.
 #[derive(Default)]
-struct Absent(RefCell<Vec<Instant>>);
+struct Absent {
+    events: RefCell<Vec<Instant>>,
+    /// When it was told to look at the virtual pad.
+    pads: RefCell<Vec<Instant>>,
+}
 
 impl Module for Absent {
     fn controller_event(&self) {
-        self.0.borrow_mut().push(Instant::now());
+        self.events.borrow_mut().push(Instant::now());
+    }
+    fn virtual_pad(&self) {
+        self.pads.borrow_mut().push(Instant::now());
     }
     fn applicable<'a>(&'a self, _env: &'a Env, _device: &'a Device) -> Fut<'a, bool> {
         Box::pin(async { Ok(false) })
@@ -116,6 +123,7 @@ struct Watched {
     modules: Rc<Absent>,
     wake: Arc<Notify>,
     pads: Arc<Notify>,
+    gone: Arc<Notify>,
     task: tokio::task::JoinHandle<()>,
     scratch: Scratch,
 }
@@ -126,15 +134,18 @@ impl Watched {
         ops.lost.store(lost, Ordering::SeqCst);
         let wake = Arc::new(Notify::new());
         let pads = Arc::new(Notify::new());
+        let gone = Arc::new(Notify::new());
         let (c, o, w, p) = (core.clone(), ops.clone(), wake.clone(), pads.clone());
+        let g = gone.clone();
         Self {
             began: Instant::now(),
-            task: tokio::task::spawn_local(async move { recover(&c, o, &w, &p).await }),
+            task: tokio::task::spawn_local(async move { recover(&c, o, &w, &p, &g).await }),
             core,
             ops,
             modules,
             wake,
             pads,
+            gone,
             scratch,
         }
     }
@@ -168,7 +179,11 @@ impl Watched {
     }
 
     fn events(&self) -> Vec<u64> {
-        self.seconds(&self.modules.0.borrow())
+        self.seconds(&self.modules.events.borrow())
+    }
+
+    fn looks(&self) -> Vec<u64> {
+        self.seconds(&self.modules.pads.borrow())
     }
 
     fn logged(&self, event: &str) -> bool {
@@ -292,7 +307,7 @@ mod the_watch {
             let core = core_of(&env, Name::Rgb, modules.clone());
             let task = tokio::task::spawn_local(watch(core.clone()));
             let told = async {
-                while modules.0.borrow().is_empty() {
+                while modules.events.borrow().is_empty() {
                     tokio::time::sleep(Duration::from_secs(1)).await;
                 }
             };
@@ -352,6 +367,49 @@ mod the_watch {
             w.until(3600).await;
             assert_eq!(w.restarts(), [17]);
             assert!(w.logged("restart_did_not_recover_controller"));
+        });
+    }
+
+    /// InputPlumber's own pad may have died; the modules look first, so that they know it before a restart.
+    #[test]
+    fn looks_at_the_controller_twelve_seconds_after_a_virtual_pad_went() {
+        run(async {
+            let w = Watched::new(false);
+            w.until(100).await;
+            w.ops.lost.store(true, Ordering::SeqCst);
+            w.ops.cures.store(true, Ordering::SeqCst);
+            w.gone.notify_one();
+            w.until(105).await;
+            w.gone.notify_one(); // it waits already
+            w.until(118).await;
+            assert_eq!(w.looks(), [12, 113]);
+            assert_eq!(w.restarts(), [118]);
+            w.until(3600).await;
+            assert_eq!(w.checks(), [12, 113, 118, 130]);
+            assert_eq!(w.events(), [12], "it says nothing of a physical one");
+        });
+    }
+
+    #[test]
+    fn a_virtual_pad_that_went_puts_off_no_event() {
+        run(async {
+            let w = Watched::new(false);
+            w.until(5).await;
+            w.gone.notify_one();
+            w.until(100).await;
+            assert_eq!((w.events(), w.checks()), (vec![12], vec![12]));
+        });
+    }
+
+    #[test]
+    fn tells_the_modules_of_a_new_virtual_pad_a_second_after_it() {
+        run(async {
+            let w = Watched::new(false);
+            w.until(20).await;
+            w.pads.notify_one();
+            w.until(100).await;
+            assert_eq!(w.looks(), [12, 22]);
+            assert_eq!((w.events(), w.checks()), (vec![12], vec![12]));
         });
     }
 
@@ -525,6 +583,19 @@ mod a_hidden_virtual_pad {
     }
 
     #[test]
+    fn of_a_dualsense_edge_is_shown_too() {
+        run(async {
+            let w = Watched::new(false);
+            w.until(20).await;
+            node(&w.scratch, &uhid("0003:054C:0DF2.0020"), "hidraw4", 0);
+            w.scratch.write(LATE, "");
+            w.pads.notify_one();
+            w.until(30).await;
+            assert_eq!(w.udevadm(), REPAIR);
+        });
+    }
+
+    #[test]
     fn is_shown_at_the_start_after_a_controller_event_and_after_a_wake() {
         run(async {
             let w = Watched::new(false);
@@ -653,6 +724,8 @@ mod a_hidden_virtual_pad {
         }
         for parent in [
             "virtual/misc/uhid/0005:28DE:12FB.001E", // Bluetooth
+            "virtual/misc/uhid/0005:054C:0DF2.001E",
+            "pci0000:00/usb3/3-1:1.2/0003:054C:0DF2.001E",
             "virtual/misc/uhid/0003:17EF:61EB.001E",
             "pci0000:00/usb3/3-1:1.2/0003:17EF:61EB.001E",
             "pci0000:00/usb3/3-1:1.2/0003:28DE:12FB.001E",
@@ -684,16 +757,75 @@ fn only_a_new_node_of_a_virtual_pad_is_its_event() {
         let text = format!("{action}@{device}/hidraw/hidraw4\0SUBSYSTEM={subsystem}\0");
         let event = Uevent::parse(text.as_bytes()).unwrap();
         assert!(!is_controller_event(&event));
+        assert_eq!(
+            is_virtual_pad_gone(&event),
+            action == "remove" && subsystem == "hidraw" && device.contains("uhid/0003:")
+        );
         is_virtual_pad_event(&event)
     };
     let pad = "/devices/virtual/misc/uhid/0003:28DE:12FB.001E";
     assert!(event("add", pad, "hidraw"));
     assert!(!event("remove", pad, "hidraw"));
     assert!(!event("add", pad, "input"));
-    let bluetooth = "/devices/virtual/misc/uhid/0005:28DE:12FB.001E";
-    assert!(!event("add", bluetooth, "hidraw"));
+    let edge = "/devices/virtual/misc/uhid/0003:054C:0DF2.001E";
+    assert!(event("add", edge, "hidraw"));
+    assert!(!event("remove", edge, "hidraw"));
+    for bluetooth in ["0005:28DE:12FB.001E", "0005:054C:0DF2.001E"] {
+        let bluetooth = format!("/devices/virtual/misc/uhid/{bluetooth}");
+        assert!(!event("add", &bluetooth, "hidraw"));
+        assert!(!event("remove", &bluetooth, "hidraw"));
+    }
     assert!(!event("add", "/devices/usb3/0003:28DE:12FB.001E", "hidraw"));
     assert!(!is_virtual_pad_event(&Uevent::lost()));
+}
+
+#[test]
+fn a_virtual_pad_without_hidraw_goes_with_its_input_device() {
+    let gone = |action: &str, path: &str, subsystem: &str| {
+        let text = format!("{action}@{path}\0SUBSYSTEM={subsystem}\0");
+        is_virtual_pad_gone(&Uevent::parse(text.as_bytes()).unwrap())
+    };
+    let pad = "/devices/virtual/input/input31";
+    assert!(gone("remove", pad, "input"));
+    assert!(!gone("add", pad, "input"));
+    assert!(!gone("remove", pad, "hid"));
+    for other in [
+        "/devices/virtual/input/input31/event9",
+        "/devices/usb3/input/input31",
+    ] {
+        assert!(!gone("remove", other, "input"), "{other}");
+    }
+    assert!(!is_virtual_pad_gone(&Uevent::lost()));
+}
+
+#[test]
+fn a_pad_is_dead_only_when_its_object_is_gone() {
+    let gamepad = "/org/shadowblip/InputPlumber/devices/target/gamepad0";
+    let keyboard = "/org/shadowblip/InputPlumber/devices/target/keyboard0";
+    let read = |targets: Value, kind: Result<Value, &str>| {
+        let get = |path: &str, interface: &str, name: &str| match name {
+            "TargetDevices" => {
+                assert_eq!((path, interface), ("device", INTERFACE));
+                Ok(targets.clone())
+            }
+            _ => {
+                assert_eq!((path, interface, name), (gamepad, TARGET, "DeviceType"));
+                kind.clone().map_err(ip_err)
+            }
+        };
+        read_pad(get, "device").map_err(|e| e.message().to_owned())
+    };
+    let both = json!([keyboard, gamepad]);
+    let edge = Ok(Pad::Kind("ds5-edge".into()));
+    assert_eq!(read(both.clone(), Ok(json!("ds5-edge"))), edge);
+    assert_eq!(read(json!([keyboard]), Err("not asked")), Ok(Pad::None));
+    for gone in ["Unknown object '/x'", "Unknown interface 'x'"] {
+        assert_eq!(read(both.clone(), Err(gone)), Ok(Pad::Dead));
+    }
+    let late = "InputPlumber did not respond: command timed out";
+    assert_eq!(read(both.clone(), Err(late)), Err(late.into()));
+    assert!(read(both, Ok(json!(5))).is_err());
+    assert!(read(json!("x"), Ok(json!("ds5-edge"))).is_err());
 }
 
 #[test]
@@ -731,18 +863,27 @@ fn pure_parsers_match_expected_contract() {
     let tree_empty = "/org/shadowblip/InputPlumber\n/org/shadowblip/InputPlumber/Manager\n";
     let tree_has_dev = "/org/shadowblip/InputPlumber/CompositeDevice0\n";
     assert_eq!(
-        parse_lost_controller(true, true, active, Some(tree_empty)),
+        parse_lost_controller(true, true, active, Some(tree_empty), false),
         Some(Some("enabled".into()))
     );
     assert_eq!(
-        parse_lost_controller(true, true, active, Some(tree_has_dev)),
+        parse_lost_controller(true, true, active, Some(tree_has_dev), false),
+        None
+    );
+    // its virtual pad is dead
+    assert_eq!(
+        parse_lost_controller(true, true, active, Some(tree_has_dev), true),
+        Some(Some("enabled".into()))
+    );
+    assert_eq!(
+        parse_lost_controller(true, true, disabled, Some(tree_has_dev), true),
         None
     );
     assert_eq!(
-        parse_lost_controller(true, true, disabled, Some(tree_empty)),
+        parse_lost_controller(true, true, disabled, Some(tree_empty), false),
         None
     );
-    assert_eq!(parse_lost_controller(true, true, active, None), None);
+    assert_eq!(parse_lost_controller(true, true, active, None, false), None);
 
     // fwupd status 3 (DECOMPRESSING) is stale/idle; 5 (WRITE) is busy.
     assert!(!parse_fwupd_busy(Some("u 3"), None));

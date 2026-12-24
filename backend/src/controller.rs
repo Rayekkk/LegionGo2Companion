@@ -434,6 +434,11 @@ pub fn wait_released(root: &Root, console: Console) -> bool {
     released_within(&RealHw, root, console, RELEASE_LIMIT)
 }
 
+/// Whether the switch on the right controller surely stands on FPS. Blocking.
+pub fn fps_mode(op: &Op, console: Console) -> bool {
+    pads::switch_position(&RealHw, op, console) == Some("fps")
+}
+
 fn released_within(hw: &dyn ControllerHw, root: &Root, console: Console, limit: Duration) -> bool {
     let Some(physical) = hw.hid_inventory(root, console).0 else {
         return true;
@@ -1455,7 +1460,11 @@ impl Worker {
                     } else {
                         &mut c.virtual_s
                     };
-                    s.error = "The controller report endpoint is unavailable.".into();
+                    s.error = match kind {
+                        "physical" => "The controller report endpoint is unavailable.",
+                        _ => "Steam readings are available only while Steam sees a Steam Deck controller.",
+                    }
+                    .into();
                 }
                 drop(cap);
                 env.diag

@@ -221,6 +221,8 @@ pub fn table(core: &Rc<Core>) -> Table {
         .rpc(&rpc, "remap_set_enabled", &["enabled"], &[])
         .rpc(&rpc, "remap_set_action", &["button", "action"], &[])
         .rpc(&rpc, "remap_restore_defaults", &[], &[])
+        .rpc(&rpc, "remap_set_controller", &["kind"], &[])
+        .rpc(&rpc, "remap_keep_controller", &[], &[])
         .rpc(&rpc, "battery_get_status", &[], &[])
         .rpc(&rpc, "battery_get_controller_levels", &[], &[])
         .rpc(&rpc, "battery_set_enabled", &["enabled"], &[])
@@ -289,7 +291,7 @@ mod tests {
             let root = Scratch::go2();
             let core = core(&root, crate::modules);
             let table = table(&core);
-            assert_eq!(table.names().count(), 81);
+            assert_eq!(table.names().count(), 83);
             core.start().await;
             let answer = table.answer(Source::Decky, "save_device_report", vec![]);
             assert_eq!(answer.unwrap().await.unwrap()["ok"], json!(true));

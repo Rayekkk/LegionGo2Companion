@@ -765,6 +765,9 @@ fn controllers(context: &Context) -> Lines {
                 ]);
                 let name = name.map_or_else(|e| unavailable(&e), |name| shown(&name));
                 lines.push(format!("InputPlumber {}: {name}", &device[1]));
+                let targets = targets(context, &device[0]);
+                let targets = targets.unwrap_or_else(|e| unavailable(&e));
+                lines.push(format!("InputPlumber {} targets: {targets}", &device[1]));
             }
             if devices.is_empty() {
                 lines.push("InputPlumber: no CompositeDevice".into());
@@ -773,6 +776,28 @@ fn controllers(context: &Context) -> Lines {
         Err(e) => lines.push(format!("InputPlumber devices: {}", unavailable(&e))),
     }
     Ok(lines)
+}
+
+/// The kinds of virtual devices InputPlumber makes of it.
+fn targets(context: &Context, device: &str) -> Result<String, Error> {
+    let get = |path: &str, interface: &str, name: &str| {
+        context.busctl(&["get-property", INPUTPLUMBER, path, interface, name])
+    };
+    let paths = get(
+        device,
+        "org.shadowblip.Input.CompositeDevice",
+        "TargetDevices",
+    )?;
+    let paths = paths.as_array().into_iter().flatten().take(8);
+    let mut kinds: Vec<String> = paths
+        .filter_map(Value::as_str)
+        .map(|path| {
+            let kind = get(path, "org.shadowblip.Input.Target", "DeviceType");
+            kind.map_or_else(|e| unavailable(&e), |kind| shown(&kind))
+        })
+        .collect();
+    kinds.sort();
+    Ok(joined(&kinds))
 }
 
 pub(super) fn fan_sensors(context: &Context) -> Lines {

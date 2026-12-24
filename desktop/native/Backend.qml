@@ -27,6 +27,7 @@ QtObject {
     property real overviewDetailsAt:-1000
     property real networkDetailsAt:-1000
     property real controllerDetailsAt:-1000
+    readonly property bool controllerTrial:!!state("remap_get_status").controller_trial // 15 s to keep a controller type
     property bool reportSaving:false // save_device_report runs beside the rest of the app, not as a blocking change
     property string reportText:""
     property real panelLeaseAt:-1000 // backend lease TTL is 90 s; renew every 30 s, not every poll
@@ -82,7 +83,7 @@ QtObject {
                 controllerDetailsAt=now();
                 methods=methods.concat(["vibe_is_ready","vibe_get_settings","vibe_get_capabilities",
                     "vibe_get_driver_status","remap_get_status","battery_get_controller_levels"]);
-            }
+            } else if(controllerTrial)methods.push("remap_get_status");
             return methods;
         }
         if(page === "overview") {
@@ -236,7 +237,7 @@ QtObject {
         }
     }
     property Timer polling: Timer {
-        interval: !backend.windowActive ? 10000 : !backend.connected ? 3000 : backend.page === "fan" || backend.page === "overview" || (backend.page === "controller" && backend.diagnosticToken) ? 1000 : 3000
+        interval: !backend.windowActive ? 10000 : !backend.connected ? 3000 : backend.page === "fan" || backend.page === "overview" || (backend.page === "controller" && (backend.diagnosticToken || backend.controllerTrial)) ? 1000 : 3000
         repeat: true
         running: backend.windowActive || !!(backend.host && backend.host.trayVisible)
         onTriggered: backend.refresh()

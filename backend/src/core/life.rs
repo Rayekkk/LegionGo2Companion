@@ -549,6 +549,13 @@ impl Core {
         self.publish();
     }
 
+    /// InputPlumber's virtual pad came or may be gone.
+    pub fn virtual_pad(&self) {
+        for slot in &self.slots {
+            slot.module.virtual_pad();
+        }
+    }
+
     /// Whether the conflict guard keeps everything closed.
     pub(crate) fn shut(&self) -> bool {
         self.blocked.get() || !self.scan_error.borrow().is_empty()
