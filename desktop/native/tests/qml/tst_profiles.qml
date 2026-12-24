@@ -659,8 +659,8 @@ TestCase {
         verify(!field("remap","Desktop button").available());verify(!field("remap","Page button").available());
         verify(field("remap","Restore defaults").visible());
         fake.data=Object.assign({},fake.data,{remap_get_status:{supported:true,enabled:true,active:false,actions:[]}});
-        verify(field("remap","Desktop button").available());
-        compare(field("remap","Enable button mapping").note(),"Change what the two extra buttons on the left controller do. Waiting to reapply…");
+        verify(field("remap","Desktop button").available());verify(field("remap","M1 button").available());verify(field("remap","M2 button").available());
+        compare(field("remap","Enable button mapping").note(),"Change what the Desktop, Page, M1 and M2 buttons do. Waiting to reapply…");
         fake.data=Object.assign({},fake.data,{remap_get_status:{supported:false,enabled:true}});
         verify(!field("remap","Page button").visible());verify(!field("remap","Restore defaults").visible());
     }

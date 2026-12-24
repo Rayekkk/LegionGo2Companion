@@ -120,6 +120,9 @@ proptest! {
         if small {
             (packet[26], packet[28]) = (packet[26] % 4, packet[28] % 4);
         }
+        let bit = |byte: usize, bit: u8| packet[byte] >> bit & 1 == 1;
+        let pressed = bit(20, 4) || bit(20, 3) || bit(21, 6) || bit(21, 5);
+        prop_assert_eq!(mapped_button_pressed(&packet), Some(pressed));
         let read = parse_physical_report(&packet).unwrap();
         let be = |at: usize| i16::from_be_bytes([packet[at], packet[at + 1]]);
         prop_assert_eq!(&read["gyro_left"], &json!({"x": be(41), "y": be(43), "z": be(45)}));
@@ -168,6 +171,7 @@ proptest! {
         let physical = matches!(packet.len(), 60 | 64) && packet.starts_with(heads[0]);
         let of_steam = packet.len() == 64 && packet.starts_with(heads[1]);
         prop_assert_eq!(parse_physical_report(&packet).is_some(), physical);
+        prop_assert_eq!(mapped_button_pressed(&packet).is_some(), physical);
         prop_assert_eq!(parse_virtual_report(&packet).is_some(), of_steam);
     }
 

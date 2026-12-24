@@ -149,8 +149,18 @@ fn axes_le(packet: &[u8], offsets: [usize; 3]) -> Value {
     json!({ "x": x, "y": y, "z": z })
 }
 
+fn is_physical_report(packet: &[u8]) -> bool {
+    matches!(packet.len(), 60 | 64) && packet[..3] == [0x04, 0x3c, 0x74]
+}
+
+/// Whether Desktop, Page, M1 or M2 is pressed (InputPlumber `src/drivers/lego/hid_report.rs`: `show_desktop`,
+/// `alt_tab`, `m1`, `m2`); `None` for another report.
+pub(crate) fn mapped_button_pressed(packet: &[u8]) -> Option<bool> {
+    is_physical_report(packet).then(|| packet[20] & 0x18 != 0 || packet[21] & 0x60 != 0)
+}
+
 pub(crate) fn parse_physical_report(packet: &[u8]) -> Option<Value> {
-    if (packet.len() != 60 && packet.len() != 64) || packet[..3] != [0x04, 0x3c, 0x74] {
+    if !is_physical_report(packet) {
         return None;
     }
     let x = u16::from_be_bytes([packet[26], packet[27]]);

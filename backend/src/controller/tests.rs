@@ -21,10 +21,12 @@ use serde_json::{Value, json};
 use super::hw::{ControllerHw, HidRecord, PacketReader, RealHw};
 use super::packets::{
     IMU_KEYS, SIDES, ctl_err, desired_filters, filter_map, imu_err, imu_values,
-    parse_physical_report, parse_virtual_report, selects,
+    mapped_button_pressed, parse_physical_report, parse_virtual_report, selects,
 };
 use super::pads::{Pads, apply_sleep};
-use super::{Controller, ControllerState, battery_result, fresh_batteries, read_batteries};
+use super::{
+    Controller, ControllerState, battery_result, fresh_batteries, read_batteries, released_within,
+};
 use crate::core::device::{Console, Device};
 use crate::core::root::Root;
 use crate::core::testing::{Scratch, env, op, run, vectors};
@@ -1732,6 +1734,62 @@ fn battery_levels_are_kept_15_seconds_and_a_firmware_update_reads_them_anew() {
         assert_eq!(fresh()["reason"], text);
         rig.unload().await;
     });
+}
+
+/// The same report for as long as it is read.
+struct Pressed(Vec<u8>);
+
+impl PacketReader for Pressed {
+    fn read_packet(&mut self, _timeout: Duration) -> Result<Option<Vec<u8>>, Error> {
+        std::thread::sleep(Duration::from_millis(1));
+        Ok(Some(self.0.clone()))
+    }
+}
+
+#[test]
+fn a_new_button_mapping_waits_for_the_release_but_not_for_good() {
+    let rig = Rig::new();
+    let hw = FakeHw(rig.state.clone());
+    let released =
+        |ms| released_within(&hw, &rig.env.root, Console::Go2, Duration::from_millis(ms));
+    let report = |at: usize, bits: u8| {
+        let mut packet = vec![0; 64];
+        packet[..3].copy_from_slice(&[0x04, 0x3c, 0x74]);
+        packet[at] = bits;
+        packet
+    };
+    let lost = Err(ctl_err("gone"));
+    for (packets, left) in [
+        (
+            vec![
+                Ok(report(20, 0x10)),
+                Ok(vec![4]),
+                Ok(report(21, 0x20)),
+                Ok(report(20, 0)),
+                Ok(report(20, 8)),
+            ],
+            1,
+        ),
+        // another button is no reason to wait, and silent or lost pads neither
+        (vec![Ok(report(20, 0xe7)), Ok(report(20, 8))], 1),
+        (vec![Ok(report(21, 0x40))], 0),
+        (vec![Ok(report(21, 0x40)), lost, Ok(report(20, 8))], 1),
+    ] {
+        rig.state().packets = packets.into();
+        assert!(released(60_000));
+        assert_eq!(rig.state().packets.len(), left);
+    }
+    let path = rig.state().physical.as_ref().unwrap().path.clone();
+    for (packet, wanted) in [(report(20, 8), false), (vec![4], true)] {
+        rig.state()
+            .streams
+            .insert(path.clone(), Box::new(Pressed(packet)));
+        assert_eq!(released(50), wanted);
+    }
+    rig.state().shut = Some("/dev/hidraw0");
+    assert!(released(60_000));
+    rig.state().physical = None;
+    assert!(released(60_000));
 }
 
 #[test]

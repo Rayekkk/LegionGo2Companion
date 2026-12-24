@@ -3,7 +3,7 @@
 
 //! Pure InputPlumber YAML profile parsing, editing and semantic comparison.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use dk::Error;
 use serde_json::{Map, Value, json};
@@ -11,9 +11,15 @@ use serde_json::{Map, Value, json};
 pub(crate) const MAX_PROFILE_BYTES: usize = 128 * 1024;
 pub(crate) const PROFILE_NAME: &str = "Legion Go 2 Companion Buttons";
 
-pub(crate) const BUTTONS: [(&str, &str); 2] = [("desktop", "Keyboard"), ("page", "QuickAccess2")];
+/// Each button: its id, InputPlumber's name for it and the one in our mapping.
+pub(crate) const BUTTONS: [(&str, &str, &str); 4] = [
+    ("desktop", "Keyboard", "Desktop"),
+    ("page", "QuickAccess2", "Page"),
+    ("m1", "LeftStickTouch", "M1"),
+    ("m2", "RightStickTouch", "M2"),
+];
 
-pub(crate) const ACTION_LABELS: [(&str, &str); 30] = [
+pub(crate) const ACTION_LABELS: [(&str, &str); 32] = [
     ("default", "Default"),
     ("keyboard", "On-screen keyboard"),
     ("screenshot", "Screenshot"),
@@ -24,6 +30,7 @@ pub(crate) const ACTION_LABELS: [(&str, &str); 30] = [
     ("alt_tab", "Switch window (Alt+Tab)"),
     ("escape", "Escape"),
     ("enter", "Enter"),
+    ("tab", "Tab"),
     ("page_up", "Page Up"),
     ("page_down", "Page Down"),
     ("insert", "Insert"),
@@ -31,6 +38,7 @@ pub(crate) const ACTION_LABELS: [(&str, &str); 30] = [
     ("end", "End"),
     ("left_click", "Left mouse click"),
     ("right_click", "Right mouse click"),
+    ("middle_click", "Middle mouse click"),
     ("f1", "F1"),
     ("f2", "F2"),
     ("f3", "F3"),
@@ -50,12 +58,24 @@ pub(crate) fn remap_err(msg: impl Into<String>) -> Error {
     Error::new("RemapError", msg).into_refusal()
 }
 
-pub(crate) fn button_source(button: &str) -> Option<&'static str> {
-    BUTTONS.iter().find(|(b, _)| *b == button).map(|(_, s)| *s)
+/// The button with this id.
+pub(crate) fn button_id(id: &str) -> Option<&'static str> {
+    BUTTONS.iter().find(|(b, ..)| *b == id).map(|(b, ..)| *b)
 }
 
 pub(crate) fn source_button(source: &str) -> Option<&'static str> {
-    BUTTONS.iter().find(|(_, s)| *s == source).map(|(b, _)| *b)
+    BUTTONS.iter().find(|(_, s, _)| *s == source).map(|b| b.0)
+}
+
+/// Whether 3.0.0 knows the button. Its choice is in `state`, which 3.0.0 reads only with exactly these two; the
+/// others are in `extras`.
+fn in_state(button: &str) -> bool {
+    matches!(button, "desktop" | "page")
+}
+
+/// Whether 3.0.0 reads this in `previous_actions`; one action it does not know makes it refuse all of `state`.
+fn previous_in_state(button: &str, action: &str) -> bool {
+    in_state(button) && !matches!(action, "tab" | "middle_click")
 }
 
 pub(crate) fn is_valid_action(action: &str) -> bool {
@@ -71,51 +91,39 @@ pub(crate) fn actions_json() -> Value {
     )
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RemapState {
     pub enabled: bool,
-    pub desktop_action: String,
-    pub page_action: String,
+    /// By button; one that is missing has `default`.
+    pub actions: BTreeMap<&'static str, String>,
     pub baseline_profile: Option<String>,
-    pub previous_actions: Option<HashMap<String, Option<String>>>,
-}
-
-impl Default for RemapState {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            desktop_action: "default".into(),
-            page_action: "default".into(),
-            baseline_profile: None,
-            previous_actions: None,
-        }
-    }
+    /// What was active before a change that is not confirmed yet.
+    pub previous_actions: Option<BTreeMap<&'static str, String>>,
 }
 
 impl RemapState {
     pub(crate) fn action(&self, button: &str) -> &str {
-        if button == "desktop" {
-            &self.desktop_action
+        self.actions.get(button).map_or("default", String::as_str)
+    }
+
+    pub(crate) fn set_action(&mut self, button: &'static str, action: &str) {
+        if action == "default" {
+            self.actions.remove(button);
         } else {
-            &self.page_action
+            self.actions.insert(button, action.to_owned());
         }
     }
 
-    pub(crate) fn sanitize(raw: &Value) -> Result<Self, Error> {
-        let obj = raw.as_object();
+    /// From the saved `state` and `extras`. Nothing in `extras` is an error: a bad entry is left out alone.
+    pub(crate) fn sanitize(raw: &Value, extras: &Value) -> Result<Self, Error> {
         let mut state = Self::default();
-        if let Some(map) = obj {
+        if let Some(map) = raw.as_object() {
             state.enabled = map.get("enabled") == Some(&Value::Bool(true));
-            for (button, _) in BUTTONS {
-                let key = format!("{button}_action");
-                if let Some(val) = map.get(&key).and_then(Value::as_str)
+            for (button, ..) in BUTTONS.into_iter().filter(|b| in_state(b.0)) {
+                if let Some(val) = map.get(&format!("{button}_action")).and_then(Value::as_str)
                     && is_valid_action(val)
                 {
-                    if button == "desktop" {
-                        state.desktop_action = val.to_owned();
-                    } else {
-                        state.page_action = val.to_owned();
-                    }
+                    state.set_action(button, val);
                 }
             }
             if let Some(base) = map.get("baseline_profile").and_then(Value::as_str)
@@ -130,64 +138,75 @@ impl RemapState {
             if let Some(prev) = map.get("previous_actions")
                 && !prev.is_null()
             {
-                let Some(prev_obj) = prev.as_object() else {
-                    return Err(remap_err(
+                state.previous_actions = Some(saved_previous(prev).ok_or_else(|| {
+                    remap_err(
                         "The saved button transition is invalid; restoration data must be recovered first.",
-                    ));
-                };
-                let keys_ok = prev_obj.len() == BUTTONS.len()
-                    && BUTTONS.iter().all(|(b, _)| prev_obj.contains_key(*b));
-                if !keys_ok {
-                    return Err(remap_err(
-                        "The saved button transition is invalid; restoration data must be recovered first.",
-                    ));
-                }
-                let mut out = HashMap::with_capacity(BUTTONS.len());
-                for (button, _) in BUTTONS {
-                    match prev_obj.get(button) {
-                        Some(Value::Null) => {
-                            out.insert(button.to_owned(), None);
-                        }
-                        Some(Value::String(s)) if is_valid_action(s) => {
-                            out.insert(button.to_owned(), Some(s.clone()));
-                        }
-                        _ => {
-                            return Err(remap_err(
-                                "The saved button transition is invalid; restoration data must be recovered first.",
-                            ));
-                        }
-                    }
-                }
-                state.previous_actions = Some(out);
+                    )
+                })?);
+            }
+        }
+        for (button, ..) in BUTTONS {
+            let saved = |key: &str| {
+                let action = extras[key][button].as_str();
+                action.filter(|action| is_valid_action(action))
+            };
+            if let Some(action) = saved("buttons").filter(|_| !in_state(button)) {
+                state.set_action(button, action);
+            }
+            if let Some(action) = saved("previous") {
+                let previous = state.previous_actions.get_or_insert_default();
+                previous.entry(button).or_insert(action.to_owned());
             }
         }
         Ok(state)
     }
 
+    /// `state` as 3.0.0 reads it.
     pub(crate) fn to_json(&self) -> Value {
-        let prev = match &self.previous_actions {
-            None => Value::Null,
-            Some(map) => {
-                let mut m = Map::new();
-                for (button, _) in BUTTONS {
-                    let val = map
-                        .get(button)
-                        .and_then(|v| v.as_deref())
-                        .map(|s| Value::String(s.to_owned()))
-                        .unwrap_or(Value::Null);
-                    m.insert(button.to_owned(), val);
-                }
-                Value::Object(m)
-            }
-        };
+        let previous = self.previous_actions.as_ref().map(|previous| {
+            let known = |button| {
+                previous
+                    .get(button)
+                    .filter(|a| previous_in_state(button, a))
+            };
+            json!({"desktop": known("desktop"), "page": known("page")})
+        });
         json!({
             "enabled": self.enabled,
-            "desktop_action": self.desktop_action,
-            "page_action": self.page_action,
+            "desktop_action": self.action("desktop"),
+            "page_action": self.action("page"),
             "baseline_profile": self.baseline_profile,
-            "previous_actions": prev,
+            "previous_actions": previous,
         })
     }
+
+    /// The keys of `extras` that are ours to write.
+    pub(crate) fn extras_json(&self) -> Map<String, Value> {
+        let mut buttons = self.actions.clone();
+        buttons.retain(|button, _| !in_state(button));
+        let mut previous = self.previous_actions.clone().unwrap_or_default();
+        previous.retain(|button, action| !previous_in_state(button, action));
+        Map::from_iter([
+            ("buttons".to_owned(), json!(buttons)),
+            ("previous".to_owned(), json!(previous)),
+        ])
+    }
+}
+
+/// Exactly the two buttons of 3.0.0, each with an action or null.
+fn saved_previous(saved: &Value) -> Option<BTreeMap<&'static str, String>> {
+    let saved = saved.as_object().filter(|saved| saved.len() == 2)?;
+    let mut previous = BTreeMap::new();
+    for (button, ..) in BUTTONS.into_iter().filter(|b| in_state(b.0)) {
+        match saved.get(button)? {
+            Value::Null => {}
+            Value::String(action) if is_valid_action(action) => {
+                previous.insert(button, action.clone());
+            }
+            _ => return None,
+        }
+    }
+    Some(previous)
 }
 
 fn split_lines_keepends(s: &str) -> Vec<&str> {
@@ -313,10 +332,9 @@ pub(crate) fn source_for_block(block: &str) -> Option<&'static str> {
             && w[1] == "    gamepad:"
             && let Some(rest) = w[2].strip_prefix("      button:")
         {
-            match rest.trim() {
-                "Keyboard" => return Some("Keyboard"),
-                "QuickAccess2" => return Some("QuickAccess2"),
-                _ => {}
+            let known = BUTTONS.iter().find(|(_, source, _)| *source == rest.trim());
+            if let Some((_, source, _)) = known {
+                return Some(source);
             }
         }
     }
@@ -327,17 +345,13 @@ pub(crate) fn action_events(
     button: &str,
     action: &str,
 ) -> Result<Vec<(&'static str, String)>, Error> {
-    if button_source(button).is_none() || !is_valid_action(action) {
+    if button_id(button).is_none() || !is_valid_action(action) {
         return Err(Error::refusal("unsupported button action"));
     }
-    let resolved = if action == "default" {
-        if button == "desktop" {
-            "keyboard"
-        } else {
-            "screenshot"
-        }
-    } else {
-        action
+    let resolved = match (button, action) {
+        ("desktop", "default") => "keyboard",
+        ("page", "default") => "screenshot",
+        _ => action,
     };
     if let Some(num) = resolved.strip_prefix('f')
         && let Ok(n) = num.parse::<u8>()
@@ -356,6 +370,7 @@ pub(crate) fn action_events(
         "alt_tab" => vec![("keyboard", "KeyLeftAlt"), ("keyboard", "KeyTab")],
         "escape" => vec![("keyboard", "KeyEsc")],
         "enter" => vec![("keyboard", "KeyEnter")],
+        "tab" => vec![("keyboard", "KeyTab")],
         "page_up" => vec![("keyboard", "KeyPageUp")],
         "page_down" => vec![("keyboard", "KeyPageDown")],
         "insert" => vec![("keyboard", "KeyInsert")],
@@ -363,6 +378,7 @@ pub(crate) fn action_events(
         "end" => vec![("keyboard", "KeyEnd")],
         "left_click" => vec![("mouse", "Left")],
         "right_click" => vec![("mouse", "Right")],
+        "middle_click" => vec![("mouse", "Middle")],
         "disabled" => vec![],
         _ => return Err(Error::refusal("unsupported button action")),
     };
@@ -370,13 +386,10 @@ pub(crate) fn action_events(
 }
 
 pub(crate) fn render_mapping(button: &str, action: &str) -> Result<String, Error> {
-    let source =
-        button_source(button).ok_or_else(|| Error::refusal("unsupported button action"))?;
-    let label = if button == "desktop" {
-        "Desktop"
-    } else {
-        "Page"
-    };
+    let (_, source, label) = BUTTONS
+        .into_iter()
+        .find(|(b, ..)| *b == button)
+        .ok_or_else(|| Error::refusal("unsupported button action"))?;
     let mut out = format!(
         "- name: Companion {label}\n  source_event:\n    gamepad:\n      button: {source}\n  target_events:\n"
     );
@@ -466,42 +479,60 @@ fn parse_button_line(line: &str) -> Option<&str> {
     Some(val)
 }
 
-pub(crate) fn expected_mapping(
+/// The mappings of a button that has this action: ours, or for `default` those of the original profile.
+pub(crate) fn expected_blocks(
     state: &RemapState,
     button: &str,
-    action_override: Option<&str>,
-) -> Result<Option<String>, Error> {
-    let action = action_override.unwrap_or_else(|| state.action(button));
+    action: &str,
+) -> Result<Vec<String>, Error> {
     if action != "default" {
-        return render_mapping(button, action).map(Some);
+        return Ok(vec![render_mapping(button, action)?]);
     }
     let baseline = state.baseline_profile.as_deref().unwrap_or("");
     let (_, blocks) = mapping_blocks(baseline)?;
-    let source = button_source(button).ok_or_else(|| Error::refusal("unsupported button"))?;
-    let originals: Vec<String> = blocks
-        .into_iter()
-        .filter(|b| source_for_block(b) == Some(source))
-        .collect();
-    if originals.len() > 1 {
+    let originals = Vec::from_iter(
+        blocks
+            .into_iter()
+            .filter(|b| source_for_block(b).and_then(source_button) == Some(button)),
+    );
+    if originals.len() > 1 && in_state(button) {
         return Err(remap_err(
             "The original profile contains ambiguous dedicated-button mappings.",
         ));
     }
-    Ok(originals.into_iter().next())
+    Ok(originals)
 }
 
-pub(crate) fn mapping_matches(actual: Option<&str>, expected: Option<&str>) -> bool {
-    match (actual, expected) {
-        (None, None) => true,
-        (Some(a), Some(e)) => {
-            if let Some(events) = events_for_block(e) {
-                events_for_block(a) == Some(events)
-            } else {
-                a.replace("\r\n", "\n").trim() == e.replace("\r\n", "\n").trim()
-            }
+/// The mappings a button is to have in place of `now`. M1 and M2 without an action keep what others gave them; only a
+/// mapping we made before goes.
+fn wanted_blocks(state: &RemapState, button: &str, now: &[String]) -> Result<Vec<String>, Error> {
+    let action = state.action(button);
+    if action == "default" && !in_state(button) {
+        let previous = state.previous_actions.as_ref().and_then(|p| p.get(button));
+        let made = match previous.filter(|action| *action != "default") {
+            Some(action) => Some(render_mapping(button, action)?),
+            None => None,
+        };
+        if !now
+            .iter()
+            .any(|b| made.as_deref().is_some_and(|made| mapping_matches(b, made)))
+        {
+            return Ok(now.to_vec());
         }
-        _ => false,
     }
+    expected_blocks(state, button, action)
+}
+
+pub(crate) fn mapping_matches(actual: &str, expected: &str) -> bool {
+    match events_for_block(expected) {
+        Some(events) => events_for_block(actual) == Some(events),
+        None => actual.replace("\r\n", "\n").trim() == expected.replace("\r\n", "\n").trim(),
+    }
+}
+
+fn blocks_match(actual: &[String], expected: &[String]) -> bool {
+    let mut pairs = actual.iter().zip(expected);
+    actual.len() == expected.len() && pairs.all(|(a, e)| mapping_matches(a, e))
 }
 
 fn name_field(header: &str) -> Result<(usize, usize), Error> {
@@ -585,16 +616,18 @@ pub(crate) fn join_profile(mut header: String, blocks: &[String]) -> Result<Stri
     Ok(result)
 }
 
-pub(crate) fn by_source(blocks: &[String]) -> Result<HashMap<&'static str, String>, Error> {
-    let mut found = HashMap::new();
+/// The mappings of each button.
+fn by_source(blocks: &[String]) -> Result<HashMap<&'static str, Vec<String>>, Error> {
+    let mut found: HashMap<&'static str, Vec<String>> = HashMap::new();
     for block in blocks {
-        if let Some(source) = source_for_block(block) {
-            if found.contains_key(source) {
+        if let Some(button) = source_for_block(block).and_then(source_button) {
+            let own = found.entry(button).or_default();
+            if !own.is_empty() && in_state(button) {
                 return Err(remap_err(
                     "The active profile contains ambiguous dedicated-button mappings.",
                 ));
             }
-            found.insert(source, block.clone());
+            own.push(block.clone());
         }
     }
     Ok(found)
@@ -602,31 +635,21 @@ pub(crate) fn by_source(blocks: &[String]) -> Result<HashMap<&'static str, Strin
 
 pub(crate) fn build_profile(base_profile: &str, state: &RemapState) -> Result<String, Error> {
     let (header, blocks) = mapping_blocks(base_profile)?;
-    let _ = by_source(&blocks)?;
-    let mut replacements: HashMap<&'static str, Option<String>> = HashMap::new();
-    for (button, source) in BUTTONS {
-        replacements.insert(source, expected_mapping(state, button, None)?);
+    let mut mappings = by_source(&blocks)?;
+    for (button, ..) in BUTTONS {
+        let now = mappings.remove(button).unwrap_or_default();
+        mappings.insert(button, wanted_blocks(state, button, &now)?);
     }
     let mut output_blocks = Vec::new();
-    let mut replaced: HashSet<&'static str> = HashSet::new();
     for block in blocks {
-        if let Some(source) = source_for_block(&block)
-            && replacements.contains_key(source)
-        {
-            if let Some(Some(rep)) = replacements.get(source) {
-                output_blocks.push(rep.clone());
-            }
-            replaced.insert(source);
-        } else {
-            output_blocks.push(block);
+        match source_for_block(&block).and_then(source_button) {
+            // all of them in the place of the first
+            Some(button) => output_blocks.extend(mappings.remove(button).unwrap_or_default()),
+            None => output_blocks.push(block),
         }
     }
-    for (_, source) in BUTTONS {
-        if !replaced.contains(source)
-            && let Some(Some(rep)) = replacements.get(source)
-        {
-            output_blocks.push(rep.clone());
-        }
+    for (button, ..) in BUTTONS {
+        output_blocks.extend(mappings.remove(button).unwrap_or_default());
     }
     let header = replace_name(&header, &format!("name: {PROFILE_NAME}\n"))?;
     join_profile(header, &output_blocks)
@@ -642,55 +665,41 @@ pub(crate) fn profile_matches(profile: &str, state: &RemapState) -> bool {
     let Ok(found) = by_source(&blocks) else {
         return false;
     };
-    for (button, source) in BUTTONS {
-        let Ok(exp) = expected_mapping(state, button, None) else {
-            return false;
-        };
-        if !mapping_matches(found.get(source).map(String::as_str), exp.as_deref()) {
-            return false;
-        }
-    }
-    true
+    BUTTONS.iter().all(|(button, ..)| {
+        let now = found.get(button).map_or(&[][..], Vec::as_slice);
+        wanted_blocks(state, button, now).is_ok_and(|wanted| blocks_match(now, &wanted))
+    })
 }
 
-pub(crate) fn owned_actions(state: &RemapState, button: &str) -> Vec<String> {
-    let mut actions = vec![state.action(button).to_owned()];
-    if let Some(prev) = state
-        .previous_actions
-        .as_ref()
-        .and_then(|m| m.get(button))
-        .and_then(|v| v.as_deref())
-        && !actions.iter().any(|a| a == prev)
+pub(crate) fn owned_actions<'a>(state: &'a RemapState, button: &str) -> Vec<&'a str> {
+    let mut actions = vec![state.action(button)];
+    if let Some(previous) = state.previous_actions.as_ref().and_then(|p| p.get(button))
+        && !actions.contains(&previous.as_str())
     {
-        actions.push(prev.to_owned());
+        actions.push(previous);
     }
     actions
 }
 
+/// The action each button has in the active profile, where it is one of ours.
 pub(crate) fn previous_actions(
     current: &str,
     state: &RemapState,
-) -> Result<HashMap<String, Option<String>>, Error> {
-    let mut result: HashMap<String, Option<String>> = BUTTONS
-        .iter()
-        .map(|(b, _)| ((*b).to_owned(), None))
-        .collect();
+) -> Result<BTreeMap<&'static str, String>, Error> {
+    let mut result = BTreeMap::new();
     if !state.enabled || profile_name(current) != PROFILE_NAME {
         return Ok(result);
     }
     let (_, blocks) = mapping_blocks(current)?;
     let found = by_source(&blocks)?;
-    for (button, source) in BUTTONS {
-        let actual = found.get(source).map(String::as_str);
-        let mut matched = None;
+    for (button, ..) in BUTTONS {
+        let now = found.get(button).map_or(&[][..], Vec::as_slice);
         for action in owned_actions(state, button) {
-            let exp = expected_mapping(state, button, Some(&action))?;
-            if mapping_matches(actual, exp.as_deref()) {
-                matched = Some(action);
+            if blocks_match(now, &expected_blocks(state, button, action)?) {
+                result.insert(button, action.to_owned());
                 break;
             }
         }
-        result.insert(button.to_owned(), matched);
     }
     Ok(result)
 }
@@ -708,9 +717,5 @@ pub(crate) fn restore_confirmed(restored: &str, desired: &str) -> bool {
     let Ok((_, want)) = mapping_blocks(desired) else {
         return false;
     };
-    got.len() == want.len()
-        && got
-            .iter()
-            .zip(want.iter())
-            .all(|(a, b)| mapping_matches(Some(a.as_str()), Some(b.as_str())))
+    blocks_match(&got, &want)
 }

@@ -28,6 +28,8 @@ export interface RemapStatus {
   drift: boolean;
   desktop_action: string;
   page_action: string;
+  m1_action: string;
+  m2_action: string;
   actions: ActionOption[];
   reason?: string;
   error?: string;
@@ -53,9 +55,11 @@ const actionLabel = (status: RemapStatus | undefined, action: string) =>
   status?.actions.find((candidate) => candidate.id === action)?.label ?? "Unknown";
 
 export const remapSummary = (status?: RemapStatus) => {
-  if (!status?.supported) return status?.reason || "Desktop and Page button actions";
-  if (!status.enabled) return "Desktop and Page · system defaults";
-  return `Desktop: ${actionLabel(status, status.desktop_action)} · Page: ${actionLabel(status, status.page_action)}`;
+  if (!status?.supported) return status?.reason || "Desktop, Page, M1 and M2 button actions";
+  if (!status.enabled) return "Desktop, Page, M1 and M2 · system defaults";
+  // One line: M1 and M2 only when they have an action.
+  return BUTTONS.filter(({ id }) => id === "desktop" || id === "page" || status[`${id}_action`] !== "default")
+    .map(({ id, label }) => `${label.replace(" button", "")}: ${actionLabel(status, status[`${id}_action`])}`).join(" · ");
 };
 
 export const RemapPage: FC<{ visible?: boolean }> = ({ visible: tabShown = true }) => {
@@ -146,7 +150,7 @@ export const RemapPage: FC<{ visible?: boolean }> = ({ visible: tabShown = true 
   const blocked = busy || !status.supported;
 
   const failure = (control: string) => failed?.control === control ? failed.text : undefined;
-  const dropdown = (button: "desktop" | "page", value: string, label: string, description: string) => (
+  const dropdown = (button: (typeof BUTTONS)[number]["id"], value: string, label: string, description: string) => (
     <PanelSectionRow key={button}>
       <DropdownItem
         label={label}

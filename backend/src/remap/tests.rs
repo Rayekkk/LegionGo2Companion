@@ -3,6 +3,7 @@
 
 mod random;
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -16,6 +17,7 @@ use super::profile::{
     restore_confirmed, source_for_block, valid_profile,
 };
 use super::{RealHw, Remap, RemapHw, remap_err};
+use crate::core::root::Root;
 use crate::core::testing::{Scratch, env, op, run, vectors};
 use crate::core::work::{Kind, Op};
 use crate::core::{Env, Module, Name};
@@ -69,6 +71,10 @@ struct FakeState {
     stubborn: bool,
     /// It writes a name in its own way.
     requotes: bool,
+    /// A mapped button stays pressed longer than a change waits.
+    held: bool,
+    /// How many profiles had been loaded at each wait for the buttons.
+    waits: Vec<usize>,
 }
 
 impl Default for FakeState {
@@ -90,6 +96,8 @@ impl Default for FakeState {
             pid: 0,
             stubborn: false,
             requotes: false,
+            held: false,
+            waits: Vec::new(),
         }
     }
 }
@@ -161,6 +169,13 @@ impl RemapHw for FakeHw {
     fn system_stopping(&self) -> bool {
         self.state.lock().unwrap().stopping
     }
+
+    fn wait_released(&self, _root: &Root) -> bool {
+        let mut s = self.state.lock().unwrap();
+        let loaded = s.load_calls;
+        s.waits.push(loaded);
+        !s.held
+    }
 }
 
 const ABSENT: &str = "Failed to introspect object / of service org.shadowblip.InputPlumber: The name is not activatable";
@@ -228,9 +243,22 @@ impl Rig {
         self.state().fail_bus = error.map(str::to_owned);
     }
 
-    fn saved(&self) -> Value {
+    fn file(&self) -> Value {
         let text = self.scratch.read("settings/remap_settings.json");
-        serde_json::from_str::<Value>(&text).unwrap()["state"].clone()
+        serde_json::from_str(&text).unwrap()
+    }
+
+    fn saved(&self) -> Value {
+        self.file()["state"].clone()
+    }
+
+    /// The plugin starts again over the same files and the same InputPlumber.
+    fn again(self) -> Self {
+        let Self { scratch, state, .. } = self;
+        let hw = Arc::new(FakeHw {
+            state: state.clone(),
+        });
+        Self::over(scratch, (hw, state))
     }
 
     /// Let this much time pass for the watch.
@@ -292,11 +320,7 @@ fn a_stop_gives_the_original_profile_back_and_the_next_start_takes_it_again() {
         rig.unload().await;
         assert_eq!(rig.profile(), BASELINE_YAML);
         assert_eq!(rig.saved()["enabled"], true);
-        let Rig { scratch, state, .. } = rig;
-        let hw = Arc::new(FakeHw {
-            state: state.clone(),
-        });
-        let rig = Rig::over(scratch, (hw, state));
+        let rig = rig.again();
         rig.start().await;
         assert!(rig.profile().contains("KeyF12"));
         rig.enable(false).await;
@@ -430,7 +454,7 @@ fn a_change_that_failed_can_still_be_undone() {
         rig.set("desktop", "f1").await;
         rig.state().stubborn = true;
         let reply = rig.set("desktop", "f2").await;
-        let text = "InputPlumber did not confirm both requested mappings.";
+        let text = "InputPlumber did not confirm the requested mappings.";
         assert_eq!(reply["error"], text);
         assert_eq!(rig.saved()["previous_actions"]["desktop"], "f1");
         assert!(rig.profile().contains("KeyF1"));
@@ -467,11 +491,7 @@ fn lost_settings_fail_the_start_and_turning_off() {
         for copy in std::fs::read_dir(&rig.env.settings).unwrap() {
             std::fs::write(copy.unwrap().path(), "{\"state\":").unwrap();
         }
-        let Rig { scratch, state, .. } = rig;
-        let hw = Arc::new(FakeHw {
-            state: state.clone(),
-        });
-        let rig = Rig::over(scratch, (hw, state));
+        let rig = rig.again();
         let error = rig.module.start(rig.op()).await.unwrap_err();
         let text = "Saved button ownership could not be recovered.";
         assert!(error.message().starts_with(text), "{error:?}");
@@ -589,7 +609,7 @@ fn an_unknown_action_is_never_saved() {
         rig.start().await;
         rig.enable(true).await;
         let (saved, profile) = (rig.saved(), rig.profile());
-        for key in ["desktop_action", "page_action"] {
+        for key in ["desktop_action", "m2_action", "up_action", "_action"] {
             let change = [(key.to_owned(), json!("jump"))];
             let refused = rig.module.worker().mutate(&rig.env, &change).unwrap_err();
             assert_eq!(refused.message(), "invalid remapper setting", "{key}");
@@ -615,15 +635,18 @@ fn mappings_are_ours_only_in_our_profile_and_while_it_is_on() {
         ..on.clone()
     };
     let ours = build_profile(BASELINE_YAML, &on).unwrap();
-    for (profile, state, action) in [
-        (ours.as_str(), &on, Some("default")),
-        (BASELINE_YAML, &on, None),
-        (&ours, &off, None),
+    let defaults =
+        BTreeMap::from(["desktop", "page", "m1", "m2"].map(|b| (b, "default".to_owned())));
+    for (profile, state, wanted) in [
+        (ours.as_str(), &on, defaults),
+        (BASELINE_YAML, &on, BTreeMap::new()),
+        (&ours, &off, BTreeMap::new()),
     ] {
-        let found = previous_actions(profile, state).unwrap();
-        for button in ["desktop", "page"] {
-            assert_eq!(found[button].as_deref(), action, "{button} {state:?}");
-        }
+        assert_eq!(
+            previous_actions(profile, state).unwrap(),
+            wanted,
+            "{state:?}"
+        );
     }
 }
 
@@ -790,7 +813,7 @@ fn what_is_not_understood_is_refused() {
     assert_eq!(events_for_block(&spaced), Some(vec![escape]));
     let readable = |previous: Value| {
         let saved = json!({"enabled": true, "baseline_profile": BASELINE_YAML, "previous_actions": previous});
-        RemapState::sanitize(&saved).is_ok()
+        RemapState::sanitize(&saved, &Value::Null).is_ok()
     };
     assert!(readable(json!({"desktop": "escape", "page": null})));
     assert!(!readable(json!({"desktop": "jump", "page": null})));
@@ -842,8 +865,11 @@ fn profiles_are_read_and_built_as_in_2_5_0() {
         for built in case["built"].as_array().unwrap() {
             let state = RemapState {
                 enabled: true,
-                desktop_action: built["actions"][0].as_str().unwrap().into(),
-                page_action: built["actions"][1].as_str().unwrap().into(),
+                actions: ["desktop", "page"]
+                    .into_iter()
+                    .zip(built["actions"].as_array().unwrap())
+                    .map(|(button, action)| (button, action.as_str().unwrap().to_owned()))
+                    .collect(),
                 baseline_profile: Some(profile.into()),
                 previous_actions: None,
             };
@@ -859,8 +885,9 @@ fn profiles_are_read_and_built_as_in_2_5_0() {
 
 #[test]
 fn every_action_is_the_one_of_2_5_0() {
+    let new = ["tab", "middle_click"];
     let actions = vectors("remap_actions");
-    assert_eq!(actions.len(), 2 * ACTION_LABELS.len());
+    assert_eq!(actions.len(), 2 * (ACTION_LABELS.len() - new.len()));
     for case in actions {
         let (button, action) = (&case["button"], case["action"].as_str().unwrap());
         let mapping = render_mapping(button.as_str().unwrap(), action).unwrap();
@@ -869,4 +896,307 @@ fn every_action_is_the_one_of_2_5_0() {
         let label = ACTION_LABELS.iter().find(|(id, _)| *id == action);
         assert_eq!(json!(label.unwrap().1), case["label"]);
     }
+}
+
+#[test]
+fn tab_and_the_middle_mouse_button_are_actions() {
+    for (action, target) in [
+        ("tab", "  - keyboard: KeyTab\n"),
+        ("middle_click", "  - mouse:\n      button: Middle\n"),
+    ] {
+        let mapping = render_mapping("page", action).unwrap();
+        assert!(
+            mapping.ends_with(&format!("  target_events:\n{target}")),
+            "{mapping}"
+        );
+    }
+}
+
+/// The mappings of M1 and M2 in the profile.
+fn extra_blocks(profile: &str) -> Vec<String> {
+    let mut blocks = mapping_blocks(profile).unwrap().1;
+    blocks.retain(|b| b.contains("StickTouch"));
+    blocks
+}
+
+const FOREIGN_M1: &str = "- name: Mine\n  source_event:\n    gamepad:\n      button: LeftStickTouch\n  target_events:\n  - keyboard: KeyA\n";
+
+#[test]
+fn m1_and_m2_get_their_own_action_and_default_leaves_no_mapping() {
+    run(async {
+        let rig = Rig::new();
+        rig.start().await;
+        let on = rig.enable(true).await;
+        assert_eq!(on["state"]["m1_action"], "default");
+        assert!(extra_blocks(&rig.profile()).is_empty());
+        rig.set("m1", "tab").await;
+        let reply = rig.set("m2", "f5").await;
+        assert_eq!(reply["state"]["active"], true);
+        assert_eq!(reply["state"]["m1_action"], "tab");
+        assert_eq!(reply["state"]["m2_action"], "f5");
+        assert_eq!(reply["state"]["page_action"], "default");
+        let both = ["m1", "m2"].map(|b| render_mapping(b, if b == "m1" { "tab" } else { "f5" }));
+        assert_eq!(extra_blocks(&rig.profile()), both.map(Result::unwrap));
+
+        rig.set("m1", "default").await;
+        assert_eq!(
+            extra_blocks(&rig.profile()),
+            [render_mapping("m2", "f5").unwrap()]
+        );
+        rig.call("remap_restore_defaults", vec![]).await;
+        assert!(extra_blocks(&rig.profile()).is_empty());
+        rig.set("m1", "f6").await;
+        rig.enable(false).await;
+        assert_eq!(rig.profile(), BASELINE_YAML);
+        rig.unload().await;
+    });
+}
+
+#[test]
+fn a_lost_mapping_of_m1_alone_is_repaired() {
+    run(async {
+        let rig = Rig::new();
+        rig.start().await;
+        rig.enable(true).await;
+        rig.set("m1", "f1").await;
+        let ours = rig.profile();
+        for lost in [
+            ours.replace("KeyF1", "KeyF5"),
+            ours.replace(&extra_blocks(&ours)[0], ""),
+        ] {
+            assert_ne!(lost, ours);
+            rig.state().profile = lost;
+            assert_eq!(rig.call("remap_get_status", vec![]).await["drift"], true);
+            rig.module.controller_event();
+            rig.seconds(1).await;
+            assert_eq!(rig.profile(), ours);
+        }
+        rig.unload().await;
+        assert_eq!(rig.profile(), BASELINE_YAML);
+    });
+}
+
+/// Two mappings of M1 made by someone else say nothing about Desktop and Page, and stay until M1 has an action.
+#[test]
+fn foreign_mappings_of_m1_do_not_stop_the_other_buttons() {
+    run(async {
+        let rig = Rig::new();
+        let twice = format!(
+            "{BASELINE_YAML}{FOREIGN_M1}{}",
+            FOREIGN_M1.replace("KeyA", "KeyB")
+        );
+        rig.state().profile = twice.clone();
+        rig.start().await;
+        assert_eq!(rig.enable(true).await["state"]["active"], true);
+        assert_eq!(rig.set("page", "f12").await["ok"], true);
+        assert_eq!(extra_blocks(&rig.profile()), extra_blocks(&twice));
+        rig.set("m1", "f1").await;
+        assert_eq!(
+            extra_blocks(&rig.profile()),
+            [render_mapping("m1", "f1").unwrap()]
+        );
+        rig.set("m1", "default").await;
+        assert_eq!(extra_blocks(&rig.profile()), extra_blocks(&twice));
+        // one that appeared in our profile stays too
+        let more = rig.profile() + &FOREIGN_M1.replace("Left", "Right");
+        rig.state().profile = more.clone();
+        rig.module.controller_event();
+        rig.seconds(1).await;
+        assert_eq!(rig.profile(), more);
+        rig.state().profile = more.replace(&FOREIGN_M1.replace("Left", "Right"), "");
+        rig.set("m1", "f1").await;
+        rig.enable(false).await;
+        assert_eq!(rig.profile(), twice);
+        rig.unload().await;
+    });
+}
+
+/// What 3.0.0 saved, with nothing changed before and with a change of both its buttons.
+#[test]
+fn settings_of_3_0_0_are_read() {
+    run(async {
+        for previous in [
+            Value::Null,
+            json!({"desktop": null, "page": null}),
+            json!({"desktop": "f1", "page": "default"}),
+        ] {
+            let rig = Rig::new();
+            let state = json!({"enabled": true, "desktop_action": "f2", "page_action": "steam",
+                "baseline_profile": BASELINE_YAML, "previous_actions": previous});
+            let file = json!({"state": state}).to_string();
+            rig.scratch.write("settings/remap_settings.json", &file);
+            rig.start().await;
+            let status = rig.call("remap_get_status", vec![]).await;
+            let shown = [
+                "active",
+                "desktop_action",
+                "page_action",
+                "m1_action",
+                "m2_action",
+            ];
+            let wanted = [
+                json!(true),
+                json!("f2"),
+                json!("steam"),
+                json!("default"),
+                json!("default"),
+            ];
+            assert_eq!(shown.map(|key| status[key].clone()), wanted);
+            rig.unload().await;
+            assert_eq!(rig.profile(), BASELINE_YAML);
+        }
+    });
+}
+
+/// 3.0.0 refuses `previous_actions` with other than its two buttons, and keeps `extras` as it is.
+#[test]
+fn the_settings_stay_readable_for_3_0_0_and_come_back_from_it() {
+    run(async {
+        let rig = Rig::new();
+        rig.start().await;
+        rig.enable(true).await;
+        rig.set("m1", "f1").await;
+        rig.state().stubborn = true;
+        assert_eq!(rig.set("m1", "f2").await["ok"], false);
+        let mut file = rig.file();
+        let state = file["state"].as_object().unwrap();
+        let mut keys = Vec::from_iter(state.keys());
+        keys.sort();
+        let of_3_0_0 = [
+            "baseline_profile",
+            "desktop_action",
+            "enabled",
+            "page_action",
+            "previous_actions",
+        ];
+        assert_eq!(keys, of_3_0_0);
+        let previous = json!({"desktop": "default", "page": "default"});
+        assert_eq!(state["previous_actions"], previous);
+        assert_eq!(
+            file["extras"],
+            json!({"buttons": {"m1": "f2"}, "previous": {"m1": "f1", "m2": "default"}})
+        );
+
+        // 3.0.0 confirmed its own buttons and changed one; what it left of a change of M1 is only one more of ours
+        rig.state().stubborn = false;
+        file["state"]["previous_actions"] = Value::Null;
+        file["state"]["page_action"] = json!("f9");
+        let path = "settings/remap_settings.json";
+        rig.scratch.write(path, &file.to_string());
+        let rig = rig.again();
+        rig.start().await;
+        assert!(rig.profile().contains("KeyF9"));
+        assert_eq!(
+            extra_blocks(&rig.profile()),
+            [render_mapping("m1", "f2").unwrap()]
+        );
+        assert_eq!(
+            rig.file()["extras"],
+            json!({"buttons": {"m1": "f2"}, "previous": {}})
+        );
+        rig.unload().await;
+        assert_eq!(rig.profile(), BASELINE_YAML);
+    });
+}
+
+/// 3.0.0 refuses all of `state` for an action in `previous_actions` that it does not know.
+#[test]
+fn an_unfinished_change_from_a_new_action_is_readable_for_3_0_0_and_is_finished() {
+    run(async {
+        for (button, action) in [("desktop", "tab"), ("page", "middle_click")] {
+            let rig = Rig::new();
+            rig.start().await;
+            rig.enable(true).await;
+            rig.set(button, action).await;
+            rig.state().stubborn = true;
+            assert_eq!(rig.set(button, "f2").await["ok"], false);
+            let mut previous = json!({"desktop": "default", "page": "default"});
+            previous[button] = Value::Null;
+            assert_eq!(rig.saved()["previous_actions"], previous);
+            let extras = &rig.file()["extras"];
+            assert_eq!(extras["previous"][button], action);
+            // the mapping is still known as ours after a restart
+            let read = RemapState::sanitize(&rig.saved(), extras).unwrap();
+            assert_eq!(
+                previous_actions(&rig.profile(), &read).unwrap()[button],
+                action
+            );
+            rig.state().stubborn = false;
+            let rig = rig.again();
+            rig.start().await;
+            let status = rig.call("remap_get_status", vec![]).await;
+            assert_eq!(status["active"], true);
+            assert_eq!(status[format!("{button}_action")], "f2");
+            assert_eq!(rig.saved()["previous_actions"], Value::Null);
+            assert_eq!(rig.file()["extras"]["previous"], json!({}));
+            rig.unload().await;
+            assert_eq!(rig.profile(), BASELINE_YAML);
+        }
+    });
+}
+
+/// Also after a stop in the middle of the change back to Default.
+#[test]
+fn an_unfinished_change_of_m1_to_default_is_finished() {
+    run(async {
+        let rig = Rig::new();
+        rig.start().await;
+        rig.enable(true).await;
+        rig.set("m1", "f1").await;
+        rig.state().stubborn = true;
+        assert_eq!(rig.set("m1", "default").await["ok"], false);
+        rig.state().stubborn = false;
+        let rig = rig.again();
+        rig.start().await;
+        assert!(extra_blocks(&rig.profile()).is_empty());
+        rig.unload().await;
+    });
+}
+
+#[test]
+fn a_bad_entry_in_extras_is_left_out_alone() {
+    run(async {
+        let read = |extras: Value| RemapState::sanitize(&json!({}), &extras).unwrap().actions;
+        let m2 = BTreeMap::from([("m2", "f3".to_owned())]);
+        for bad in [
+            json!("jump"),
+            json!(7),
+            json!({"keys": ["KeyA"]}),
+            Value::Null,
+        ] {
+            let extras = json!({"buttons": {"m1": bad, "m2": "f3", "up": "f1", "page": "f1"}, "previous": bad});
+            assert_eq!(read(extras), m2, "{bad}");
+            assert!(read(bad).is_empty());
+        }
+        // an entry of a later version stays in the file
+        let rig = Rig::new();
+        let file = json!({"extras": {"later": [1], "buttons": 5}}).to_string();
+        rig.scratch.write("settings/remap_settings.json", &file);
+        rig.start().await;
+        rig.enable(true).await;
+        assert_eq!(rig.set("m2", "f3").await["ok"], true);
+        let extras = json!({"later": [1], "buttons": {"m2": "f3"}, "previous": {}});
+        assert_eq!(rig.file()["extras"], extras);
+        rig.unload().await;
+    });
+}
+
+#[test]
+fn every_profile_waits_for_the_buttons_first_but_not_for_good() {
+    run(async {
+        let rig = Rig::new();
+        rig.start().await;
+        rig.enable(true).await;
+        rig.set("m1", "f1").await;
+        rig.enable(false).await;
+        assert_eq!(rig.state().waits, [0, 1, 2]);
+        assert!(rig.env.diag.find("button_held").is_none());
+        rig.state().held = true;
+        assert_eq!(rig.enable(true).await["ok"], true);
+        assert!(rig.profile().contains("KeyF1"));
+        assert!(rig.env.diag.find("button_held").is_some());
+        rig.unload().await;
+        assert_eq!(rig.profile(), BASELINE_YAML);
+        assert_eq!(rig.state().waits, [0, 1, 2, 3, 4]);
+    });
 }

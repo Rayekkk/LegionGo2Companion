@@ -18,7 +18,7 @@ same controls are also available as a native [Desktop app](#desktop-app).
 | [Fan Control](#fan-control) | Draw your own fan curve with touch or controller and see the measured fan speed and temperature |
 | [Vibration](#vibration) | Set handle vibration and touchpad feedback, also per game |
 | [Lighting](#lighting) | Set the stick-light effect, colour, brightness and speed, and switch the power-button light |
-| [Button mapping](#button-mapping) | Give the two extra buttons on the left controller your own actions |
+| [Button mapping](#button-mapping) | Give the Desktop, Page, M1 and M2 buttons your own actions |
 | [Gyro & touchpad](#gyro--touchpad) | Choose which controller's gyro Steam uses, test the gyro and touchpad, and set when the detached controllers turn off |
 | [Controller firmware](#controller-firmware) | Update the controllers and their receiver with Lenovo's firmware (experimental) |
 | [Battery](#battery) | Limit charging to about 80% and see the console and both controller batteries |
@@ -280,13 +280,13 @@ available. The power-button light needs the BIOS to describe the light as explai
 ### Button mapping
 
 Turn on **Enable button mapping**, then choose actions for the left controller's
-**Desktop button** (upper extra button) and **Page button** (lower extra button): Steam menus,
-the on-screen keyboard, screenshots, Steam zoom (Steam + LB), window switching, navigation keys, left or right
-mouse clicks, F1–F12 or **Disabled**.
+**Desktop button** (upper extra button) and **Page button** (lower extra button), and for
+**M1** and **M2**: Steam menus, the on-screen keyboard, screenshots, Steam zoom (Steam + LB),
+window switching, navigation keys, Tab, left, right or middle mouse clicks, F1–F12 or **Disabled**.
 
 <a href="screenshots/button-remapper.png"><img src="screenshots/button-remapper.png" alt="Separate Desktop and Page button mappings" width="360"></a>
 
-**Default** restores a button's original action and **Restore defaults** restores both.
+**Default** restores a button's original action and **Restore defaults** restores all four.
 
 <details>
 <summary><b>How mappings are applied</b></summary>
@@ -294,6 +294,9 @@ mouse clicks, F1–F12 or **Disabled**.
 Actions are saved and applied through SteamOS's own InputPlumber service. Turning mapping off
 restores the mappings Companion still manages and keeps unrelated mappings and changes made
 elsewhere.
+
+A change waits up to two seconds for a pressed Desktop, Page, M1 or M2 button to be released, so
+that no key stays pressed.
 
 </details>
 

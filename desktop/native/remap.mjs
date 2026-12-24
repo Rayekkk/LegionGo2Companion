@@ -5,10 +5,12 @@
 export const BUTTONS = [
   { id: "desktop", label: "Desktop button", note: "Default: SteamOS behavior." },
   { id: "page", label: "Page button", note: "Default: takes a screenshot." },
+  { id: "m1", label: "M1 button", note: "Default: SteamOS behavior." },
+  { id: "m2", label: "M2 button", note: "Default: SteamOS behavior." },
 ];
 
 /** The button choices apply only while mapping is supported and on; Restore defaults needs support only. */
 export const mappingEditable = status => status?.supported === true && status.enabled === true;
 
-export const enableNote = status => `Change what the two extra buttons on the left controller do.${
+export const enableNote = status => `Change what the Desktop, Page, M1 and M2 buttons do.${
   status?.enabled && !status.active ? " Waiting to reapply…" : ""}`;

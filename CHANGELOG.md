@@ -2,6 +2,17 @@
 
 All notable changes to Legion Go 2 Companion, newest first.
 
+## [Unreleased]
+
+### ✨ Added
+
+- **Button mapping:** actions for the **M1** and **M2** buttons, unchanged until you choose one.
+- **Button mapping:** the actions **Tab** and **Middle mouse click**. Version 3.0.0 reads them as **Default**.
+
+### 🐛 Fixed
+
+- **Button mapping:** a change waits until the mapped buttons are released, so no key stays pressed.
+
 ## [3.0.0] - 2026-12-24
 
 ### ✨ Added

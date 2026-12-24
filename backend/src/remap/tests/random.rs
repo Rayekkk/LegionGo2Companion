@@ -3,8 +3,6 @@
 
 //! InputPlumber's profiles and the saved state, with random data.
 
-use std::collections::HashMap;
-
 use proptest::prelude::*;
 use proptest::sample::{Index, select};
 
@@ -14,6 +12,25 @@ use crate::remap::profile::replace_name;
 
 fn action() -> impl Strategy<Value = String> {
     select(ACTION_LABELS.to_vec()).prop_map(|(id, _)| id.to_owned())
+}
+
+const BUTTON_IDS: [&str; 4] = ["desktop", "page", "m1", "m2"];
+
+/// An action for some of the buttons; the others have Default.
+fn actions() -> impl Strategy<Value = BTreeMap<&'static str, String>> {
+    prop::collection::btree_map(select(BUTTON_IDS.to_vec()), action(), 0..=4).prop_map(|mut all| {
+        all.retain(|_, action| action != "default");
+        all
+    })
+}
+
+/// The events of each button in the profile.
+fn own_events(profile: &str) -> Vec<String> {
+    let blocks = mapping_blocks(profile).unwrap().1.into_iter();
+    let events = |b: String| format!("{:?} {:?}", source_for_block(&b), events_for_block(&b));
+    let mut all = Vec::from_iter(blocks.map(events));
+    all.sort();
+    all
 }
 
 /// The mapping of a button with this source, with the events of any of the actions.
@@ -36,19 +53,24 @@ fn written(events: &[(String, String)]) -> String {
     events.iter().map(event).collect()
 }
 
-/// A profile with any other buttons, and with or without a mapping of each of the two.
+/// A profile with any other buttons, and with or without a mapping of Desktop, Page and M1.
 fn profile() -> impl Strategy<Value = String> {
     let others = prop::collection::vec(("[A-Z][a-z]{2,8}", "[A-Za-z ]{1,10}", events()), 0..4);
-    let own = (prop::option::of(events()), prop::option::of(events()));
+    let own = || prop::option::of(events());
+    let own = (own(), own(), own());
     ("[A-Za-z][A-Za-z0-9 ]{0,20}", others, own, any::<bool>()).prop_map(
-        |(name, others, (desktop, page), crlf)| {
+        |(name, others, (desktop, page, m1), crlf)| {
             let mut blocks = Vec::from_iter(
                 others
                     .iter()
                     .filter(|(source, ..)| source != "Keyboard")
                     .map(|(source, name, events)| block(source, name, &written(events))),
             );
-            for (source, events) in [("Keyboard", desktop), ("QuickAccess2", page)] {
+            for (source, events) in [
+                ("Keyboard", desktop),
+                ("QuickAccess2", page),
+                ("LeftStickTouch", m1),
+            ] {
                 blocks.extend(events.map(|events| block(source, "Own", &written(&events))));
             }
             let mapping = if blocks.is_empty() { " []" } else { "" };
@@ -73,7 +95,7 @@ proptest! {
         events in events(), name in "[ -~]{0,12}", bad in select(vec!["  - dial: X\n", "  - gamepad:\n", "  - keyboard:\n", "    x\n"]),
         at in any::<Index>()
     ) {
-        for source in ["Keyboard", "QuickAccess2"] {
+        for source in ["Keyboard", "QuickAccess2", "LeftStickTouch", "RightStickTouch"] {
             let text = block(source, &name, &written(&events));
             prop_assert_eq!(source_for_block(&text), Some(source));
             prop_assert_eq!(events_for_block(&text), Some(events.clone()));
@@ -86,16 +108,15 @@ proptest! {
         prop_assert_eq!(events_for_block(&block("Keyboard", &name, &broken)), None);
     }
 
-    /// The two buttons change, everything else in the profile stays byte for byte.
+    /// The four buttons change, everything else in the profile stays byte for byte.
     #[test]
     fn a_built_profile_is_recognised_and_keeps_the_other_mappings(
-        base in profile(), desktop in action(), page in action(), next in action()
+        base in profile(), actions in actions(), next in action()
     ) {
         prop_assert!(valid_profile(&base));
         let state = RemapState {
             enabled: true,
-            desktop_action: desktop,
-            page_action: page,
+            actions,
             baseline_profile: Some(base.clone()),
             previous_actions: None,
         };
@@ -109,10 +130,17 @@ proptest! {
         };
         prop_assert_eq!(others(&built), others(&base));
         // built on its own result with another choice it is that choice
-        let state = RemapState { desktop_action: next, ..state };
-        let again = build_profile(&built, &state).unwrap();
-        prop_assert!(profile_matches(&again, &state));
-        prop_assert_eq!(others(&again), others(&base));
+        for button in BUTTON_IDS {
+            let previous_actions = Some(previous_actions(&built, &state).unwrap());
+            let mut state = RemapState { previous_actions, ..state.clone() };
+            state.set_action(button, &next);
+            let again = build_profile(&built, &state).unwrap();
+            prop_assert!(profile_matches(&again, &state));
+            prop_assert_eq!(others(&again), others(&base));
+            let whole = build_profile(&base, &state).unwrap();
+            prop_assert!(profile_matches(&whole, &state));
+            prop_assert_eq!(own_events(&again), own_events(&whole), "{}", again);
+        }
     }
 
     #[test]
@@ -141,39 +169,36 @@ proptest! {
 
     #[test]
     fn the_saved_state_reads_back_the_same(
-        base in prop::option::of(profile()), on in any::<bool>(), actions in (action(), action()),
-        previous in prop::option::of((prop::option::of(action()), prop::option::of(action())))
+        base in prop::option::of(profile()), on in any::<bool>(), actions in actions(),
+        previous_actions in prop::option::of(prop::collection::btree_map(select(BUTTON_IDS.to_vec()), action(), 0..=4))
     ) {
-        let previous = previous.map(|(desktop, page)| {
-            HashMap::from([("desktop".to_owned(), desktop), ("page".to_owned(), page)])
-        });
         let state = RemapState {
             enabled: on && base.is_some(),
-            desktop_action: actions.0,
-            page_action: actions.1,
+            actions,
             baseline_profile: base,
-            previous_actions: previous,
+            previous_actions,
         };
-        prop_assert_eq!(RemapState::sanitize(&state.to_json()).unwrap(), state);
+        prop_assert_eq!(RemapState::sanitize(&state.to_json(), &Value::Object(state.extras_json())).unwrap(), state);
     }
 
     #[test]
     fn a_damaged_state_is_never_on_without_the_profile_to_restore(
-        base in profile(), which in any::<Index>(), other in prop::option::of(any_json()), any in any_json()
+        base in profile(), which in any::<Index>(), other in prop::option::of(any_json()), any in any_json(),
+        extras in any_json()
     ) {
         let state = RemapState {
             enabled: true,
             baseline_profile: Some(base),
-            previous_actions: Some(HashMap::from([("desktop".into(), None), ("page".into(), None)])),
+            previous_actions: Some(BTreeMap::new()),
             ..RemapState::default()
         };
         let (key, saved) = with_other(state.to_json(), &which, other);
         for (key, saved) in [(key, saved), ("previous_actions".into(), any)] {
-            match RemapState::sanitize(&saved) {
+            match RemapState::sanitize(&saved, &extras) {
                 Err(_) => prop_assert_eq!(key, "previous_actions"),
                 Ok(read) => {
                     prop_assert!(!read.enabled || read.baseline_profile.is_some());
-                    for button in ["desktop", "page"] {
+                    for button in BUTTON_IDS {
                         prop_assert!(ACTION_LABELS.iter().any(|(id, _)| *id == read.action(button)));
                     }
                 }

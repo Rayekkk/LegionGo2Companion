@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 
-//! Mapping of the Desktop and Page buttons through InputPlumber.
+//! Mapping of the Desktop, Page, M1 and M2 buttons through InputPlumber.
+//!
+//! `remap_settings.json` has two keys. `state` is as 3.0.0 wrote it, with the choices for Desktop and Page: 3.0.0
+//! refuses one with more buttons, and keeps a key it does not know. `extras` has the rest: `buttons` (the action of
+//! M1 and M2, absent for Default) and `previous` (theirs before a change that is not confirmed yet, and one of Desktop
+//! or Page that 3.0.0 does not know).
 
 mod profile;
 #[cfg(test)]
@@ -21,13 +26,14 @@ use tokio::time::Instant;
 
 use crate::core::clock::ResumeWatch;
 use crate::core::device::{Console, Device};
+use crate::core::root::Root;
 use crate::core::store::Store;
 use crate::core::work::{Monitor, Op};
 use crate::core::{Env, Fut, Module};
 use crate::diag::{Key, shown};
 use crate::inputplumber::{self, INTERFACE, ProcessWatch, SERVICE};
 use profile::{
-    PROFILE_NAME, RemapState, actions_json, build_profile, button_source, expected_mapping,
+    BUTTONS, PROFILE_NAME, RemapState, actions_json, build_profile, button_id, expected_blocks,
     is_valid_action, join_profile, mapping_blocks, mapping_matches, owned_actions,
     previous_actions, profile_matches, profile_name, remap_err, replace_name, restore_confirmed,
     source_button, source_for_block, valid_profile,
@@ -58,6 +64,8 @@ trait RemapHw: Send + Sync {
     fn busctl_text(&self, args: &[&str], timeout: Duration) -> Result<String, Error>;
     fn busctl_json(&self, args: &[&str]) -> Result<Value, Error>;
     fn system_stopping(&self) -> bool;
+    /// Wait until the mapped buttons are released, for a limited time; false when one is still pressed.
+    fn wait_released(&self, root: &Root) -> bool;
 }
 
 struct RealHw;
@@ -76,6 +84,10 @@ impl RemapHw for RealHw {
             Ok(out) => out.stdout.trim() == "stopping",
             Err(_) => false,
         }
+    }
+
+    fn wait_released(&self, root: &Root) -> bool {
+        crate::controller::wait_released(root, Console::Go2)
     }
 }
 
@@ -131,13 +143,20 @@ impl Worker {
         let raw = store
             .get("state")?
             .unwrap_or_else(|| RemapState::default().to_json());
-        RemapState::sanitize(&raw)
+        RemapState::sanitize(&raw, &store.get("extras")?.unwrap_or_default())
     }
 
     fn save_state(&self, env: &Env, state: &RemapState) -> Result<(), Error> {
-        let sanitized = RemapState::sanitize(&state.to_json())?;
+        let ours = state.extras_json();
+        let sanitized = RemapState::sanitize(&state.to_json(), &Value::Object(ours.clone()))?;
         let store = self.open_store(env)?;
+        let mut extras = match store.get("extras")? {
+            Some(Value::Object(saved)) => saved,
+            _ => Map::new(),
+        };
+        extras.extend(ours);
         store.set("state", sanitized.to_json())?;
+        store.set("extras", extras)?;
         store.commit()?;
         Ok(())
     }
@@ -260,11 +279,15 @@ impl Worker {
         Ok(yaml.to_owned())
     }
 
-    fn load_profile(&self, path: &str, profile: &str) -> Result<String, Error> {
+    fn load_profile(&self, env: &Env, path: &str, profile: &str) -> Result<String, Error> {
         if !valid_profile(profile) {
             return Err(remap_err(
                 "Refusing to load an invalid InputPlumber profile.",
             ));
+        }
+        // InputPlumber never releases the key of a button whose mapping changes while it is pressed
+        if !self.hw.wait_released(&env.root) {
+            env.diag.event("remap", "button_held").warning().log();
         }
         self.hw.busctl_text(
             &[
@@ -317,10 +340,10 @@ impl Worker {
             return Ok((working, current));
         }
         let desired = build_profile(&current, &working)?;
-        let applied = self.load_profile(&path, &desired)?;
+        let applied = self.load_profile(env, &path, &desired)?;
         if !profile_matches(&applied, &working) {
             return Err(remap_err(
-                "InputPlumber did not confirm both requested mappings.",
+                "InputPlumber did not confirm the requested mappings.",
             ));
         }
         if working.previous_actions.is_some() {
@@ -330,7 +353,7 @@ impl Worker {
         Ok((working, applied))
     }
 
-    fn restore_if_owned_locked(&self, state: &RemapState) -> Result<bool, Error> {
+    fn restore_if_owned_locked(&self, env: &Env, state: &RemapState) -> Result<bool, Error> {
         let Some(baseline) = state.baseline_profile.as_deref() else {
             return Ok(false);
         };
@@ -344,34 +367,28 @@ impl Worker {
         }
         let (header, blocks) = mapping_blocks(&current)?;
         let (base_header, base_blocks) = mapping_blocks(baseline)?;
-        let mut originals: HashMap<&'static str, String> = HashMap::new();
+        let mut originals: HashMap<&'static str, Vec<String>> = HashMap::new();
         for block in base_blocks {
-            if let Some(source) = source_for_block(&block) {
-                originals.insert(source, block);
+            if let Some(button) = source_for_block(&block).and_then(source_button) {
+                originals.entry(button).or_default().push(block);
             }
         }
         let mut output = Vec::new();
         for block in blocks {
-            let source = source_for_block(&block);
-            let button = source.and_then(source_button);
-            let mut owned = false;
-            if let Some(btn) = button {
-                for action in owned_actions(state, btn) {
-                    let exp = expected_mapping(state, btn, Some(&action))?;
-                    if mapping_matches(Some(block.as_str()), exp.as_deref()) {
-                        owned = true;
+            let mut owned = None;
+            if let Some(button) = source_for_block(&block).and_then(source_button) {
+                for action in owned_actions(state, button) {
+                    let ours = expected_blocks(state, button, action)?;
+                    if ours.iter().any(|ours| mapping_matches(&block, ours)) {
+                        owned = Some(button);
                         break;
                     }
                 }
             }
-            if owned {
-                if let Some(src) = source
-                    && let Some(orig) = originals.get(src)
-                {
-                    output.push(orig.clone());
-                }
-            } else {
-                output.push(block);
+            match owned {
+                // all of them in the place of the first
+                Some(button) => output.extend(originals.remove(button).unwrap_or_default()),
+                None => output.push(block),
             }
         }
         let header = replace_name(&header, &base_header)?;
@@ -379,7 +396,7 @@ impl Worker {
         if desired == current {
             return Ok(false);
         }
-        let restored = self.load_profile(&path, &desired)?;
+        let restored = self.load_profile(env, &path, &desired)?;
         if !restore_confirmed(&restored, &desired) {
             return Err(remap_err(
                 "InputPlumber did not restore the original profile.",
@@ -391,7 +408,7 @@ impl Worker {
     fn restore_current_if_owned(&self, env: &Env) -> Result<bool, Error> {
         let _guard = self.op_lock.lock().unwrap_or_else(|e| e.into_inner());
         let state = self.load_state(env)?;
-        self.restore_if_owned_locked(&state)
+        self.restore_if_owned_locked(env, &state)
     }
 
     fn restore_at_unload(&self, env: &Env) -> Result<bool, Error> {
@@ -415,8 +432,9 @@ impl Worker {
         out.insert("enabled".into(), json!(state.enabled));
         out.insert("active".into(), json!(false));
         out.insert("drift".into(), json!(false));
-        out.insert("desktop_action".into(), json!(state.desktop_action));
-        out.insert("page_action".into(), json!(state.page_action));
+        for (button, ..) in BUTTONS {
+            out.insert(format!("{button}_action"), json!(state.action(button)));
+        }
         out.insert("actions".into(), actions_json());
         out.insert("profile_name".into(), json!(""));
         out.insert("reason".into(), json!(""));
@@ -432,11 +450,11 @@ impl Worker {
                 if !state.enabled {
                     out.insert(
                         "reason".into(),
-                        json!("Enable remapping to choose new actions for both buttons."),
+                        json!("Enable remapping to choose new actions for the buttons."),
                     );
                 } else if profile_matches(&current, &state) {
                     out.insert("active".into(), json!(true));
-                    out.insert("reason".into(), json!("Both button mappings are active."));
+                    out.insert("reason".into(), json!("The button mappings are active."));
                 } else {
                     out.insert("drift".into(), json!(true));
                     out.insert(
@@ -458,14 +476,12 @@ impl Worker {
             let before = self.load_state(env)?;
             let mut desired = before.clone();
             for (key, value) in changes {
-                match (key.as_str(), value) {
-                    ("desktop_action", Value::String(s)) if is_valid_action(s) => {
-                        desired.desktop_action = s.clone();
+                let button = key.strip_suffix("_action").and_then(button_id);
+                match (button, value) {
+                    (Some(button), Value::String(s)) if is_valid_action(s) => {
+                        desired.set_action(button, s);
                     }
-                    ("page_action", Value::String(s)) if is_valid_action(s) => {
-                        desired.page_action = s.clone();
-                    }
-                    ("enabled", Value::Bool(b)) => {
+                    (None, Value::Bool(b)) if key == "enabled" => {
                         desired.enabled = *b;
                     }
                     _ => return Err(Error::refusal("invalid remapper setting")),
@@ -493,7 +509,7 @@ impl Worker {
             } else {
                 let res: Result<(), Error> = (|| {
                     if before.enabled
-                        && let Err(exc) = self.restore_if_owned_locked(&before)
+                        && let Err(exc) = self.restore_if_owned_locked(env, &before)
                         && self.device_reachable()
                     {
                         return Err(exc);
@@ -730,7 +746,7 @@ impl Module for Remap {
                         let state = op.blocking(move |op| w.status(&op.env)).await.ok();
                         return Ok(fail("Unsupported button or action.", state));
                     };
-                    if button_source(&btn).is_none() || !is_valid_action(&act) {
+                    if button_id(&btn).is_none() || !is_valid_action(&act) {
                         let w = self.worker();
                         let state = op.blocking(move |op| w.status(&op.env)).await.ok();
                         return Ok(fail("Unsupported button or action.", state));
@@ -739,14 +755,8 @@ impl Module for Remap {
                         .await
                 }
                 "remap_restore_defaults" => {
-                    self.mutate_reply(
-                        &op,
-                        vec![
-                            ("desktop_action".into(), Value::String("default".into())),
-                            ("page_action".into(), Value::String("default".into())),
-                        ],
-                    )
-                    .await
+                    let defaults = BUTTONS.map(|(b, ..)| (format!("{b}_action"), json!("default")));
+                    self.mutate_reply(&op, defaults.into()).await
                 }
                 _ => Err(Error::refusal(format!("Unknown remap call: {rpc}"))),
             }

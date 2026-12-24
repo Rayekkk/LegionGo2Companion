@@ -23,6 +23,7 @@ use tokio::time::Instant;
 
 use crate::core::clock::ResumeWatch;
 use crate::core::device::{Console, Device};
+use crate::core::root::Root;
 use crate::core::store::Store;
 use crate::core::work::{Monitor, Op, PAUSED};
 use crate::core::{Env, Fut, Module};
@@ -31,7 +32,8 @@ use crate::inputplumber::{INTERFACE, ProcessWatch, SERVICE, is_composite_device_
 use hw::{ControllerHw, HidRecord, PacketReader, RealHw};
 use packets::{
     IMU_KEYS, ImuPair, SIDES, SLEEP_MINUTES, SOURCES, ctl_err, desired_filters, filter_map,
-    imu_values, parse_physical_report, parse_virtual_report, selects, sleep_pending_err,
+    imu_values, mapped_button_pressed, parse_physical_report, parse_virtual_report, selects,
+    sleep_pending_err,
 };
 use pads::Pads;
 
@@ -41,6 +43,8 @@ const CHECK_INTERVAL: Duration = Duration::from_secs(60);
 const WATCH_TICK: Duration = Duration::from_secs(5);
 const RECOVERY_RETRY: Duration = Duration::from_secs(5);
 const BATTERY_SAMPLE_TIMEOUT: Duration = Duration::from_millis(250);
+/// How long a changed button mapping waits for a pressed button; a stop has 4 s for all of its work.
+const RELEASE_LIMIT: Duration = Duration::from_secs(2);
 const BATTERY_CACHE: Duration = Duration::from_secs(15);
 const STATUS_CACHE: Duration = Duration::from_secs(5);
 const SLEEP_CHECK: Duration = Duration::from_secs(120);
@@ -363,6 +367,34 @@ fn read_batteries(hw: &dyn ControllerHw, env: &Env, console: Console) -> Value {
 /// controller maintenance.
 pub fn fresh_batteries(env: &Env, console: Console) -> Value {
     read_batteries(&RealHw, env, console)
+}
+
+/// Wait until Desktop, Page, M1 and M2 are released, at most [`RELEASE_LIMIT`]; false when one is still pressed. Pads
+/// that report nothing hold nothing back. Blocking; it only listens.
+pub fn wait_released(root: &Root, console: Console) -> bool {
+    released_within(&RealHw, root, console, RELEASE_LIMIT)
+}
+
+fn released_within(hw: &dyn ControllerHw, root: &Root, console: Console, limit: Duration) -> bool {
+    let Some(physical) = hw.hid_inventory(root, console).0 else {
+        return true;
+    };
+    let Ok(mut reader) = hw.open_stream(root, console, &physical) else {
+        return true;
+    };
+    let deadline = std::time::Instant::now() + limit;
+    let mut pressed = false;
+    while std::time::Instant::now() < deadline {
+        match reader.read_packet(BATTERY_SAMPLE_TIMEOUT) {
+            Ok(Some(packet)) => match mapped_button_pressed(&packet) {
+                Some(false) => return true,
+                Some(true) => pressed = true,
+                None => {}
+            },
+            Ok(None) | Err(_) => return true,
+        }
+    }
+    !pressed
 }
 
 #[derive(Clone)]

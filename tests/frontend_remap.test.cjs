@@ -72,5 +72,15 @@ run(async () => {
   assert.equal(M.mappingEditable({ supported: true, enabled: false }), false, 'button choices wait for mapping');
   assert.equal(M.mappingEditable({ supported: false, enabled: true }), false);
   assert.match(M.enableNote({ enabled: true, active: false }), /Waiting to reapply…$/);
+  assert.deepEqual(M.BUTTONS.map(b => b.id), ['desktop', 'page', 'm1', 'm2']);
+  {
+    const h = harness('remap.tsx', 'RemapPage'); h.render(); h.respond('remap_get_status', remap); await settle();
+    find(h.render(), 'M2 button').props.onChange({ data: 'f3' }); h.render(); await settle();
+    assert.deepEqual(h.calls.findLast(c => c.name === 'remap_set_action').args, ['m2', 'f3']);
+    h.respond('remap_set_action', { ok: true, state: { ...remap, m2_action: 'f3' } }); await settle();
+    assert.deepEqual(['Desktop', 'Page', 'M1', 'M2'].map(b => find(h.render(), `${b} button`).props.selectedOption),
+      ['f1', 'f2', 'default', 'f3']);
+    h.unmount();
+  }
   console.log('Remap page verified.');
 });

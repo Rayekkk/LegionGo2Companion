@@ -49,7 +49,7 @@ The same controls in the Desktop Mode app:
 | **[Fan Control](docs/GUIDE.md#fan-control)** | Draw your own 8-point fan curve with touch or controller, and see the measured fan speed and temperature |
 | **[Vibration](docs/GUIDE.md#vibration)** | Set handle vibration and touchpad feedback, also per game |
 | **[Lighting](docs/GUIDE.md#lighting)** | Set the stick-light effect, colour, brightness and speed, and switch the power-button light |
-| **[Button mapping](docs/GUIDE.md#button-mapping)** | Give the two extra buttons on the left controller your own actions |
+| **[Button mapping](docs/GUIDE.md#button-mapping)** | Give the Desktop, Page, M1 and M2 buttons your own actions |
 | **[Gyro & touchpad](docs/GUIDE.md#gyro--touchpad)** | Choose which controller's gyro Steam uses, test the gyro and touchpad, and set when detached controllers turn off |
 | **[Battery](docs/GUIDE.md#battery)** | Stop charging at about 80%, and see the console and both controller batteries |
 | **[Display](docs/GUIDE.md#display)** | Fix the HDR brightness that games read |

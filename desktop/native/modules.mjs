@@ -10,7 +10,7 @@ const MODULE_DESCRIPTIONS = {
   fan: "Your own fan curve. Off: the fan returns to automatic.",
   vibration: "Controller and touchpad vibration. Off: the previous vibration settings return.",
   rgb: "Stick lights and power button light. Off: the previous lighting returns.",
-  remap: "The two extra buttons on the left controller. Off: their previous functions return.",
+  remap: "The Desktop, Page, M1 and M2 buttons. Off: their previous functions return.",
   controller: "Gyro source and controller test. Off: the previous gyro source returns.",
   battery: "Charge limit of about 80%. Off: the previous charging mode returns.",
   display: "Games see the screen's real HDR brightness. Off: they see the original values.",
