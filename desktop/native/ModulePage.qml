@@ -84,13 +84,14 @@ RowLayout {
         pendingMethod=method; pendingArgs=args; confirmation=text; pendingAction=null;
         dialog.title=title || "Confirm change"; dialog.okText=okText || "OK"; dialog.danger=!!danger; dialog.open();
     }
-    // The editor under a button whose action is a macro.
+    // The editor under a button whose action is a macro: set in under its own title, "M1 macro".
     function macroFields(button) {
         const status=()=>s("remap_get_status"),macro=()=>Remap.macroOf(status(),button.id);
         const save=next=>change("remap_set_action",[button.id,next,Remap.scope(status())]);
-        const row=(label,extra)=>Object.assign({join:true,name:button.label+" "+label,visible:()=>!!macro(),available:()=>Remap.mappingEditable(status())},extra);
-        return [0,1,2,3,4].map(i=>choices(Remap.keyLabel(i),()=>Remap.macroKey(macro(),i),v=>{ if(v!==Remap.macroKey(macro(),i))save(Remap.withKey(macro(),i,v)); },
-            ()=>Remap.keyOptions(status(),i),row(Remap.keyLabel(i),{visible:()=>Remap.macroRows(macro())>i}))).concat([
+        const row=(label,extra)=>Object.assign({join:true,inset:true,name:button.label+" "+label,visible:()=>!!macro(),available:()=>Remap.mappingEditable(status())},extra);
+        const title=field(Remap.macroTitle(button.id),"title",()=>"",()=>{},{inset:true,note:Remap.MACRO_NOTE,visible:()=>!!macro()});
+        return [title].concat([0,1,2,3,4].map(i=>choices(Remap.keyLabel(i),()=>Remap.macroKey(macro(),i),v=>{ if(v!==Remap.macroKey(macro(),i))save(Remap.withKey(macro(),i,v)); },
+            ()=>Remap.keyOptions(status(),i),row(Remap.keyLabel(i),{visible:()=>Remap.macroRows(macro())>i})))).concat([
             field(Remap.TOGETHER_LABEL,"toggle",()=>macro()?.together,v=>save(Remap.withTogether(macro(),v)),row(Remap.TOGETHER_LABEL,{note:Remap.TOGETHER_NOTE})),
             number(Remap.GAP_LABEL,()=>macro()?.gap_ms ?? Remap.GAP.min,v=>save(Remap.withGap(macro(),v)),Remap.GAP.min,Remap.GAP.max,
                 row(Remap.GAP_LABEL,{step:Remap.GAP.step,suffix:" ms",visible:()=>macro()?.together===false}))]);
@@ -335,7 +336,7 @@ RowLayout {
     // The Decky scale in 1% steps (Decky moves in 10% steps).
     function eppPercent() { return Tdp.eppPercent(cpuShown().epp,1); }
     function fieldEnabled(owner,entry) {
-        if(entry.kind==="text" || entry.kind==="paragraph")return true;
+        if(["text","paragraph","title"].includes(entry.kind))return true;
         // Restore original lighting stays available: the backend finishes the recovery first or refuses.
         if(owner==="rgb" && s("rgb_get_status").recovery_required && !entry.restore)return false;
         // As in Decky: unreadable display settings pause the switch.
@@ -465,7 +466,7 @@ RowLayout {
                         note:()=>Tdp.scopeNote(Remap.gameUse(s("remap_get_status")),gameTitle(s("remap_get_status").app_id))}),
                 // As in Decky: the choices wait for mapping to be on, and an unsupported controller shows none of them.
                 ...Remap.BUTTONS.map(b=>[choices(b.label,()=>s("remap_get_status")[b.id+"_action"],v=>change("remap_set_action",[b.id,v,Remap.scope(s("remap_get_status"))]),()=>s("remap_get_status").actions || [],
-                    {note:()=>Remap.buttonNote(s("remap_get_status"),b),visible:()=>s("remap_get_status").supported===true,available:()=>Remap.mappingEditable(s("remap_get_status"))}),
+                    {note:b.note,visible:()=>s("remap_get_status").supported===true,available:()=>Remap.mappingEditable(s("remap_get_status"))}),
                     ...macroFields(b)]).reduce((all,own)=>all.concat(own),[]),
                 action("Restore defaults","remap_restore_defaults",()=>[Remap.scope(s("remap_get_status"))],{button:"Restore",visible:()=>s("remap_get_status").supported===true})
             ]},{title:Remap.CONTROLLER_TITLE,icon:"controller",visible:()=>Remap.controllerShown(s("remap_get_status")),fields:[
@@ -661,7 +662,7 @@ RowLayout {
                     required property int index
                     divided:visible && panel.dividedAt(fields.model,index)
                     objectName:"field_"+section.modelData.owner+"_"+(modelData.name || modelData.label)
-                    Layout.fillWidth:true
+                    Layout.fillWidth:true; Layout.leftMargin:modelData.inset?24:0
                     prefix:modelData.prefix || "";suffix:modelData.suffix || "";hue:!!modelData.hue
                     lowLabel:modelData.lowLabel || "";highLabel:modelData.highLabel || "";badge:modelData.badge || ""
                     editContext:panel.page+"|"+panel.tdpScope+"|"+panel.app()

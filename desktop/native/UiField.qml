@@ -28,7 +28,7 @@ ColumnLayout {
     signal edited(var newValue)
     signal triggered()
     spacing: 10
-    Layout.minimumHeight:kind==="text" || kind==="paragraph"?24:theme.target
+    Layout.minimumHeight:["text","paragraph","title"].includes(kind)?24:theme.target
     Rectangle { visible:field.divided; Layout.fillWidth:true; Layout.bottomMargin:4; implicitHeight:1; color:theme.divider }
     // A message of the card, set in its own box.
     Rectangle {
@@ -48,12 +48,12 @@ ColumnLayout {
     ColumnLayout {
         Layout.fillWidth: true
         Layout.minimumWidth:0; spacing:2
-        Label { textFormat:Text.PlainText; text:field.label; visible:!field.bare; color:field.kind==="text"?theme.muted:theme.text; font.pixelSize:field.kind==="text"?15:theme.font; wrapMode:Text.WordWrap; Layout.fillWidth:true }
+        Label { textFormat:Text.PlainText; text:field.label; visible:!field.bare; color:field.kind==="text"?theme.muted:theme.text; font.pixelSize:field.kind==="text"?15:theme.font; font.weight:field.kind==="title"?Font.DemiBold:Font.Normal; wrapMode:Text.WordWrap; Layout.fillWidth:true }
         Label { textFormat:Text.PlainText; text:field.note; visible:text.length>0; color:theme.muted; font.pixelSize:theme.fontSmall; wrapMode:Text.WordWrap; Layout.fillWidth:true }
     }
     Loader {
         id: control
-        visible:field.kind!=="options" && field.kind!=="buttons"
+        visible:!["options","buttons","title"].includes(field.kind)
         Layout.preferredWidth: field.kind === "toggle" ? 60 : field.kind==="range" ? 80 : field.kind==="button" ? Math.max(120,implicitWidth) : 220
         Layout.minimumWidth:0
         Layout.maximumWidth:field.kind==="toggle"?60:320

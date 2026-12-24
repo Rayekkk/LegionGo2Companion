@@ -165,7 +165,7 @@ run(async () => {
   desk.respond('controller_get_status', { ...status, mouse: { available: true, dpi: null, switch: 'gamepad', error: '' } }); await settle();
   assert.match(text(desk.render()), /Mouse mode/);
   assert.match(text(desk.render()), /FPS switch\s+Off · gamepad\./);
-  assert.doesNotMatch(text(desk.render()), /do not work while it is on/);
+  assert.doesNotMatch(text(desk.render()), /act as a keyboard and mouse/);
   assert.equal(mouseRow(desk).props.selectedOption, 'default');
   assert.equal(mouseRow(desk).props.rgOptions.map(option => option.label).join(','), 'Controller default,500 DPI,800 DPI,1200 DPI,1800 DPI');
   mouseRow(desk).props.onChange({ data: 'default' }); await settle();
@@ -175,7 +175,7 @@ run(async () => {
   desk.respond('controller_set_mouse_dpi', { ...status, mouse: { available: true, dpi: 1200, switch: 'fps', error: '' } }); await settle();
   assert.equal(mouseRow(desk).props.selectedOption, 1200);
   assert.equal(mouseRow(desk).props.rgOptions[0].label, '500 DPI', 'after a choice the default is gone');
-  assert.match(text(desk.render()), /On · mouse\. Button mapping and the gyro source do not work while it is on\./);
+  assert.match(text(desk.render()), /On · mouse\. The controllers now act as a keyboard and mouse, so A, B, X, Y and the right stick do nothing\. Button mapping and the gyro source do not work either\./);
   desk.unmount();
   // The attributes are gone, for example with the switch on: the choice stays, locked, and it is no error.
   const away = harness(); away.render();

@@ -448,7 +448,7 @@ TestCase {
         compare(fake.calls.length,1);compare(fake.calls[0].method,"controller_set_mouse_dpi");compare(fake.calls[0].args.join(","),"1200");
         show({available:true,dpi:1200,switch:"fps",error:""});
         compare(entry.get(),1200);compare(position.get(),"On · mouse");
-        compare(position.note(),"Button mapping and the gyro source do not work while it is on.");
+        compare(position.note(),"The controllers now act as a keyboard and mouse, so A, B, X, Y and the right stick do nothing. Button mapping and the gyro source do not work either.");
         show({available:false,dpi:1200,switch:null,error:""});
         verify(card.visible());verify(!position.visible());
         verify(!panel.fieldEnabled("controller",entry));
@@ -718,7 +718,8 @@ TestCase {
         show(null);compare(shown(),"");verify(!named("Press together").visible());verify(!named("Gap between keys").visible());
         field("remap","M1 button").set("macro");compare(sent(),'["m1","macro","620"]');
         show({keys:["a","b"],gap_ms:50,together:false});compare(shown(),"a,b,");
-        verify(field("remap","M1 button").note().startsWith("Some online games ban macros."));
+        compare(field("remap","M1 button").note,"Default: SteamOS behavior.");
+        compare(field("remap","M1 macro").note,"Some online games ban macros. Macros don't work in FPS mode.");verify(field("remap","M1 macro").visible());verify(!field("remap","Page macro").visible());
         compare(named("Key 2").choices().length,2);compare(named("Key 3").choices()[0].label,"Not used");
         const before=fake.calls.length;named("Key 3").set("");compare(fake.calls.length,before);
         named("Key 3").set("a");compare(sent(),'["m1",{"keys":["a","b","a"],"gap_ms":50,"together":false},"620"]');
@@ -735,6 +736,11 @@ TestCase {
         const gap=findChild(panel,"field_remap_M1 button Gap between keys");verify(gap!==null);tryVerify(()=>gap.visible);
         compare([gap.step,gap.minimum,gap.maximum,gap.liveValue,gap.suffix].join(),"10,10,1000,50, ms");
         verify(!findChild(panel,"field_remap_M2 button Gap between keys").visible);
+        // its block: a line above, its title, then the rows set in; the next button starts at the edge again
+        const title=findChild(panel,"field_remap_M1 macro"),button=findChild(panel,"field_remap_M1 button"),next=findChild(panel,"field_remap_M2 button");
+        verify(title.visible && title.divided && next.divided && !gap.divided);
+        tryVerify(()=>title.x===button.x+24 && gap.x===title.x && next.x===button.x);
+        verify(button.y<title.y && title.y<gap.y && gap.y<next.y);
         verify(findChild(panel,"field_remap_M2 button Key 3").visible);
         const slider=findChild(gap,"nativeSlider");slider.forceActiveFocus();keyClick(Qt.Key_Right);
         const count=fake.calls.length;tryVerify(()=>fake.calls.length===count+1);

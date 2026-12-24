@@ -46,8 +46,14 @@ export const TOGETHER_LABEL = "Press together";
 export const TOGETHER_NOTE = "Holds all keys at once, for shortcuts like Ctrl+C.";
 export const GAP_LABEL = "Gap between keys";
 export const GAP = { min: 10, max: 1000, step: 10 };
-export const buttonNote = (status, button) => macroOf(status, button.id)
-  ? "Some online games ban macros. Macros don't work in FPS mode." : button.note;
+export const MACRO_NOTE = "Some online games ban macros. Macros don't work in FPS mode.";
+/** Names the editor of a button's macro: "M1 macro". */
+export const macroTitle = id => BUTTONS.find(button => button.id === id).label.replace(" button", " macro");
+/** The macro in one line: "A → Right arrow · 200 ms", or "Ctrl + C" for keys pressed together. */
+export const macroPreview = (status, macro) => {
+  const keys = Array.from(macro.keys, id => Array.from(status.macro_keys || []).find(key => key.id === id)?.label ?? id);
+  return macro.together ? keys.join(" + ") : `${keys.join(" → ")} · ${macro.gap_ms} ms`;
+};
 
 export const CONTROLLER_TITLE = "Controller type";
 export const CONTROLLER_LABEL = "Steam sees";

@@ -74,7 +74,7 @@ export const SWITCH_LABEL = "FPS switch";
 export const switchShown = status => !!status?.mouse?.switch;
 export const switchText = status => ({ gamepad: "Off · gamepad", fps: "On · mouse" })[status?.mouse?.switch] || "Unknown";
 export const switchNote = status => status?.mouse?.switch === "fps"
-  ? "Button mapping and the gyro source do not work while it is on." : "";
+  ? "The controllers now act as a keyboard and mouse, so A, B, X, Y and the right stick do nothing. Button mapping and the gyro source do not work either." : "";
 
 const reporting = value => value === true ? "On" : value === false ? "Off" : "Unknown";
 export const reportingText = status => `left ${reporting(status?.imu?.actual?.left)} · right ${reporting(status?.imu?.actual?.right)}`;

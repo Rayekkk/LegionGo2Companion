@@ -2,7 +2,7 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Types of remap.mjs for the Decky panel (the Desktop app imports the module from QML).
 export type Macro = { keys: string[]; gap_ms: number; together: boolean };
-type ButtonId = "desktop" | "page" | "m1" | "m2";
+export type ButtonId = "desktop" | "page" | "m1" | "m2";
 type Status = {
   supported?: boolean; enabled?: boolean; active?: boolean; waiting?: boolean;
   app_id?: string; per_game?: boolean;
@@ -29,7 +29,9 @@ export const TOGETHER_LABEL: string;
 export const TOGETHER_NOTE: string;
 export const GAP_LABEL: string;
 export const GAP: { min: number; max: number; step: number };
-export function buttonNote(status: Status | null | undefined, button: { id: ButtonId; note: string }): string;
+export const MACRO_NOTE: string;
+export function macroTitle(id: ButtonId): string;
+export function macroPreview(status: Status, macro: Macro): string;
 export const CONTROLLER_TITLE: string;
 export const CONTROLLER_LABEL: string;
 export const KEEP_TITLE: string;

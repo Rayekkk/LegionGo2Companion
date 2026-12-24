@@ -297,7 +297,8 @@ keeps the game's own actions for later: choose **This game** again to bring them
 
 #### Macros
 
-**Macro** makes one press of a button type 2 to 5 keys. Its settings are right under the button:
+**Macro** makes one press of a button type 2 to 5 keys. **Edit macro** under the button shows them and opens the page with
+its settings; in the Desktop app they are right under the button:
 
 - **Key 1** to **Key 5**: letters, digits, punctuation, F1–F12, arrows and navigation keys, Ctrl, Shift, Alt and Super.
   They are named as on a US keyboard. **Not used** leaves a key out.
@@ -352,15 +353,27 @@ again only on a controller that reports another one, so a controller that was as
 chose gets it after it wakes. The section appears only when both controllers have the timer.
 Turning the module off leaves the controllers at their current time.
 
-**Mouse mode** belongs to the FPS switch on the right controller, which turns that controller into a mouse:
+**Mouse mode** belongs to the FPS switch on the right controller. It turns that controller into a mouse
+and the left one into a keyboard:
 
 - **FPS switch** shows where the switch stands. Only your hand can move it; no app can.
 - **Mouse sensitivity** sets the pointer speed: 500, 800, 1200 or 1800 DPI. Until you pick one,
   Companion changes nothing and shows **Controller default**. It then checks your choice every
   two minutes and after a wake or a reconnect. Turning the module off leaves the current value.
 
-While the switch is on, [Button mapping](#button-mapping) and the gyro source do not work, and the
-controller's mouse buttons and wheel cannot be remapped. The section appears only when the
+In this mode the controllers themselves send the keys below, as measured on a Legion Go 2. Steam and games
+do not see a gamepad then, so use it in games that support a keyboard and mouse.
+
+| Control | Sends | Control | Sends |
+|---|---|---|---|
+| Left stick, press | W A S D, M | RB, RT | Esc, Enter |
+| D-pad up, left, down, right | 1, 2, 3, 4 | M1, M2 | Left and right mouse button |
+| LB, LT | R, Left Shift | M3, Y3 | Mouse back and forward |
+| Y1, Y2 | Space, Left Ctrl | Wheel | Scroll, middle click |
+| Desktop, Page | Win+D, Ctrl+Alt+Tab | A, B, X, Y, View, Menu, right stick | Nothing |
+
+[Button mapping](#button-mapping) and the gyro source do not work while the switch is on, and these keys cannot
+be changed in Companion. The section appears only when the
 controller driver of your SteamOS has these settings.
 
 <details>

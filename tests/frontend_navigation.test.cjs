@@ -192,5 +192,43 @@ assert.equal(focusCalls, 2, 'reopening QAM does not overwrite a page or dropdown
   assert.equal(find(pads.render(props), n => n.props?.title === 'Fan Control' && n.props?.onOpen).props.focus, true,
     'back lands on the row of the module reached with R1');
 }
+// The macro page inside Button mapping: B and ‹ go back to its row, L1/R1 leave it with the module.
+{
+  const nested = mount('index.tsx', { component: 'C', append: 'export { Controls as C };', deferAll: true,
+    ui: { staticClasses: {}, GamepadButton: { BUMPER_LEFT: 5, BUMPER_RIGHT: 6 } },
+    modules: name => name.startsWith('./') ? new Proxy({}, { get: (_, k) => /^(start|stop)/.test(k) ? () => {} : k.endsWith('Summary') ? () => '' : k.startsWith('get') ? () => new Promise(() => {}) : k }) : undefined });
+  nested.exports.default();
+  const off = Object.fromEntries(['tdp','fan','vibration','rgb','controller','display','wifi'].map(k => [k, { enabled: false }]));
+  let props = { modules: { ...off, remap: { enabled: true }, battery: { enabled: true } }, device: { firmware: false } };
+  const draw = () => nested.render(props), row = title => find(draw(), n => n.props?.title === title && n.props?.onOpen);
+  const head = () => { const { title, back, focus } = find(draw(), n => n.type?.name === 'PageHeader').props; return [title, back, focus]; };
+  const page = () => find(draw(), n => n.type === 'RemapPage').props;
+  const open = () => page().onMacro({ button: 'm1', scope: '' });
+  const list = [undefined, 'All Controls'], macro = ['M1 macro', 'Button mapping', true];
+  row('Button mapping').props.onOpen(); assert.deepEqual(head(), [...list, true]);
+  const key = () => find(draw(), n => n.type?.name === 'PageHeader').key, listKey = key();
+  open(); assert.notEqual(key(), listKey, 'a header of its own, so it takes the focus on entry'); page().onMacro(null); draw();
+  for (const leave of ['PageShell', 'PageHeader']) {
+    open(); assert.deepEqual(head(), macro);
+    find(draw(), n => n.type?.name === leave).props.onBack();
+    nested.changed = false;
+    const back = draw();
+    assert.equal(nested.changed, true, 'the page redraws by itself without the row to focus: one that mounts later takes no focus');
+    assert.equal(find(back, n => n.type?.name === 'PageHeader').props.focus, false, 'the row takes the focus');
+    assert.deepEqual([find(back, n => n.type === 'RemapPage').props.left, find(back, n => n.type === 'RemapPage').props.macro], ['m1', null]);
+    assert.equal(page().left, null, 'only once');
+  }
+  open(); head(); page().onMacro(null); assert.deepEqual(head(), [...list, true], 'a macro that is gone has no row to focus');
+  assert.equal(page().left, null);
+  open(); nested.hide(); nested.show(); assert.deepEqual(head(), macro, 'closing Quick Access keeps the page');
+  const bar = find(draw(), n => n.type?.name === 'BumperTabs');
+  bar.type(bar.props).props.onButtonDown({ detail: { button: 6 }, preventDefault() {}, stopPropagation() {} });
+  assert.ok(find(draw(), n => n.type === 'BatteryPage'), 'R1 leaves for the next module');
+  find(draw(), n => n.type?.name === 'BumperTabs').props.onSelect('remap');
+  assert.deepEqual([page().macro, ...head()], [null, ...list, true], 'the module opens on its first page');
+  open(); draw(); const on = props; props = { ...on, modules: { ...on.modules, remap: { enabled: false } } };
+  draw(); assert.ok(row('Battery'), 'turning the module off leaves the page');
+  props = on; row('Button mapping').props.onOpen(); assert.equal(page().macro, null);
+}
 console.log('Ten sections retain navigation; disabled modules are hidden; explicit Back restores native focus.');
 });

@@ -17,7 +17,7 @@ import { FanPage, fanSummary } from "./fan";
 import { VibrationPage, startVibrationWatcher, stopVibrationWatcher } from "./vibration";
 import { WifiPage, wifiSummary } from "./wifi";
 import { RgbPage, rgbSummary } from "./rgb";
-import { RemapPage, remapSummary, startRemapWatcher, stopRemapWatcher } from "./remap";
+import { type OpenMacro, RemapPage, remapSummary, startRemapWatcher, stopRemapWatcher } from "./remap";
 import { BatteryPage, batterySummary } from "./battery";
 import { ControllerPage, controllerSummary } from "./controller";
 import { DeviceReportSection } from "./report";
@@ -31,6 +31,7 @@ import { configureOverviewModules, currentOverview, displaySummary, EMPTY_MODULE
   moduleEnabled, type ModuleKey, type ModuleStates, type Overview, overviewDescription, overviewNote, pauseOverview,
   PLUGIN_VERSION, pollOverview, resetOverview, tdpSummary, vibrationSummary, watchOverview } from "./overview";
 import { strengthOnly } from "../desktop/native/vibration.mjs";
+import { macroTitle, type ButtonId } from "../desktop/native/remap.mjs";
 import { betaNoticeText, betaNoticeTitle, cleanupRetryShown, consoleDetecting, MODULE_LABELS, moduleChecked, moduleLocked, moduleNote, moduleShown, MODULES_NOTE, moduleStartingText, startRetryShown } from "../desktop/native/modules.mjs";
 
 type SectionKey = ModuleKey | "about" | "modules";
@@ -192,8 +193,14 @@ const Controls: FC<{modules?: ModuleStates; device?: Device; home?: string}> = (
   // An open page with unsaved edits (Fan curve, TDP Custom limits) says what leaving it drops; null when nothing would.
   const unsaved = useRef<(() => string | null) | null>(null);
   const guardLeave = (check: (() => string | null) | null) => { unsaved.current = check; };
+  // The macro page inside Button mapping, and the one just left: its row takes the focus, not the page's header.
+  const [macro, setMacro] = useState<OpenMacro | null>(null);
+  const [leftMacro, setLeftMacro] = useState<ButtonId | null>(null);
+  // Only for the row that mounts now: one mounting later (mapping turned off and on) must not take the focus.
+  useEffect(() => { setLeftMacro(null); }, [leftMacro]);
   const openSection = (section: SectionKey) => {
     lastOpenedSection.current = section;
+    setMacro(null);
     setActiveSection(section);
   };
   const focusSection = lastOpenedSection.current && lastOpenedSection.current in moduleLabels
@@ -278,9 +285,14 @@ const Controls: FC<{modules?: ModuleStates; device?: Device; home?: string}> = (
     if (!lost) { go(); return; }
     confirmAction("Discard changes?", lost, "Discard", go, { destructive: true });
   };
-  const back = () => leave(null);
+  const back = () => {
+    if (!macro) { leave(null); return; }
+    setLeftMacro(macro.button);
+    setMacro(null);
+  };
   return <PageShell rootRef={panelRef} onBack={back}><BumperTabs tabs={ring} active={activeSection} onSelect={id => leave(id)}>
-    <PageHeader key={activeSection} title={named ? undefined : pageTitle(activeSection)} back="All Controls" onBack={back} focus={visible} />
+    <PageHeader key={macro ? "macro" : activeSection} title={macro ? macroTitle(macro.button) : named ? undefined : pageTitle(activeSection)}
+      back={macro ? moduleLabels.remap : "All Controls"} onBack={back} focus={visible && !leftMacro} />
     {activeSection === "modules" && <ModulesPage modules={modules} device={device} />}
     {activeSection === "tdp" && <TdpPage visible={onScreen} guardLeave={guardLeave} />}
     {activeSection === "fan" && <FanPage viewVisible={onScreen} isViewVisible={panelOnScreen} guardLeave={guardLeave} />}
@@ -288,7 +300,7 @@ const Controls: FC<{modules?: ModuleStates; device?: Device; home?: string}> = (
     {activeSection === "display" && <DisplayPage visible={onScreen} />}
     {activeSection === "wifi" && <WifiPage visible={onScreen} />}
     {activeSection === "rgb" && <RgbPage visible={onScreen} powerLight={device.power_led !== false} />}
-    {activeSection === "remap" && <RemapPage visible={onScreen} />}
+    {activeSection === "remap" && <RemapPage visible={onScreen} macro={macro} onMacro={setMacro} left={leftMacro} />}
     {activeSection === "controller" && (moduleEnabled(modules, "controller") ? <ControllerPage visible={pageVisible} firmware={device.firmware !== false} />
       : <FirmwarePanel visible={pageVisible} allowUpdates={!Object.values(modules).some(state => state?.maintenance)} />)}
     {activeSection === "battery" && <BatteryPage visible={onScreen} controllers={controllerBatteries} />}

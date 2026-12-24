@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
-const { assert, run, settle, find, findButton, harness, remap } = require('./legion_page_harness.cjs');
+const { assert, run, settle, find, findButton, findSection, harness, remap } = require('./legion_page_harness.cjs');
+const { nodes, text } = require('./legion_harness.cjs');
 run(async () => {
   for (const queued of [false,true]) {
     const h=harness('remap.tsx','RemapPage');h.render();h.respond('remap_get_status',remap);await settle();
@@ -189,11 +190,12 @@ run(async () => {
     h.unmount(); stopRemapWatcher(); assert.equal(h.timers.size, 0);
   }
   {
-    // A macro: its keys right under the button, one more row than it has, and every change saves the whole of it.
+    // A macro: its page has one more key row than keys, and every change saves the whole of it.
     const macro = (keys, gap_ms = 50, together = false) => ({ keys, gap_ms, together });
     const status = m => ({ ...remap, m1_action: 'macro', m1_macro: m });
     const h = harness('remap.tsx', 'RemapPage'); h.render(); h.respond('remap_get_status', remap); await settle();
-    const row = label => find(h.render(), label)?.props;
+    let props = { macro: null, onMacro: macro => { props = { ...props, macro }; } };
+    const row = label => find(h.render(props), label)?.props;
     const sent = () => h.calls.filter(c => c.name === 'remap_set_action').map(c => structuredClone(c.args));
     const answer = async m => { await settle(); h.respond('remap_set_action', { ok: true, state: status(m) }); await settle(); };
     const rows = () => [0, 1, 2, 3, 4].map(i => row(`Key ${i + 1}`)?.selectedOption);
@@ -201,7 +203,11 @@ run(async () => {
     row('M1 button').onChange({ data: 'macro' }); assert.equal(row('Key 1'), undefined, 'its keys come with the answer');
     await answer(macro(['1', '2']));
     assert.deepEqual(sent().at(-1), ['m1', 'macro', '']);
-    assert.match(row('M1 button').description, /ban macros\. Macros don't work in FPS mode\.$/);
+    assert.equal(row('M1 button').description, 'Default: SteamOS behavior.', 'the warning is on the macro page');
+    assert.deepEqual([rows()[0], props.macro], [undefined, null], 'the page stays, with a row to the keys');
+    findSection(h.render(props), 'Edit macro').props.onOpen();
+    assert.deepEqual({ ...props.macro }, { button: 'm1', scope: '' });
+    assert.equal(row('M1 button'), undefined);
     assert.deepEqual(rows(), ['1', '2', '', undefined, undefined]);
     assert.equal(row('Key 2').rgOptions.length, 4, 'two keys stay');
     assert.deepEqual([row('Key 3').rgOptions[0].label, row('Key 3').rgOptions.length], ['Not used', 5]);
@@ -245,6 +251,61 @@ run(async () => {
     late.onChange(110); await settle(); assert.equal(sent().length, before + 1);
     h.respond('remap_set_action', { ok: true, state: remap }); await settle();
     assert.ok(![...h.timers.values()].some(timer => timer.delay === 450));
+  }
+  {
+    // One "Edit macro" row under each button with a macro: the macro in one line, and the way to its page.
+    const macro = (keys, gap_ms = 50, together = false) => ({ keys, gap_ms, together });
+    const both = { ...remap, desktop_action: 'macro', desktop_macro: macro(['ctrl', 'a'], 50, true),
+      m1_action: 'macro', m1_macro: macro(['a', '1', 'gone'], 200) };
+    const own = { ...both, app_id: '111', per_game: true };
+    const h = harness('remap.tsx', 'RemapPage');
+    let props = { macro: null, left: null, onMacro: open => { props = { ...props, macro: open }; } };
+    const draw = () => h.render(props), row = label => find(draw(), label)?.props;
+    const links = () => nodes(draw()).filter(node => node.props?.title === 'Edit macro').map(node => node.props);
+    const read = async status => { h.advance(10000); h.fire(); await settle(); h.respond('remap_get_status', status); await settle(); draw(); };
+    const open = index => { props = { ...props, left: null }; links()[index].onOpen(); draw(); };
+    const main = () => props.macro === null && !!row('M1 button');
+    draw(); h.respond('remap_get_status', both); await settle();
+    assert.deepEqual(links().map(link => link.description), ['Ctrl + A', 'A → 1 → gone · 200 ms']);
+    assert.deepEqual(nodes(draw()).map(node => node.props?.label ?? node.props?.title).filter(name => /button$|^Edit/.test(name ?? '')),
+      ['Desktop button', 'Edit macro', 'Page button', 'M1 button', 'Edit macro', 'M2 button']);
+    assert.deepEqual(links().map(link => link.focus), [false, false], 'a row that appears leaves the focus alone');
+    props = { ...props, left: 'm1' }; assert.deepEqual(links().map(link => link.focus), [false, true]);
+    h.visible(false); assert.deepEqual(links().map(link => link.focus), [false, false], 'not while Quick Access is closed'); h.visible(true);
+    await settle(); h.respond('remap_get_status', both); await settle();
+
+    // The last row can take the focus; the game is named only when the macro is its own.
+    open(1);
+    const last = nodes(draw()).filter(node => node.type === 'Field').at(-1).props;
+    assert.deepEqual([last.focusable, last.description], [true, M.MACRO_NOTE]);
+    assert.equal(find(draw(), 'Settings for Game'), undefined);
+
+    // The page goes back by itself: another action, other settings, mapping off, no controller.
+    const gone = { ...both, m1_action: 'f1', m1_macro: null };
+    for (const [why, next] of Object.entries({ action: gone, scope: own, off: { ...both, enabled: false }, away: { ...both, supported: false } })) {
+      await read(both); if (!props.macro) open(1);
+      assert.ok(row('Key 1'), why); await read(next); assert.ok(props.macro === null, why);
+      if (why !== 'away') assert.ok(main(), why);
+      if (why === 'off') assert.equal(links().length, 0, 'nothing to edit while mapping is off');
+    }
+    await read({ ...both, app_id: '111' }); open(1); await read({ ...both, app_id: '222' });
+    assert.ok(row('Key 1'), 'another game with the same global buttons changes nothing');
+    await read(own); assert.ok(main()); open(1);
+    assert.equal(row('Settings for Game').description, 'Only Game uses these settings.');
+
+    // Going back saves the gap at once, for the settings it was changed in; a refusal then shows at the row.
+    row('Gap between keys').onChange(300); props = { ...props, macro: null, left: 'm1' }; draw();
+    assert.equal(links()[1].description, 'A → 1 → gone · 300 ms'); await settle();
+    assert.deepEqual(structuredClone(h.calls.at(-1).args), ['m1', macro(['a', '1', 'gone'], 300), '111']);
+    h.respond('remap_set_action', { ok: false, error: 'The running game changed.', state: own }); await settle();
+    assert.deepEqual(links().map(link => link.description), ['Ctrl + A', 'The running game changed.']);
+    assert.ok(![...h.timers.values()].some(timer => timer.delay === 450));
+
+    // A failed read is told on this page too.
+    open(1); h.advance(10000); h.fire(); await settle(); h.reject('remap_get_status'); await settle();
+    assert.match(text(draw()), /Button mapping status not updated/);
+    h.unmount();
+    assert.deepEqual(M.BUTTONS.map(({ id }) => M.macroTitle(id)), ['Desktop macro', 'Page macro', 'M1 macro', 'M2 macro']);
   }
   console.log('Remap page verified.');
 });
