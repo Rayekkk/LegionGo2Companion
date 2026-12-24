@@ -79,6 +79,8 @@ fn is_absent(msg: &str) -> bool {
 trait RemapHw: Send + Sync {
     fn busctl_text(&self, args: &[&str], timeout: Duration) -> Result<String, Error>;
     fn busctl_json(&self, args: &[&str]) -> Result<Value, Error>;
+    /// Make udev read its rules again.
+    fn reload_udev(&self) -> Result<(), Error>;
     fn system_stopping(&self) -> bool;
     /// Wait until the mapped buttons are released, at most `limit`; false when one is still pressed.
     fn wait_released(&self, root: &Root, limit: Duration) -> bool;
@@ -97,6 +99,10 @@ impl RemapHw for RealHw {
 
     fn busctl_json(&self, args: &[&str]) -> Result<Value, Error> {
         inputplumber::json_value(args)
+    }
+
+    fn reload_udev(&self) -> Result<(), Error> {
+        inputplumber::reload_udev()
     }
 
     fn system_stopping(&self) -> bool {

@@ -204,6 +204,93 @@ fn the_choice_is_set_again_on_a_new_device_also_with_mapping_off() {
     });
 }
 
+const EARLY: &str = "run/udev/rules.d/50-inputplumber-hide-hidraw1-early.rules";
+const LATE: &str = "run/udev/rules.d/96-inputplumber-hide-hidraw1-late.rules";
+
+/// Found on a Legion Go 2 with InputPlumber 0.78.0: the pad was detached right after a wake, its rules stayed, and the new
+/// virtual pad got its number. Steam opened it before the later repair, without gyro and touchpad.
+#[test]
+fn rules_left_for_a_node_that_is_gone_are_removed_before_the_pad_is_made() {
+    run(async {
+        let rig = Rig::with(EDGE).await;
+        let others = [
+            LATE.replace("hidraw1", "hidraw2"), // its node is there
+            LATE.replace("hidraw1", "event1"),
+            LATE.replace("hidraw1", "hidraw"),
+            LATE.replace("96-inputplumber", "96-other"),
+            LATE.replace("late", "early"),
+        ];
+        rig.scratch.write("dev/hidraw2", "");
+        for rule in others.iter().map(String::as_str).chain([EARLY, LATE]) {
+            rig.scratch.write(rule, "");
+        }
+        rig.becomes(kind(DECK)).await;
+        assert_eq!(rig.pad(), kind(EDGE));
+        assert_eq!(rig.state().reloads, [0], "before the kind is set");
+        for rule in [EARLY, LATE] {
+            assert!(!rig.scratch.0.join(rule).exists(), "{rule}");
+        }
+        for rule in &others {
+            assert!(rig.scratch.0.join(rule).exists(), "{rule}");
+        }
+        let event = rig.env.diag.find("stale_hide_rules").unwrap();
+        assert_eq!(event["level"], "info");
+        assert_eq!(event["context"]["count"], 2);
+        rig.becomes(kind(DECK)).await;
+        assert_eq!(rig.asked(), [EDGE, EDGE]);
+        assert_eq!(rig.state().reloads, [0], "nothing was left");
+        rig.unload().await;
+    });
+}
+
+/// InputPlumber stops the old virtual pad first, so the new one gets its number.
+#[cfg(unix)] // paths with a colon
+#[test]
+fn rules_that_hide_the_virtual_pad_of_now_are_removed_before_the_next_one_is_made() {
+    run(async {
+        let pads = [
+            ("virtual/misc/uhid/0003:28DE:12FB.001E", false),
+            ("virtual/misc/uhid/0005:054C:0DF2.001E", true), // Bluetooth
+            ("pci0000:00/usb3/3-1:1.2/0003:17EF:61EB.001E", true),
+        ];
+        for (device, stays) in pads {
+            let rig = Rig::with(EDGE).await;
+            let node = format!("sys/devices/{device}/hidraw/hidraw1/dev");
+            for path in [node.as_str(), "dev/hidraw1", EARLY, LATE] {
+                rig.scratch.write(path, "");
+            }
+            rig.becomes(kind(DECK)).await;
+            assert_eq!(rig.pad(), kind(EDGE));
+            for rule in [EARLY, LATE] {
+                assert_eq!(rig.scratch.0.join(rule).exists(), stays, "{device} {rule}");
+            }
+            assert_eq!(rig.state().reloads.len(), usize::from(!stays));
+            rig.unload().await;
+        }
+    });
+}
+
+#[test]
+fn a_stale_rule_that_stays_does_not_stop_the_change() {
+    run(async {
+        for refused in [false, true] {
+            let rig = Rig::with(EDGE).await;
+            rig.scratch.write(EARLY, "");
+            if !refused {
+                rig.scratch.write(&format!("{LATE}/x"), ""); // a folder is not removed
+            }
+            rig.state().fail_reload = refused;
+            rig.becomes(kind(DECK)).await;
+            assert_eq!(rig.pad(), kind(EDGE));
+            assert_eq!(rig.state().reloads, [0]);
+            assert!(!rig.scratch.0.join(EARLY).exists());
+            let event = rig.env.diag.find("stale_hide_rules").unwrap();
+            assert_eq!(event["level"], "warning");
+            rig.unload().await;
+        }
+    });
+}
+
 #[test]
 fn a_new_device_or_a_wake_ends_the_trial() {
     run(async {

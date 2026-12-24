@@ -457,6 +457,8 @@ pub fn fwupd_busy() -> bool {
 // LostControllerRecovery
 // ---------------------------------------------------------------------------
 
+const RULES: &str = "run/udev/rules.d";
+
 /// InputPlumber's virtual pad that Steam cannot open. InputPlumber before 0.84 hides a physical pad by its node's number
 /// and leaves the rules behind, so they hide the virtual pad that gets the number later (ShadowBlip/InputPlumber #732).
 #[derive(Debug, PartialEq, Eq)]
@@ -472,7 +474,13 @@ fn is_virtual_pad(device: &str) -> bool {
     VIRTUAL_PADS.iter().any(|pad| device.starts_with(pad))
 }
 
-fn hidden_pads(root: &Root) -> Vec<HiddenPad> {
+fn is_hidraw(name: &str) -> bool {
+    let number = name.strip_prefix("hidraw").unwrap_or_default();
+    !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// The virtual pads and their nodes: `0003:28DE:12FB.001E` and `hidraw4`.
+fn virtual_nodes(root: &Root) -> Vec<(String, String)> {
     let names = |folder: &str| -> Vec<String> {
         let entries = std::fs::read_dir(root.path(folder)).into_iter().flatten();
         entries
@@ -486,27 +494,33 @@ fn hidden_pads(root: &Root) -> Vec<HiddenPad> {
             continue;
         }
         for name in names(&format!("sys{UHID}{device}/hidraw")) {
-            let number = name.strip_prefix("hidraw").unwrap_or_default();
-            if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
-                continue;
+            if is_hidraw(&name) {
+                found.push((device.clone(), name));
             }
-            let node = format!("/dev/{name}");
-            let rules: Vec<PathBuf> = [("50", "early"), ("96", "late")]
-                .map(|(order, when)| {
-                    root.path(&format!(
-                        "run/udev/rules.d/{order}-inputplumber-hide-{name}-{when}.rules"
-                    ))
-                })
-                .into_iter()
-                .filter(|rule| rule.is_file())
-                .collect();
-            if !rules.is_empty() && node_mode(&root.path(&node)) == Some(0) {
-                found.push(HiddenPad {
-                    device: device.clone(),
-                    node,
-                    rules,
-                });
-            }
+        }
+    }
+    found
+}
+
+fn hidden_pads(root: &Root) -> Vec<HiddenPad> {
+    let mut found = Vec::new();
+    for (device, name) in virtual_nodes(root) {
+        let node = format!("/dev/{name}");
+        let rules: Vec<PathBuf> = [("50", "early"), ("96", "late")]
+            .map(|(order, when)| {
+                root.path(&format!(
+                    "{RULES}/{order}-inputplumber-hide-{name}-{when}.rules"
+                ))
+            })
+            .into_iter()
+            .filter(|rule| rule.is_file())
+            .collect();
+        if !rules.is_empty() && node_mode(&root.path(&node)) == Some(0) {
+            found.push(HiddenPad {
+                device,
+                node,
+                rules,
+            });
         }
     }
     found
@@ -535,6 +549,56 @@ fn show_pad(ops: &dyn RecoveryOps, pad: &HiddenPad) -> Result<(), Error> {
     let reloaded = ops.udevadm(&["control", "--reload"]);
     let added = ops.udevadm(&["trigger", "--settle", "--action=add", &pad.node]);
     removed.map_err(Error::from).and(reloaded).and(added)
+}
+
+/// The node that a rule of InputPlumber hides: `hidraw4`.
+fn hidden_node(rule: &str) -> Option<&str> {
+    let early = rule
+        .strip_prefix("50-inputplumber-hide-")
+        .and_then(|rest| rest.strip_suffix("-early.rules"));
+    let late = || {
+        rule.strip_prefix("96-inputplumber-hide-")
+            .and_then(|rest| rest.strip_suffix("-late.rules"))
+    };
+    early.or_else(late).filter(|node| is_hidraw(node))
+}
+
+/// Removes the rules left behind for nodes that are gone, before a new virtual pad gets such a number: Steam opens it at
+/// once and keeps the poorer evdev pad when [`show_pad`] comes later. The virtual pad that is there now gives its number
+/// to the new one, so its rules go too. InputPlumber writes a rule only for a physical node that is there, so each node
+/// is looked for right before its rule is removed. A failure is only logged.
+pub fn remove_stale_rules(
+    root: &Root,
+    diag: &crate::diag::Diag,
+    reload: impl FnOnce() -> Result<(), Error>,
+) {
+    let entries = std::fs::read_dir(root.path(RULES)).into_iter().flatten();
+    let (mut count, mut removed) = (0, Ok(()));
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(node) = name.to_str().and_then(hidden_node) else {
+            continue;
+        };
+        let gone = matches!(root.path(&format!("dev/{node}")).try_exists(), Ok(false));
+        if gone || virtual_nodes(root).iter().any(|(_, name)| name == node) {
+            count += 1;
+            removed = removed.and(std::fs::remove_file(entry.path()));
+        }
+    }
+    if count == 0 {
+        return;
+    }
+    let event = diag
+        .event("inputplumber", "stale_hide_rules")
+        .with(Key::Count, count);
+    match removed.map_err(Error::from).and(reload()) {
+        Ok(()) => event.log(),
+        Err(error) => event.warning().error(&error).log(),
+    }
+}
+
+pub fn reload_udev() -> Result<(), Error> {
+    RealOps.udevadm(&["control", "--reload"])
 }
 
 trait RecoveryOps: Send + Sync {

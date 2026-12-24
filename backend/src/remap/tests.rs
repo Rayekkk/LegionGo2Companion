@@ -91,6 +91,9 @@ struct FakeState {
     turns: Option<Pad>,
     /// InputPlumber answers a change of the pad with this error.
     fail_set: Option<String>,
+    /// How many kinds had been asked for each time udev read its rules again, and whether it refuses.
+    reloads: Vec<usize>,
+    fail_reload: bool,
     /// How often the pad was asked for, and the error of its answer.
     pad_reads: usize,
     fail_pad: Option<String>,
@@ -128,6 +131,8 @@ impl Default for FakeState {
             sets: Vec::new(),
             turns: None,
             fail_set: None,
+            reloads: Vec::new(),
+            fail_reload: false,
             pad_reads: 0,
             fail_pad: None,
             fps: false,
@@ -227,6 +232,16 @@ impl RemapHw for FakeHw {
                 Ok(json!([s.pid]))
             }
             _ => Err(remap_err(format!("unexpected busctl_json: {args:?}"))),
+        }
+    }
+
+    fn reload_udev(&self) -> Result<(), Error> {
+        let mut s = self.state.lock().unwrap();
+        let sets = s.sets.len();
+        s.reloads.push(sets);
+        match s.fail_reload {
+            true => Err(remap_err("refused")),
+            false => Ok(()),
         }
     }
 

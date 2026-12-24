@@ -120,7 +120,8 @@ impl Worker {
         }
     }
 
-    fn send_target(&self, device: &str, kind: &str) -> Result<(), Error> {
+    fn send_target(&self, env: &Env, device: &str, kind: &str) -> Result<(), Error> {
+        inputplumber::remove_stale_rules(&env.root, &env.diag, || self.hw.reload_udev());
         // the keyboard and the mouse stay the same devices, so a held key is still released
         let args = [
             "call",
@@ -148,7 +149,7 @@ impl Worker {
         if kind != DECK {
             self.save_target(env, APPLIED, Some(kind))?;
         }
-        let sent = self.send_target(device, kind);
+        let sent = self.send_target(env, device, kind);
         let until = env.clock.now() + CONFIRM;
         let pad = loop {
             let pad = self.pad(device);
@@ -173,7 +174,7 @@ impl Worker {
             Ok(pad) => {
                 if pad == Pad::None && kind != DECK {
                     // the last try to leave a pad; what is told is the failure before it
-                    let _ = self.send_target(device, DECK);
+                    let _ = self.send_target(env, device, DECK);
                 } else if before.is_some_and(|before| pad.is(before)) {
                     self.save_target(env, APPLIED, before)?;
                 }
