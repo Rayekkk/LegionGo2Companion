@@ -162,6 +162,8 @@ The graph has **8 points from 0 to 100°C**. Drag a point, or focus the graph an
 | B | Done (finish editing) |
 
 **Starting curve** offers **Silent**, **Balanced** and **Aggressive** as starting points to edit.
+**Same speed at every temperature** sets every point to the speed of the selected point, at least 1500 RPM. It changes only
+the curve on the screen until you save it, and the 100°C point still can't go below 2000 RPM.
 **Full screen curve editor** gives you more room.
 
 <a href="screenshots/fan-curve-editor.png"><img src="screenshots/fan-curve-editor.png" alt="Full-screen fan curve editor with temperature and measured speed" width="760"></a>

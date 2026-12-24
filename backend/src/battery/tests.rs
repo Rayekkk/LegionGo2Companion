@@ -4,15 +4,16 @@
 mod random;
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use dk::{Error, Value, json};
 
 use super::*;
-use crate::core::testing::{Scratch, env, op, run, vectors};
+use crate::core::testing::{Fakes, Scratch, env, op, run, vectors};
 use crate::core::work::Kind;
-use crate::core::{Device, Name};
+use crate::core::{Core, Device, Name, Source};
 
 #[derive(Default)]
 struct Faults {
@@ -985,6 +986,93 @@ fn a_full_disk_never_keeps_the_mode_from_being_given_back() {
         assert_eq!(res["state"]["error"], json!(""), "{res}");
         assert_eq!(rig.current(), "Fast");
         rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+    });
+}
+
+/// The plugin over `rig`, with its battery and fakes for the other modules.
+async fn plugin(rig: &Rig) -> Rc<Core> {
+    let mut modules: Vec<Rc<dyn Module>> = vec![];
+    for (name, fake) in Name::ALL.into_iter().zip(Fakes::new().modules) {
+        modules.push(match name {
+            Name::Battery => Rc::new(rig.restarted()),
+            _ => fake,
+        });
+    }
+    let core = Core::new(rig.env.clone(), modules);
+    core.start().await;
+    core
+}
+
+#[test]
+fn a_module_that_cannot_be_saved_as_off_keeps_the_choice_of_protection() {
+    run(async {
+        for again in ["turned off again", "restarted"] {
+            let rig = Rig::new();
+            let core = plugin(&rig).await;
+            let call = |rpc, args| core.call(Source::Decky, rpc, args);
+            let switch = |on: bool| call("modules_set_enabled", vec![json!("battery"), json!(on)]);
+            let on = call("battery_set_enabled", vec![json!(true)]).await;
+            assert_eq!(on.unwrap()["ok"], json!(true));
+            rig.fill_disk();
+            let error = switch(false).await.unwrap_err();
+            let error = error.message();
+            assert!(error.starts_with(RELEASED_UNSAVED), "{error}");
+            assert_eq!(rig.current(), "Fast");
+            rig.wait(130).await;
+            rig.free_disk();
+            rig.wait(130).await;
+            assert_eq!(rig.writes(), ["Long_Life", "Fast"], "not turned on again");
+            assert_eq!(rig.saved()["state"]["requested_enabled"], json!(true));
+            let status = call("battery_get_status", vec![]).await.unwrap();
+            assert_eq!(status["error"], json!(error), "told until it is off");
+            assert_eq!(status["state"]["requested_enabled"], json!(false));
+            if again == "restarted" {
+                core.unload().await;
+                let core = plugin(&rig).await;
+                assert_eq!(rig.current(), "Long_Life", "the module is still on");
+                core.unload().await;
+                continue;
+            }
+            switch(false).await.unwrap();
+            assert_eq!(rig.current(), "Fast");
+            switch(true).await.unwrap();
+            assert_eq!(rig.current(), "Long_Life");
+            let status = call("battery_get_status", vec![]).await.unwrap();
+            assert_eq!(status["ok"], json!(true), "{status}");
+            // the monitor looks after it as before
+            rig.externally_select("Fast");
+            rig.wait(70).await;
+            assert_eq!(rig.current(), "Long_Life");
+            core.unload().await;
+        }
+    });
+}
+
+#[test]
+fn protection_chosen_after_the_module_could_not_be_turned_off_holds() {
+    run(async {
+        let rig = Rig::new();
+        let core = plugin(&rig).await;
+        let call = |rpc, args| core.call(Source::Decky, rpc, args);
+        let off = vec![json!("battery"), json!(false)];
+        // nothing to give back: only the disk's error is told
+        rig.fill_disk();
+        let error = call("modules_set_enabled", off.clone()).await.unwrap_err();
+        assert!(!error.message().contains("charging"), "{error}");
+        assert!(rig.writes().is_empty());
+        rig.free_disk();
+        call("battery_set_enabled", vec![json!(true)])
+            .await
+            .unwrap();
+        rig.fill_disk();
+        call("modules_set_enabled", off).await.unwrap_err();
+        rig.free_disk();
+        let on = call("battery_set_enabled", vec![json!(true)]).await;
+        assert_eq!(on.unwrap()["ok"], json!(true));
+        rig.externally_select("Fast");
+        rig.wait(70).await;
+        assert_eq!(rig.current(), "Long_Life");
+        core.unload().await;
     });
 }
 

@@ -34,6 +34,8 @@ FocusScope {
         const points=Fan.editPoint(Fan.editPoint(curve,index,0,temp,limits),index,1,speed,limits);
         if (points[index][0]!==curve[index][0] || points[index][1]!==curve[index][1]) edited(points);
     }
+    readonly property string flattenNote:curve.length?Fan.sameSpeedNote(curve,selected,limits,displaySpeed):""
+    function flatten() { if(writable && curve.length)edited(Fan.sameSpeed(curve,selected,limits)); }
     function nudge(dx,dy) {
         if (!curve[selected]) return;
         editPoint(selected,curve[selected][0]+dx,Fan.nudgeSpeed(curve[selected][1],dy*speedStep,minimumRunning));

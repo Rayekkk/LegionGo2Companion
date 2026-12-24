@@ -9,7 +9,7 @@ mod shuffled;
 use super::stop::STOP_LIMIT;
 use super::*;
 use crate::core::testing::{Fakes, op, run, vectors};
-use crate::core::work::{PAUSED_TEXT, STOPPED};
+use crate::core::work::{PAUSED, PAUSED_TEXT, STOPPED};
 
 /// Seconds of the paused clock.
 async fn seconds(n: u64) {
@@ -1688,6 +1688,32 @@ mod admission {
             assert!(work.controller().is_err(), "old work may not go on");
             assert!(op(env, Name::Rgb, Kind::Work).0.controller().is_ok());
             assert!(fakes.did().iter().all(|d| !d.ends_with(".start")));
+        });
+    }
+
+    /// The panel asks for it at every wake, when SteamOS may look for updates; the vibration's own watch does it later.
+    #[test]
+    fn a_reapply_that_meets_an_updater_is_answered_and_not_refused() {
+        run(async {
+            let fakes = started().await;
+            let vibration = fakes.module(Name::Vibration);
+            vibration.on("vibe_reapply", |op, _| async move {
+                op.controller().map(|_| Value::Null)
+            });
+            let reapply = || fakes.core.call(Source::Decky, "vibe_reapply", vec![]);
+            assert_eq!(reapply().await.unwrap()["ok"], true);
+            fakes.root.write("proc/77/comm", "fwupdmgr\n");
+            fakes.core.env.clock.advance(Duration::from_secs(3));
+            // the first one finds the updater, the next one the pause
+            for _ in 0..2 {
+                let answer = reapply().await.unwrap();
+                assert_eq!(answer, json!({"ok": false, "error": PAUSED_TEXT}));
+                seconds(1).await;
+            }
+            assert_eq!(ending(&fakes.did(), ".vibe_reapply"), 2);
+            fakes.call("vibe_get_settings", vec![]).await.unwrap_err();
+            let other = fakes.core.call(Source::Decky, "vibe_get_settings", vec![]);
+            assert_eq!(other.await.unwrap_err().name(), PAUSED);
         });
     }
 

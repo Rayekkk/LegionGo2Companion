@@ -12,10 +12,15 @@ All notable changes to Legion Go 2 Companion, newest first.
 - **Gyro & touchpad:** **Mouse sensitivity** (500, 800, 1200 or 1800 DPI) for the controller's mouse mode, unchanged until
   you choose one.
 - **Gyro & touchpad:** shows where the FPS switch stands and what does not work while it is on.
+- **Fan Control:** **Same speed at every temperature** sets the whole curve to the selected point's speed, from 1500 RPM; the
+  100°C point keeps its minimum of 2000 RPM.
 
 ### 🐛 Fixed
 
 - **Button mapping:** a change waits until the mapped buttons are released, so no key stays pressed.
+- **Battery:** turning the module off while the disk is full no longer loses your protection choice.
+- **Gyro & touchpad:** a setting that a controller took but answered too late no longer counts as failed.
+- **Vibration:** Decky's log no longer warns that `vibe_reapply` was refused when SteamOS looks for updates after a wake.
 
 ## [3.0.0] - 2026-12-24
 

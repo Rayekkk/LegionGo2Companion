@@ -66,6 +66,8 @@ pub struct State {
     pub shut: Option<&'static str>,
     /// Where the mode switch stands; `None`: the driver has no attributes of the mouse mode.
     pub switch: Option<&'static str>,
+    /// The driver reports a timeout for every write, whether the pad took it or not.
+    pub late: bool,
     /// Every new mouse sensitivity is lost.
     pub dpi_deaf: bool,
     /// Whether the files of the scratch folder are the pads.
@@ -76,6 +78,15 @@ impl State {
     fn moment(&mut self) {
         let saved = std::fs::read_to_string(&self.settings).unwrap_or_default();
         self.moments.push((saved, self.hw.clone()));
+    }
+
+    /// What the driver says to a write.
+    fn answer(&self, value: &str) -> Result<(), Error> {
+        let written = match self.late {
+            true => Err(std::io::ErrorKind::TimedOut.into()),
+            false => Ok(value.len()),
+        };
+        taken(written, value.len())
     }
 
     pub fn ours(&self) -> &[String] {
@@ -245,7 +256,7 @@ impl ControllerHw for FakeHw {
             if !s.dpi_deaf {
                 s.hw.dpi = wanted.into();
             }
-            return Ok(());
+            return s.answer(value);
         }
         let (n, rest) = side_of(name);
         s.writes.push(match rest {
@@ -264,7 +275,7 @@ impl ControllerHw for FakeHw {
             }
         }
         s.moment();
-        Ok(())
+        s.answer(value)
     }
 
     fn attr_writable(&self, device: &Path, name: &str) -> Result<bool, Error> {
@@ -365,6 +376,7 @@ impl Rig {
             streams: BTreeMap::new(),
             shut: None,
             switch: Some("gamepad"),
+            late: false,
             dpi_deaf: false,
             files: false,
         }));

@@ -16,4 +16,7 @@ export function curveFirst(dirty: boolean, review: boolean | undefined): string;
 export function assignmentNote(dirty: boolean, review: boolean | undefined): string;
 export function openingScope(state: object | undefined): string;
 export function editPoint(curve: Curve, index: number, axis: 0 | 1, value: number, limits: Limits): Curve;
+export const SAME_SPEED: string;
+export function sameSpeed(curve: Curve, index: number, limits: Limits): Curve;
+export function sameSpeedNote(curve: Curve, index: number, limits: Limits, label: (rpm: number) => string): string;
 export function nudgeSpeed(rpm: number, delta: number, minRpm: number): number;

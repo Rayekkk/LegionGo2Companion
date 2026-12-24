@@ -7,7 +7,7 @@ import { FC, useEffect, useRef, useState } from "react";
 import { CurveAxes, CurveDialog, CurveGraph as Graph, curveLayout, type CurveLayout, type CurveSize, type Point } from "@rayek/deckykit/frontend/curve";
 import { errorText, rpc } from "./shared";
 import { colors, infoRow, notify as toast, openWindow, Switch } from "@rayek/deckykit/frontend/ui";
-import { canTakeOver, curveName as title, editPoint, fanStatus, nudgeSpeed, pointText, saveLabel, speedText,
+import { canTakeOver, curveName as title, editPoint, fanStatus, nudgeSpeed, pointText, SAME_SPEED, sameSpeed, sameSpeedNote, saveLabel, speedText,
   TAKE_OVER_NOTE, assignmentNote, curveFirst, openingScope } from "../desktop/native/fan.mjs";
 import { FAN_BETA_TEXT } from "../desktop/native/modules.mjs";
 
@@ -301,6 +301,8 @@ export const FanPage: FC<{viewVisible?: boolean; isViewVisible?: () => boolean; 
     change(clone(points));setSelected(0);
     notify(`${title(name)} loaded. Save to use it.`);
   };
+  const flatten = () => {if (!busyRef.current && draftRef.current) change(sameSpeed(draftRef.current,selected,limits));};
+  const flattenNote = sameSpeedNote(draft,selected,limits,rpm => speedLabel(rpm,status));
   const displayedStep = speedEditStep(rpmStep,status);
   const switchUnit = (percent: boolean) => mutate(() => saveUnit(percent ? "percent" : "rpm", status.settings.revision), "unit");
   const switchAssignments = (enabled: boolean) => mutate(() => saveAssignments(enabled, status.settings.revision), "assign");
@@ -341,6 +343,8 @@ export const FanPage: FC<{viewVisible?: boolean; isViewVisible?: () => boolean; 
       </Focusable>
       {assignmentMode && <div data-fan-assignment-note="true" style={{color:colors.accent,fontSize:13}}>{assignmentNote(false, false)}</div>}
       <div data-fan-dialog-graph="true" style={{minHeight:260,flex:"1 0 260px",maxHeight:480}}>{graph}</div>
+      <DialogButton disabled={busy} onClick={flatten}>{SAME_SPEED}</DialogButton>
+      <div style={{fontSize:13,color:colors.muted}}>{flattenNote}</div>
       {failed && <div role="status">{failed.text}</div>}
       {scope!=="global" && status.settings.presets[scope] && <DialogButton disabled={busy || dirty} onClick={useGlobal}>Use global curve for {title(scope)}</DialogButton>}
       <div style={{fontSize:13,color:colors.muted}}>8 points · the 100°C point can't go below {speedLabel(limits.last_min_rpm,status)}{dirty ? " · Unsaved changes" : ""}</div>
@@ -376,6 +380,7 @@ export const FanPage: FC<{viewVisible?: boolean; isViewVisible?: () => boolean; 
       <PanelSectionRow><DropdownItem label="Speed edit step" selectedOption={displayedStep} disabled={busy}
         rgOptions={stepOptions}
         onChange={option=>setRpmStep(unit === "percent" ? Math.round(option.data*limits.max_rpm/100) : option.data)} /></PanelSectionRow>
+      <PanelSectionRow><ButtonItem layout="below" disabled={busy} onClick={flatten} description={flattenNote}>{SAME_SPEED}</ButtonItem></PanelSectionRow>
       <PanelSectionRow><ButtonItem layout="below" disabled={busy} onClick={openFull}>Full screen curve editor</ButtonItem></PanelSectionRow>
       <PanelSectionRow><ButtonItem layout="below" disabled={saveDisabled} onClick={save} description={failure("save")}>
         {saveLabel(scope)}</ButtonItem></PanelSectionRow>

@@ -73,5 +73,14 @@ TestCase {
         mousePress(graph,graph.pointX(45)+20,graph.pointY(1500)-20);compare(graph.selected,1);verify(graph.editing);
         mouseRelease(graph,graph.pointX(45)+20,graph.pointY(1500)-20);
     }
+    function test_sameSpeedTakesTheSelectedPoint() {
+        graph.selected=1;graph.flatten();
+        const speed=graph.curve[0][1];
+        for(const point of graph.curve.slice(0,-1))compare(point[1],speed);
+        verify(speed>=1500);compare(graph.curve[graph.curve.length-1],[100,Math.max(speed,2000)]);
+        const saved=JSON.stringify(graph.curve);
+        graph.writable=false;graph.selected=graph.curve.length-1;graph.flatten();
+        compare(JSON.stringify(graph.curve),saved);
+    }
     function test_percentFormatting() { graph.unit="percent";compare(graph.displaySpeed(2400),"50.0%");graph.unit="rpm";compare(graph.displaySpeed(2400),"2400 RPM"); }
 }

@@ -18,7 +18,7 @@ use dk::Error;
 use dk::fs::fault;
 use serde_json::{Value, json};
 
-use super::hw::{ControllerHw, HidRecord, PacketReader, RealHw};
+use super::hw::{ControllerHw, HidRecord, PacketReader, RealHw, taken};
 use super::packets::{
     IMU_KEYS, SIDES, ctl_err, desired_filters, filter_map, imu_err, imu_values,
     mapped_button_pressed, parse_physical_report, parse_virtual_report, selects,
@@ -201,6 +201,48 @@ fn a_release_of_both_pads_takes_four_settled_reads_at_most() {
         let took = rig.env.clock.now() - began;
         assert!(took <= Duration::from_millis(600), "{took:?}");
     });
+}
+
+/// hid-lenovo-go can report a timeout for a value the pad took: what is read afterwards decides.
+#[test]
+fn a_write_that_timed_out_is_read_back_before_it_counts_as_failed() {
+    run(async {
+        let rig = Rig::new();
+        let before = rig.hw();
+        rig.start().await;
+        rig.state().late = true;
+        let status = rig.choose("left").await.unwrap();
+        assert_eq!(status["controlled"], true, "{status}");
+        assert_eq!(rig.state().bypass(), [true, false]);
+        rig.call("controller_set_sleep_time", vec![json!(30)])
+            .await
+            .unwrap();
+        assert_eq!(rig.hw().pads.map(|pad| pad.sleep), [30, 30]);
+        rig.call("controller_set_mouse_dpi", vec![json!(1200)])
+            .await
+            .unwrap();
+        let written = [
+            "left=true",
+            "filters=5",
+            "left sleep=30",
+            "right sleep=30",
+            "dpi=1200",
+        ];
+        assert_eq!(rig.writes(), written, "each once");
+        rig.choose("system").await.unwrap();
+        assert_eq!(rig.state().bypass(), [false, false]);
+
+        // a pad that did not take it is still a failure, and what was before stays
+        rig.state().hw.pads[0].deaf = true;
+        let error = rig.choose("left").await.unwrap_err();
+        let text =
+            "IMU bypass update failed: The left controller did not confirm its IMU bypass setting.";
+        assert!(error.starts_with(text), "{error}");
+        assert_eq!(rig.hw().filters, before.filters);
+        rig.unload().await;
+    });
+    let refused = taken(Err(std::io::ErrorKind::PermissionDenied.into()), 5);
+    assert!(refused.is_err() && taken(Ok(3), 5).is_err());
 }
 
 mod a_pad_that_does_not_answer {

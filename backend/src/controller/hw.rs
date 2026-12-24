@@ -64,6 +64,7 @@ pub(crate) trait ControllerHw: Send + Sync {
     fn imu_device(&self, root: &Root, console: Console) -> Result<PathBuf, Error>;
     /// Read an attribute below that device. A pad's own attribute is one command to the pad.
     fn read_attr(&self, device: &Path, name: &str) -> Result<String, Error>;
+    /// `Ok` also when the pad did not answer in time: read it back.
     fn write_attr(&self, device: &Path, name: &str, value: &str) -> Result<(), Error>;
     /// Whether it may be written; `Err` when it is no plain file of that device. Sends nothing to the pads.
     fn attr_writable(&self, device: &Path, name: &str) -> Result<bool, Error>;
@@ -187,13 +188,20 @@ fn write_attr(path: &Path, within: &Path, payload: &[u8]) -> Result<(), Error> {
     {
         return Err(imu_err("The controller attribute changed during access."));
     }
-    let written = file.write(payload).map_err(|e| imu_err(shown(&e.into())))?;
-    if written != payload.len() {
-        return Err(imu_err(
+    taken(file.write(payload), payload.len())
+}
+
+/// Whether the driver took a value of this length. It can report a timeout for one the pad took: that is no refusal, and
+/// the reads that follow every write decide.
+pub(super) fn taken(written: std::io::Result<usize>, length: usize) -> Result<(), Error> {
+    match written {
+        Ok(written) if written == length => Ok(()),
+        Ok(_) => Err(imu_err(
             "The kernel accepted only part of the controller setting.",
-        ));
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::TimedOut => Ok(()),
+        Err(error) => Err(imu_err(shown(&error.into()))),
     }
-    Ok(())
 }
 
 fn find_imu_device(root: &Root, console: Console) -> Result<PathBuf, Error> {

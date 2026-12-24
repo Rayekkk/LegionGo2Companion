@@ -32,6 +32,10 @@ so the charging mode cannot be read.";
 const EINVAL: i32 = 22;
 /// The class of a mode that is given back while the settings cannot be saved.
 const UNSAVED: &str = "BatteryUnsaved";
+/// The core's own call when the module cannot be saved as off, with the reason: the mode goes back, and the saved choice
+/// stays for when the module is turned off again or the plugin starts again.
+pub(crate) const GIVE_BACK: &str = "battery_give_back";
+const RELEASED: &str = "Companion no longer limits charging, but this could not be saved";
 
 fn battery_err(message: impl Into<String>) -> Error {
     Error::new("BatteryError", message).into_refusal()
@@ -44,7 +48,7 @@ fn conflict_err() -> Error {
 fn unsaved_err(state: &BatteryState, error: &Error) -> Error {
     let done = match state.managed {
         true => "Battery protection is off, but the choice could not be saved",
-        false => "Companion no longer limits charging, but this could not be saved",
+        false => RELEASED,
     };
     Error::new(UNSAVED, format!("{done}: {}", shown(error))).into_refusal()
 }
@@ -407,6 +411,8 @@ struct Inner {
     /// What holds in place of the saved state since the mode was given back, until it can be saved: else the monitor
     /// would turn the protection on again.
     unsaved: Option<BatteryState>,
+    /// The mode was given back by [`GIVE_BACK`]: the monitor leaves it until the user chooses again.
+    given_back: bool,
 }
 
 impl Inner {
@@ -440,6 +446,7 @@ impl Battery {
                 running: false,
                 error: String::new(),
                 unsaved: None,
+                given_back: false,
             })),
             op_lock: Arc::new(Mutex::new(())),
             sysfs,
@@ -600,7 +607,10 @@ impl Worker {
     }
 
     fn status_locked(&self, op: &Op) -> Value {
-        let error = self.lock().error.clone();
+        let (error, given_back) = {
+            let inner = self.lock();
+            (inner.error.clone(), inner.given_back)
+        };
         let mut out = Map::new();
         out.insert("supported".into(), json!(false));
         out.insert("managed".into(), json!(false));
@@ -633,7 +643,8 @@ impl Worker {
             }
         };
         out.insert("managed".into(), json!(state.managed));
-        out.insert("requested_enabled".into(), json!(state.requested_enabled));
+        let requested = state.requested_enabled.map(|on| on && !given_back);
+        out.insert("requested_enabled".into(), json!(requested));
         out.insert("baseline".into(), json!(state.baseline));
         if self.unsaved().is_none() && matches!(store.get("pending"), Ok(Some(v)) if !v.is_null()) {
             out.insert("recovery_pending".into(), json!(true));
@@ -855,7 +866,10 @@ impl Worker {
         state.requested_enabled = Some(*enabled);
         state.last_applied = Some(target.clone());
         self.transact(op, &device, Some(&target), &state, back)?;
-        self.lock().error.clear();
+        let mut inner = self.lock();
+        inner.given_back = false;
+        inner.error.clear();
+        drop(inner);
         Ok(self.status_locked(op))
     }
 
@@ -931,6 +945,24 @@ impl Worker {
 
     fn release(&self, op: &Op, keep_choice: bool) -> Result<Value, Error> {
         let _op = self.op_guard();
+        self.release_locked(op, keep_choice)
+    }
+
+    fn give_back(&self, op: &Op, why: &str) -> Result<Value, Error> {
+        let _op = self.op_guard();
+        match self.release_locked(op, true) {
+            Ok(status) if status["managed"] == json!(false) => return Ok(status),
+            Err(error) if error.name() != UNSAVED => return Err(error),
+            _ => {}
+        }
+        self.lock().given_back = true;
+        Err(battery_err(format!("{RELEASED}: {why}")))
+    }
+
+    fn release_locked(&self, op: &Op, keep_choice: bool) -> Result<Value, Error> {
+        if !keep_choice {
+            self.lock().given_back = false;
+        }
         self.leave_conflict(op)?;
         let state = self.recovered(op, true)?;
         if !state.managed {
@@ -980,6 +1012,9 @@ impl Worker {
         }
         let res = (|| -> Result<(), Error> {
             self.recover_pending(op)?;
+            if self.lock().given_back {
+                return Ok(());
+            }
             let mut state = self.load(&op.env)?;
             if !state.managed {
                 self.lock().error.clear();
@@ -1145,6 +1180,11 @@ impl Module for Battery {
                 "battery_set_enabled" => {
                     let arg = args.into_iter().next();
                     run_change(&op, worker, move |w, op| w.set_enabled(op, arg.as_ref())).await
+                }
+                GIVE_BACK => {
+                    let why = args.first().and_then(Value::as_str).unwrap_or_default();
+                    let why = why.to_owned();
+                    run_change(&op, worker, move |w, op| w.give_back(op, &why)).await
                 }
                 "battery_release_control" => {
                     run_change(&op, worker, |w, op| w.release(op, false)).await

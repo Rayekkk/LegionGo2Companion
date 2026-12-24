@@ -86,6 +86,15 @@ export function editPoint(curve, index, axis, value, limits) {
   return next;
 }
 
+export const SAME_SPEED = "Same speed at every temperature";
+const flatSpeed = (curve, index, limits) => Math.max(curve[index]?.[1] ?? 0, limits.min_rpm);
+/** Every point at the speed of the selected one, at least the minimum running speed; the 100°C point keeps its own floor. */
+export const sameSpeed = (curve, index, limits) => curve.map(([t], i) =>
+  [t, i === curve.length - 1 ? Math.max(flatSpeed(curve, index, limits), limits.last_min_rpm) : flatSpeed(curve, index, limits)]);
+/** `label` formats a speed in the chosen unit. */
+export const sameSpeedNote = (curve, index, limits, label) =>
+  `Sets every point to ${label(flatSpeed(curve, index, limits))}, from the selected point. The 100°C point can't go below ${label(limits.last_min_rpm)}.`;
+
 /** A speed step from a button or key: up from a stopped fan starts at the minimum, down below it stops. */
 export function nudgeSpeed(rpm, delta, minRpm) {
   const next = rpm + delta;

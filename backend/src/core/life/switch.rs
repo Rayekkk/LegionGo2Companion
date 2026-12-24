@@ -525,12 +525,20 @@ impl Core {
 
     /// The fan goes back to the firmware first, also when the choice cannot be saved and beside a start that hangs.
     async fn release_fan(&self, name: Name) -> Result<(), Error> {
-        if name != Name::Fan {
-            return Ok(());
+        match name {
+            Name::Fan => self.give_back(name, crate::fan::GIVE_BACK, vec![]).await,
+            _ => Ok(()),
         }
+    }
+
+    async fn give_back(
+        &self,
+        name: Name,
+        rpc: &'static str,
+        args: Vec<Value>,
+    ) -> Result<(), Error> {
         let op = self.op(name, Kind::Cleanup);
-        let module = &self.slot(name).module;
-        let answer = module.call(op, crate::fan::GIVE_BACK, vec![]).await?;
+        let answer = self.slot(name).module.call(op, rpc, args).await?;
         match answer.get("ok") == Some(&json!(false)) {
             true => crate::core::require_ok(&answer),
             false => Ok(()),
@@ -558,12 +566,12 @@ impl Core {
             ..Choice::default()
         };
         let saved = self.choose(name, |_| Some(off)).await;
-        if saved.is_err() {
+        if let Err(error) = &saved {
             self.settle(name); // it is on again: a start that met it as off left it to this
             if name == Name::Battery {
                 // the charging limit goes also when the choice cannot be saved; the error says so
-                let module = &slot.module;
-                module.withdraw(self.op(name, Kind::Cleanup)).await?;
+                let why = vec![json!(shown(error))];
+                self.give_back(name, crate::battery::GIVE_BACK, why).await?;
             }
         }
         saved?;

@@ -185,6 +185,11 @@ ColumnLayout {
             Label { textFormat:Text.PlainText; text:"Speed unit"; color:theme.muted; font.pixelSize:theme.fontSmall }
             UiOptions { objectName:"fanUnits"; choices:[{id:"rpm",label:"RPM"},{id:"percent",label:"Percent"}]; value:panel.unit; enabled:panel.editable; onSelected:function(value){panel.changeUnit(value);} Accessible.name:"Speed unit" }
         }
+        RowLayout {
+            Layout.fillWidth:true; spacing:16
+            Label { textFormat:Text.PlainText; text:graph.flattenNote; color:theme.muted; font.pixelSize:theme.fontSmall; wrapMode:Text.WordWrap; Layout.fillWidth:true }
+            UiButton { objectName:"fanSameSpeed"; text:Fan.SAME_SPEED; enabled:panel.editable && panel.draft.length>0; onClicked:graph.flatten() }
+        }
         Label { textFormat:Text.PlainText; visible:text.length>0; text:panel.draftNotice; color:theme.warning; wrapMode:Text.WordWrap; Layout.fillWidth:true }
         Flow {
             Layout.fillWidth:true; spacing:10
@@ -238,6 +243,8 @@ ColumnLayout {
                 Item { width:12; height:1 }
                 UiButton { objectName:"editorSlower"; text:"− speed"; enabled:panel.editable; onClicked:editorGraph.nudge(0,-1) }
                 UiButton { objectName:"editorFaster"; text:"+ speed"; enabled:panel.editable; onClicked:editorGraph.nudge(0,1) }
+                Item { width:12; height:1 }
+                UiButton { objectName:"editorSameSpeed"; text:Fan.SAME_SPEED; enabled:panel.editable; onClicked:editorGraph.flatten() }
                 Item { width:12; height:1 }
                 Row { spacing:8 // the step label wraps together with its choice
                 Label { textFormat:Text.PlainText; text:"Speed edit step"; color:theme.muted; height:theme.target; verticalAlignment:Text.AlignVCenter }

@@ -5,9 +5,10 @@
 //!
 //! `remap_settings.json` has two keys. `state` is as 3.0.0 wrote it, with the choices for Desktop and Page: 3.0.0
 //! refuses one with more buttons, and keeps a key it does not know. `extras` has the rest: `buttons` (the action of
-//! M1 and M2, absent for Default), `games` (by app id: `active`, and all four `buttons` of that game) and `previous`
-//! (theirs before a change that is not confirmed yet, and one of Desktop or Page that 3.0.0 does not know), `controller` (the chosen kind of virtual pad, absent for Steam Deck) and
-//! `target_applied` (the kind we set, until it is given back).
+//! M1 and M2, absent for Default), `games` (by app id: `active`, and all four `buttons` of that game), `previous`
+//! (theirs before a change that is not confirmed yet, and one of Desktop or Page that 3.0.0 does not know),
+//! `controller` (the chosen kind of virtual pad, absent for Steam Deck) and `target_applied` (the kind we set, until it
+//! is given back).
 
 mod profile;
 mod target;

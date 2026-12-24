@@ -72,6 +72,13 @@ TestCase {
         tryVerify(()=>find("template_silent")?.enabled===true);
         find("template_silent").clicked();verify(main.editing);
     }
+    function test_oneSpeedForEveryTemperature() {
+        open("fan");tryVerify(()=>find("fanSameSpeed")?.enabled===true);
+        find("fanSameSpeed").clicked();verify(main.editing);
+        const speeds=find("curveGraph").curve.map(p=>p[1]);
+        verify(speeds.slice(0,-1).every(rpm=>rpm===speeds[0] && rpm>=1500),speeds.join());
+        verify(speeds[speeds.length-1]>=2000);
+    }
     function draftLimits() {
         open("tdp");compare(main.page,"tdp");
         tryVerify(()=>find("field_tdp_Sustained power")?.enabled===true);

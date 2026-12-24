@@ -6,6 +6,7 @@
 use std::sync::mpsc;
 
 use super::*;
+use crate::battery::GIVE_BACK;
 
 const CONTROLLERS: [Name; 4] = [Name::Vibration, Name::Rgb, Name::Remap, Name::Controller];
 
@@ -405,10 +406,14 @@ fn a_battery_module_that_cannot_be_saved_as_off_gives_the_mode_back() {
         fakes.switch("tdp", false).await.unwrap_err();
         assert!(!fakes.did().contains(&"tdp.withdraw".to_owned()));
         let told = "Companion no longer limits charging";
-        fakes.module(Name::Battery).fails("withdraw", told);
+        fakes.module(Name::Battery).fails(GIVE_BACK, told);
         let error = fakes.switch("battery", false).await.unwrap_err();
         assert_eq!(error, told);
-        assert!(fakes.did().contains(&"battery.withdraw".to_owned()));
+        assert!(
+            fakes
+                .did()
+                .contains(&"battery.battery_give_back".to_owned())
+        );
         assert_eq!(fakes.status("battery")["enabled"], true);
     });
 }

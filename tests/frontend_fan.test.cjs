@@ -95,6 +95,29 @@ run(async()=>{
   simple.setRead(async()=>editor.getState());fm.Close();simple.render();await flush();st=simple.render();
   assert.deepEqual(json(find(st,n=>n.type===simple.exports.CurveGraph).props.curve),editedFull,'Saved fullscreen draft synchronizes with parent');
   assert.equal(button(st,'Save global curve').props.disabled,true);
+  {
+    const one=harness();one.render();await flush();let t=one.render();
+    const graph=()=>find(t,n=>n.type===one.exports.CurveGraph).props;
+    const speeds=()=>graph().curve.map(([,rpm])=>rpm),temperatures=json(curve.map(([c])=>c));
+    const press=()=>{button(t,'Same speed at every temperature').props.onClick();t=one.render();};
+    const before=one.calls.filter(c=>c.name!=='fan_get_state').length;
+    graph().select(2);t=one.render();
+    assert.equal(button(t,'Same speed at every temperature').props.description,
+      "Sets every point to 3540 RPM, from the selected point. The 100°C point can't go below 2000 RPM.");
+    press();
+    assert.deepEqual(json(speeds()),Array(8).fill(3540));
+    assert.deepEqual(json(graph().curve.map(([c])=>c)),temperatures,'Temperatures stay');
+    assert.equal(one.calls.filter(c=>c.name!=='fan_get_state').length,before,'Nothing is saved before Save');
+    graph().edit(1,0,0);t=one.render();graph().select(0);t=one.render();press();
+    assert.deepEqual(json(speeds()),[...Array(7).fill(1500),2000],'A stopped point gives the minimum running speed, and 100°C keeps its floor');
+    button(t,'Save global curve').props.onClick();await flush();
+    assert.deepEqual(one.getState().settings.global_curve.map(([,rpm])=>rpm),[...Array(7).fill(1500),2000]);
+    one.unmount();
+    const full=harness();const props={fullscreen:true};full.render(undefined,props);await flush();let f=full.render(undefined,props);
+    find(f,n=>n.type==='DialogButton'&&n.props.children==='Same speed at every temperature').props.onClick();f=full.render(undefined,props);
+    assert.deepEqual(json(find(f,n=>n.type===full.exports.CurveGraph).props.curve.map(([,rpm])=>rpm)),Array(8).fill(3000));
+    full.unmount();
+  }
   editor.unmount();simple.unmount();
   for(const [width,height] of [[1040,266],[900,220],[1600,480]]){
     const m=h.exports.graphLayout(true,width,height),scale=Math.min(width/m.width,height/m.height);
