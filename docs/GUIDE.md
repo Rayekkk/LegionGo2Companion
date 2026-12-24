@@ -319,8 +319,10 @@ Actions are saved and applied through SteamOS's own InputPlumber service. Turnin
 restores the mappings Companion still manages and keeps unrelated mappings and changes made
 elsewhere.
 
-A change waits up to two seconds for a pressed Desktop, Page, M1 or M2 button to be released, so
-that no key stays pressed.
+A change is saved at once, but applies only when Desktop, Page, M1 and M2 are released, so that no key stays pressed:
+release the button and the change follows within a few seconds. The same goes for turning mapping off. Turning off the
+whole module asks you to release the button and try again. Only when the plugin stops (also for an update or a shutdown)
+does it wait no longer than two seconds.
 
 Macros come from a virtual keyboard, **Legion Go 2 Companion Macros**, which is there only while a button has a macro.
 Version 3.0.0 has no macros and shows such a button as **Default**. If you go back to it while a macro is in use and M1 or M2

@@ -703,6 +703,8 @@ TestCase {
         fake.data=Object.assign({},fake.data,{remap_get_status:{supported:true,enabled:true,active:false,actions:[]}});
         verify(field("remap","Desktop button").available());verify(field("remap","M1 button").available());verify(field("remap","M2 button").available());
         compare(field("remap","Enable button mapping").note(),"Change what the Desktop, Page, M1 and M2 buttons do. Waiting to reapply…");
+        fake.data=Object.assign({},fake.data,{remap_get_status:{supported:true,enabled:false,waiting:true,actions:[]}});
+        compare(field("remap","Enable button mapping").note(),"Release the button to finish the change.");
         fake.data=Object.assign({},fake.data,{remap_get_status:{supported:false,enabled:true}});
         verify(!field("remap","Page button").visible());verify(!field("remap","Restore defaults").visible());
     }

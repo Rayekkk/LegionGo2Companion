@@ -18,7 +18,9 @@ export const gameUse = status => status?.per_game ? "game" : "global";
 /** Whose buttons the status shows, as a change names it: the game with its own ones, else "". */
 export const scope = status => status?.per_game ? status.app_id : "";
 
-export const enableNote = status => `Change what the Desktop, Page, M1 and M2 buttons do.${
+/** A pressed button holds the saved change back; it applies by itself after the release. */
+export const RELEASE_NOTE = "Release the button to finish the change.";
+export const enableNote = status => status?.waiting ? RELEASE_NOTE : `Change what the Desktop, Page, M1 and M2 buttons do.${
   status?.enabled && !status.active ? " Waiting to reapply…" : ""}`;
 
 const MOST_KEYS = 5;

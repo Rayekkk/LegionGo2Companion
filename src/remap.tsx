@@ -16,7 +16,7 @@ import type { Result } from "@rayek/deckykit/frontend/result";
 import { CALL_LIMIT_MS, mutationQueue, rpc, runningApp, watchRunningApp } from "./shared";
 import { infoRow, notify as toast, statusPlaceholder, Switch } from "@rayek/deckykit/frontend/ui";
 import {
-  BUTTONS, CONTROLLER_LABEL, CONTROLLER_TITLE, GAP, GAP_LABEL, KEEP_TITLE, LIMITS_TITLE, TOGETHER_LABEL, TOGETHER_NOTE,
+  BUTTONS, CONTROLLER_LABEL, CONTROLLER_TITLE, GAP, GAP_LABEL, KEEP_TITLE, LIMITS_TITLE, RELEASE_NOTE, TOGETHER_LABEL, TOGETHER_NOTE,
   buttonNote, controllerLabel, controllerNote, controllerShown, controllerValue, enableNote, gameUse, keyLabel, keyOptions,
   limitsNote, macroKey, macroOf, macroRows, mappingEditable, scope, trialLeft, USES, withGap, withKey, withTogether,
   type Macro,
@@ -33,6 +33,8 @@ export interface RemapStatus {
   enabled: boolean;
   active: boolean;
   drift: boolean;
+  /** A pressed button holds the saved change back. */
+  waiting: boolean;
   desktop_action: string;
   page_action: string;
   m1_action: string;
@@ -165,14 +167,14 @@ export const RemapPage: FC<{ visible?: boolean }> = ({ visible: tabShown = true 
     }
   }, []);
 
-  const trial = !!status?.controller_trial;
+  const soon = !!status?.controller_trial || !!status?.waiting; // it changes within seconds
   useEffect(() => {
     if (!visible) return;
     if (readInFlight.current) refreshAfterRead.current = true;
     void refresh();
-    const timer = setInterval(() => void refresh(), trial ? 1000 : 10000);
+    const timer = setInterval(() => void refresh(), soon ? 1000 : 10000);
     return () => { clearInterval(timer); readRevision.current += 1; };
-  }, [refresh, visible, trial]);
+  }, [refresh, visible, soon]);
 
   // The buttons of another game are in use now.
   useEffect(() => {
@@ -206,7 +208,7 @@ export const RemapPage: FC<{ visible?: boolean }> = ({ visible: tabShown = true 
         if (!mounted.current) return;
         if (state) setStatus(state);
         else needsRefresh = true;
-        if (ok) toast("Button mapping", message);
+        if (ok) toast("Button mapping", state?.waiting ? RELEASE_NOTE : message);
         else fail(state ? error || "The controller did not confirm the new mapping." : UNCONFIRMED);
       } catch {
         needsRefresh = true;

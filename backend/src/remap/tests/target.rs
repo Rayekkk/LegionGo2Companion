@@ -26,10 +26,6 @@ impl Rig {
         self.call("remap_keep_controller", vec![]).await
     }
 
-    async fn status(&self) -> Value {
-        self.call("remap_get_status", vec![]).await
-    }
-
     /// Started, past its first checks, with this kind chosen and kept.
     async fn with(id: &str) -> Self {
         let rig = Self::new();

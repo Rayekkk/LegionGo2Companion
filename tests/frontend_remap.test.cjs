@@ -83,6 +83,26 @@ run(async () => {
     h.unmount();
   }
   {
+    // A pressed button holds a saved change back: no error, what to do instead, and a read each second.
+    const h = harness('remap.tsx', 'RemapPage'); h.render(); h.respond('remap_get_status', remap); await settle();
+    const note = () => find(h.render(), 'Enable button mapping').props;
+    find(h.render(), 'Page button').props.onChange({ data: 'f3' }); h.render(); await settle();
+    h.respond('remap_set_action', { ok: true, state: { ...remap, page_action: 'f3', waiting: true } }); await settle();
+    assert.equal(h.toasts.at(-1).body, M.RELEASE_NOTE);
+    assert.equal(note().description, 'Release the button to finish the change.');
+    assert.equal(find(h.render(), 'Page button').props.selectedOption, 'f3');
+    await settle();
+    if (h.calls.at(-1).name === 'remap_get_status') { h.respond('remap_get_status', { ...remap, waiting: true }); await settle(); }
+    assert.deepEqual([...h.timers.values()].map(timer => timer.delay), [1000]);
+    note().onChange(false); await settle();
+    h.respond('remap_set_enabled', { ok: true, state: { ...remap, enabled: false, waiting: true } }); await settle();
+    assert.deepEqual([note().checked, note().description, h.toasts.at(-1).body], [false, M.RELEASE_NOTE, M.RELEASE_NOTE]);
+    h.advance(1000); h.fire(); await settle();
+    h.respond('remap_get_status', { ...remap, enabled: false }); await settle();
+    assert.match(note().description, /^Change what/);
+    h.unmount();
+  }
+  {
     // The controller type: shown only with a choice, on trial until Keep, and read each second meanwhile.
     const kinds = { ...remap, controllers: [...remap.controllers, { id: 'ds5-edge', label: 'DualSense Edge' }] };
     const trial = left => ({ ...kinds, controller_active: 'ds5-edge', controller_trial: { id: 'ds5-edge', seconds_left: left } });

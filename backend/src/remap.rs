@@ -51,10 +51,18 @@ const REQUIRED_CAPABILITIES: [&str; 2] = ["Gamepad:Button:Keyboard", "Gamepad:Bu
 const CHECK_INTERVAL: Duration = Duration::from_secs(60);
 const RESUME_CHECK: Duration = Duration::from_secs(5);
 const SETTLE_WINDOW: Duration = Duration::from_secs(30);
+/// How long a new profile waits for a pressed button; a stop has 4 s for all of its work.
+const RELEASE_LIMIT: Duration = Duration::from_secs(2);
+/// While a change waits for the release: how often the button is looked at, and for how long.
+const HELD_CHECK: Duration = Duration::from_secs(1);
+const HELD_LOOK: Duration = Duration::from_millis(250);
 const BUSCTL_DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 const BUSCTL_LOAD_TIMEOUT: Duration = Duration::from_secs(8);
 
 const GAME_CHANGED: &str = "The running game changed. Check the buttons and try again.";
+
+const RELEASE: &str = "Release the Desktop, Page, M1 and M2 buttons to finish the change.";
+const RELEASE_FIRST: &str = "Release the Desktop, Page, M1 and M2 buttons, then try again.";
 
 const ABSENT_PATTERNS: [&str; 5] = [
     "not activatable",
@@ -72,8 +80,8 @@ trait RemapHw: Send + Sync {
     fn busctl_text(&self, args: &[&str], timeout: Duration) -> Result<String, Error>;
     fn busctl_json(&self, args: &[&str]) -> Result<Value, Error>;
     fn system_stopping(&self) -> bool;
-    /// Wait until the mapped buttons are released, for a limited time; false when one is still pressed.
-    fn wait_released(&self, root: &Root) -> bool;
+    /// Wait until the mapped buttons are released, at most `limit`; false when one is still pressed.
+    fn wait_released(&self, root: &Root, limit: Duration) -> bool;
     /// Whether the switch on the right controller surely stands on FPS.
     fn fps_mode(&self, op: &Op) -> bool;
     /// What types the macros; nothing is made before its first `set`.
@@ -98,8 +106,8 @@ impl RemapHw for RealHw {
         }
     }
 
-    fn wait_released(&self, root: &Root) -> bool {
-        crate::controller::wait_released(root, Console::Go2)
+    fn wait_released(&self, root: &Root, limit: Duration) -> bool {
+        crate::controller::wait_released(root, Console::Go2, limit)
     }
 
     fn fps_mode(&self, op: &Op) -> bool {
@@ -122,6 +130,10 @@ struct Inner {
     is_go2: bool,
     device_path: String,
     last_error: String,
+    /// A pressed button holds the saved change back; the watch applies it after the release.
+    waiting: bool,
+    /// The plugin stops: the original profile comes back even with a button pressed.
+    closing: bool,
     service_watch: ProcessWatch,
     /// The running game as the panel reported it, "" for none, and when.
     app: String,
@@ -146,6 +158,8 @@ impl Inner {
             is_go2: false,
             device_path: String::new(),
             last_error: String::new(),
+            waiting: false,
+            closing: false,
             service_watch: ProcessWatch::default(),
             app: String::new(),
             app_at: None,
@@ -362,15 +376,32 @@ impl Worker {
         Ok(yaml.to_owned())
     }
 
-    fn load_profile(&self, env: &Env, path: &str, profile: &str) -> Result<String, Error> {
+    /// The profile as InputPlumber has it then. `None`: not loaded, as a mapped button is pressed; with `force` it is
+    /// loaded all the same after the wait.
+    fn load_profile(
+        &self,
+        env: &Env,
+        path: &str,
+        profile: &str,
+        force: bool,
+    ) -> Result<Option<String>, Error> {
         if !valid_profile(profile) {
             return Err(remap_err(
                 "Refusing to load an invalid InputPlumber profile.",
             ));
         }
         // InputPlumber never releases the key of a button whose mapping changes while it is pressed
-        if !self.hw.wait_released(&env.root) {
-            env.diag.event("remap", "button_held").warning().log();
+        let limit = match self.lock().waiting && !force {
+            true => HELD_LOOK,
+            false => RELEASE_LIMIT,
+        };
+        if !self.hw.wait_released(&env.root, limit) {
+            let event = env.diag.event("remap", "button_held");
+            if !force {
+                event.with(Key::Outcome, "deferred").repeat().log();
+                return Ok(None);
+            }
+            event.warning().with(Key::Outcome, "forced").log();
         }
         self.hw.busctl_text(
             &[
@@ -384,7 +415,7 @@ impl Worker {
             ],
             BUSCTL_LOAD_TIMEOUT,
         )?;
-        self.get_profile(path)
+        self.get_profile(path).map(Some)
     }
 
     fn capture_service(&self, env: &Env) {
@@ -393,12 +424,13 @@ impl Worker {
         watch.capture(&env.root, |args| hw.busctl_json(args), None);
     }
 
+    /// False: a pressed button holds the profile back.
     fn apply_state(
         &self,
         env: &Env,
         state: &RemapState,
         adopt_external: bool,
-    ) -> Result<(RemapState, String), Error> {
+    ) -> Result<bool, Error> {
         let own = state.games.values().any(|own| own.active) || !state.macros().is_empty();
         self.lock().set_for = own.then(|| state.game.clone());
         let (path, _) = self.find_device()?;
@@ -417,17 +449,20 @@ impl Worker {
                 "The original InputPlumber profile is unavailable.",
             ));
         }
-        // before the profile: the first press already counts
+        // before the profile: the first press already counts. While the old one waits, its macro buttons type the new
+        // macro of that button or nothing
         self.set_player(env, &working)?;
         if profile_matches(&current, &working) {
             if working.previous_actions.is_some() {
                 working.previous_actions = None;
                 self.save_state(env, &working)?;
             }
-            return Ok((working, current));
+            return Ok(true);
         }
         let desired = build_profile(&current, &working)?;
-        let applied = self.load_profile(env, &path, &desired)?;
+        let Some(applied) = self.load_profile(env, &path, &desired, false)? else {
+            return Ok(false);
+        };
         if !profile_matches(&applied, &working) {
             return Err(remap_err(
                 "InputPlumber did not confirm the requested mappings.",
@@ -437,7 +472,7 @@ impl Worker {
             working.previous_actions = None;
             self.save_state(env, &working)?;
         }
-        Ok((working, applied))
+        Ok(true)
     }
 
     fn set_player(&self, env: &Env, state: &RemapState) -> Result<(), Error> {
@@ -463,17 +498,18 @@ impl Worker {
         drop(player);
     }
 
+    /// Nothing of ours is left in the profile after it. False: a pressed button holds that back.
     fn restore_if_owned_locked(&self, env: &Env, state: &RemapState) -> Result<bool, Error> {
         let Some(baseline) = state.baseline_profile.as_deref() else {
-            return Ok(false);
+            return Ok(true);
         };
         if !valid_profile(baseline) {
-            return Ok(false);
+            return Ok(true);
         }
         let (path, _) = self.find_device()?;
         let current = self.get_profile(&path)?;
         if profile_name(&current) != PROFILE_NAME {
-            return Ok(false);
+            return Ok(true);
         }
         let (header, blocks) = mapping_blocks(&current)?;
         let (base_header, base_blocks) = mapping_blocks(baseline)?;
@@ -504,9 +540,12 @@ impl Worker {
         let header = replace_name(&header, &base_header)?;
         let desired = join_profile(header, &output)?;
         if desired == current {
-            return Ok(false);
+            return Ok(true);
         }
-        let restored = self.load_profile(env, &path, &desired)?;
+        let force = self.lock().closing;
+        let Some(restored) = self.load_profile(env, &path, &desired, force)? else {
+            return Ok(false);
+        };
         if !restore_confirmed(&restored, &desired) {
             return Err(remap_err(
                 "InputPlumber did not restore the original profile.",
@@ -515,11 +554,48 @@ impl Worker {
         Ok(true)
     }
 
-    fn restore_current_if_owned(&self, env: &Env) -> Result<bool, Error> {
+    fn restore_current_if_owned(&self, env: &Env) -> Result<(), Error> {
         let _guard = self.op_lock.lock().unwrap_or_else(|e| e.into_inner());
         self.stop_player();
         let state = self.load_state(env)?;
-        self.restore_if_owned_locked(env, &state)
+        let done = self.restore_if_owned_locked(env, &state)?;
+        self.lock().waiting = !done;
+        Ok(())
+    }
+
+    /// Give the profile back and save `off`. False: a pressed button holds that back, and `off` is saved with what the
+    /// watch needs to finish it.
+    fn turn_off(&self, env: &Env, before: &RemapState, mut off: RemapState) -> Result<bool, Error> {
+        self.stop_player();
+        let done = match self.restore_if_owned_locked(env, before) {
+            Err(exc) if self.device_reachable() => return Err(exc),
+            restored => restored.unwrap_or(true),
+        };
+        if done {
+            off.baseline_profile = None;
+            off.previous_actions = None;
+        } else {
+            let (path, _) = self.find_device()?;
+            off.previous_actions = Some(previous_actions(&self.get_profile(&path)?, before)?);
+        }
+        if done || off != *before {
+            self.save_state(env, &off)?;
+        }
+        Ok(done)
+    }
+
+    /// After a change or a check without an error.
+    fn settled(&self, env: &Env, enabled: bool, done: bool) {
+        if enabled {
+            self.capture_service(env);
+        }
+        let mut inner = self.lock();
+        if !enabled {
+            inner.service_watch.clear();
+            inner.set_for = None;
+        }
+        inner.last_error.clear();
+        inner.waiting = !done;
     }
 
     /// The profile and the virtual pad, also when one of them fails; the first error is returned.
@@ -544,12 +620,16 @@ impl Worker {
 
     fn status(&self, env: &Env) -> Result<Value, Error> {
         let state = self.load_state(env)?;
-        let last_error = self.lock().last_error.clone();
+        let (last_error, waiting) = {
+            let inner = self.lock();
+            (inner.last_error.clone(), inner.waiting)
+        };
         let mut out = Map::new();
         out.insert("supported".into(), json!(false));
         out.insert("enabled".into(), json!(state.enabled));
         out.insert("active".into(), json!(false));
         out.insert("drift".into(), json!(false));
+        out.insert("waiting".into(), json!(waiting));
         let macros = state.macros();
         for (button, ..) in BUTTONS {
             out.insert(format!("{button}_action"), json!(state.action(button)));
@@ -571,7 +651,9 @@ impl Worker {
             Ok(current) => {
                 out.insert("supported".into(), json!(true));
                 out.insert("profile_name".into(), json!(profile_name(&current)));
-                if !state.enabled {
+                if waiting {
+                    out.insert("reason".into(), json!(RELEASE));
+                } else if !state.enabled {
                     out.insert(
                         "reason".into(),
                         json!("Enable remapping to choose new actions for the buttons."),
@@ -610,44 +692,25 @@ impl Worker {
             let mut desired = before.clone();
             change(&mut desired)?;
 
-            if desired.enabled {
+            let on = desired.enabled;
+            let result = if on {
                 let (path, _) = self.find_device()?;
                 let current = self.get_profile(&path)?;
-                if !before.enabled || profile_name(&current) != PROFILE_NAME {
+                if before.baseline_profile.is_none() || profile_name(&current) != PROFILE_NAME {
                     desired.baseline_profile = Some(current.clone());
                 }
                 desired.previous_actions = Some(previous_actions(&current, &before)?);
                 self.save_state(env, &desired)?;
-                match self.apply_state(env, &desired, false) {
-                    Ok(_) => {
-                        self.capture_service(env);
-                        self.lock().last_error.clear();
-                    }
-                    Err(exc) => {
-                        self.lock().last_error = shown(&exc);
-                        return Err(exc);
-                    }
-                }
+                self.apply_state(env, &desired, false)
             } else {
-                self.stop_player();
-                let res: Result<(), Error> = (|| {
-                    if before.enabled
-                        && let Err(exc) = self.restore_if_owned_locked(env, &before)
-                        && self.device_reachable()
-                    {
-                        return Err(exc);
-                    }
-                    desired.baseline_profile = None;
-                    desired.previous_actions = None;
-                    self.save_state(env, &desired)?;
+                self.turn_off(env, &before, desired)
+            };
+            match result {
+                Ok(done) => self.settled(env, on, done),
+                Err(exc) => {
                     let mut inner = self.lock();
-                    inner.service_watch.clear();
-                    inner.last_error.clear();
-                    inner.set_for = None;
-                    Ok(())
-                })();
-                if let Err(exc) = res {
-                    self.lock().last_error = shown(&exc);
+                    inner.last_error = shown(&exc);
+                    inner.waiting = false;
                     return Err(exc);
                 }
             }
@@ -679,30 +742,34 @@ impl Worker {
                 return false;
             }
         };
-        if !state.enabled {
+        let result = if state.enabled {
+            self.apply_state(env, &state, true)
+        } else if state.baseline_profile.is_some() {
+            self.turn_off(env, &state, state.clone())
+        } else {
             self.stop_player();
-            let mut inner = self.lock();
-            inner.service_watch.clear();
-            inner.set_for = None;
-            drop(inner);
-            env.diag
-                .transition("remap", "managed_profile", "unmanaged")
-                .with(Key::Outcome, "unmanaged")
-                .log();
-            return true;
-        }
-        match self.apply_state(env, &state, true) {
-            Ok(_) => {
-                self.capture_service(env);
-                self.lock().last_error.clear();
+            Ok(true)
+        };
+        match result {
+            Ok(done) => {
+                self.settled(env, state.enabled, done);
+                let outcome = match (done, state.enabled) {
+                    (false, _) => "waiting",
+                    (true, true) => "confirmed",
+                    (true, false) => "unmanaged",
+                };
                 env.diag
-                    .transition("remap", "managed_profile", "confirmed")
-                    .with(Key::Outcome, "confirmed")
+                    .transition("remap", "managed_profile", outcome)
+                    .with(Key::Outcome, outcome)
                     .log();
                 true
             }
             Err(exc) => {
-                self.lock().last_error = shown(&exc);
+                {
+                    let mut inner = self.lock();
+                    inner.last_error = shown(&exc);
+                    inner.waiting = false;
+                }
                 env.diag
                     .transition("remap", "managed_profile", "deferred")
                     .warning()
@@ -731,7 +798,9 @@ async fn watch(
     loop {
         // a trial that is over while nothing may be changed waits like the rest
         let left = worker.trial_left().filter(|left| !left.is_zero());
-        let wait = left.map_or(RESUME_CHECK, |left| left.min(RESUME_CHECK));
+        let held = worker.lock().waiting;
+        let wait = if held { HELD_CHECK } else { RESUME_CHECK };
+        let wait = left.map_or(wait, |left| left.min(wait));
         let woken = tokio::select! {
             waited = op.wait_stop(wait) => {
                 waited?;
@@ -764,7 +833,11 @@ async fn watch(
         let due = match retry_at {
             Some(at) => now >= at,
             None => {
-                now < settle_until || now.saturating_duration_since(last_check) >= CHECK_INTERVAL
+                let every = match now < settle_until {
+                    true => RESUME_CHECK,
+                    false => CHECK_INTERVAL,
+                };
+                now.saturating_duration_since(last_check) >= every
             }
         };
         let trial_over = worker.trial_left().is_some_and(|left| left.is_zero());
@@ -772,6 +845,12 @@ async fn watch(
         if !check && retry_at.is_none() {
             let inner = worker.lock();
             check = inner.player.as_ref().is_some_and(|player| !player.works());
+        }
+        if !check && worker.lock().waiting {
+            let hw = worker.hw.clone();
+            // not under `op_lock`: a change or a stop does not wait for it
+            let look = move |op: &Op| Ok(hw.wait_released(&op.env.root, HELD_LOOK));
+            check = matches!(op.blocking(look).await, Ok(true));
         }
         let per_game = worker.lock().set_for.is_some();
         if !check && per_game {
@@ -843,6 +922,9 @@ impl Remap {
         let w = self.worker();
         let mutate = move |op: &Op| w.mutate(&op.env, scope.as_ref(), change);
         let res = op.blocking(mutate).await;
+        if self.worker().lock().waiting {
+            self.wake.notify_one(); // the watch looks for the release from now on
+        }
         self.reply(op, res).await
     }
 
@@ -886,6 +968,7 @@ impl Module for Remap {
         let worker = self.worker();
         let wake = self.wake.clone();
         let woke_flag = self.woke_flag.clone();
+        worker.lock().closing = false;
         Box::pin(async move {
             worker.lock().service_watch.clear();
             worker.forget_target();
@@ -1000,6 +1083,10 @@ impl Module for Remap {
         })
     }
 
+    fn closing(&self) {
+        self.worker().lock().closing = true;
+    }
+
     fn unload(&self, op: Op) -> Fut<'_, ()> {
         let worker = self.worker();
         Box::pin(async move {
@@ -1040,6 +1127,7 @@ impl Module for Remap {
     }
 
     fn uninstall(&self, op: Op) -> Fut<'_, ()> {
+        self.closing();
         let worker = self.worker();
         Box::pin(async move {
             let monitor = self.monitor.borrow_mut().take();
@@ -1070,7 +1158,11 @@ impl Module for Remap {
             let reply = self.set_enabled(&op, Value::Bool(false)).await?;
             let w = self.worker();
             let target = op.blocking(move |op| w.withdraw_target(&op.env)).await;
-            crate::core::require_ok(&reply).and(target)
+            crate::core::require_ok(&reply)?;
+            if self.worker().lock().waiting {
+                return Err(remap_err(RELEASE_FIRST)); // nothing watches the button any more
+            }
+            target
         })
     }
 

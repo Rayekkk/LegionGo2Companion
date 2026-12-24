@@ -115,6 +115,7 @@ Differences that are intended:
 - Module choices that cannot be read (not only damaged ones) keep every module off until the next start.
 - The button remapping status has no `inputplumber_version`: no interface read it. The device report still names the version.
 - The button remapping status also has `m1_action` and `m2_action`, its file has `extras`, and two actions are new; its texts name no number of buttons.
+- The button remapping status also has `waiting`: a profile is not loaded while a mapped button is pressed, and its reason says so.
 - The button remapping status also has `app_id` and `per_game`; `remap_set_active_app` and `remap_set_per_game` are new.
 - The controller status also has `mouse`, its file `mouse_dpi` once a sensitivity was chosen, and its `resume` has `dpi`; `controller_set_mouse_dpi` is new.
 - "Unexpected error (TypeError)" and the like are "Unexpected error" now, also for a call with the wrong arguments.

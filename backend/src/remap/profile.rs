@@ -159,6 +159,7 @@ pub(crate) struct RemapState {
     pub games: BTreeMap<String, GameButtons>,
     /// The running game, "" for none. Not saved.
     pub game: String,
+    /// The profile to give back; also with `enabled` false while a pressed button holds that back.
     pub baseline_profile: Option<String>,
     /// What was active before a change that is not confirmed yet.
     pub previous_actions: Option<BTreeMap<&'static str, String>>,
@@ -840,7 +841,8 @@ pub(crate) fn previous_actions(
     state: &RemapState,
 ) -> Result<BTreeMap<&'static str, String>, Error> {
     let mut result = BTreeMap::new();
-    if !state.enabled || profile_name(current) != PROFILE_NAME {
+    // turned off but not given back yet, it is still ours
+    if state.baseline_profile.is_none() || profile_name(current) != PROFILE_NAME {
         return Ok(result);
     }
     let (_, blocks) = mapping_blocks(current)?;

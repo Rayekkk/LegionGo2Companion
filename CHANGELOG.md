@@ -22,7 +22,7 @@ All notable changes to Legion Go 2 Companion, newest first.
 
 ### 🐛 Fixed
 
-- **Button mapping:** a change waits until the mapped buttons are released, so no key stays pressed.
+- **Button mapping:** a change waits until Desktop, Page, M1 and M2 are released, so no key stays pressed; the page says so.
 - **Battery:** turning the module off while the disk is full no longer loses your protection choice.
 - **Gyro & touchpad:** a setting that a controller took but answered too late no longer counts as failed.
 - **Vibration:** Decky's log no longer warns that `vibe_reapply` was refused when SteamOS looks for updates after a wake.

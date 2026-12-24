@@ -583,6 +583,8 @@ TestCase {
         fake.clock=14;verify(model.panelMethods().indexOf("remap_get_status")<0);
         model.snapshots=Object.assign({},model.snapshots,{remap_get_status:{controller_trial:{id:"ds5-edge",seconds_left:9}}});
         verify(model.panelMethods().indexOf("remap_get_status")>=0,"each second while a controller type is on trial");
+        model.snapshots=Object.assign({},model.snapshots,{remap_get_status:{waiting:true}});
+        verify(model.panelMethods().indexOf("remap_get_status")>=0,"and while a change waits for the release");
         model.snapshots=Object.assign({},model.snapshots,{remap_get_status:{}});
         model.page="rgb";compare(model.panelMethods().join(","),"rgb_get_status");model.page="controller";
         model.diagnosticToken="test-token";model.page="battery";

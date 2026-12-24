@@ -2,6 +2,7 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 
 mod games;
+mod held;
 mod macros;
 mod random;
 mod target;
@@ -77,10 +78,12 @@ struct FakeState {
     stubborn: bool,
     /// It writes a name in its own way.
     requotes: bool,
-    /// A mapped button stays pressed longer than a change waits.
+    /// A mapped button stays pressed.
     held: bool,
     /// How many profiles had been loaded at each wait for the buttons.
     waits: Vec<usize>,
+    /// The longest of these waits since the last look here.
+    longest: Duration,
     pad: Pad,
     /// Each kind of pad that was asked for, and how many profiles had been loaded by then.
     sets: Vec<(String, usize)>,
@@ -120,6 +123,7 @@ impl Default for FakeState {
             requotes: false,
             held: false,
             waits: Vec::new(),
+            longest: Duration::ZERO,
             pad: Pad::Kind("deck-uhid".to_owned()),
             sets: Vec::new(),
             turns: None,
@@ -230,10 +234,11 @@ impl RemapHw for FakeHw {
         self.state.lock().unwrap().stopping
     }
 
-    fn wait_released(&self, _root: &Root) -> bool {
+    fn wait_released(&self, _root: &Root, limit: Duration) -> bool {
         let mut s = self.state.lock().unwrap();
         let loaded = s.load_calls;
         s.waits.push(loaded);
+        s.longest = s.longest.max(limit);
         !s.held
     }
 
@@ -331,7 +336,9 @@ impl Rig {
         self.module.start(self.op()).await.unwrap();
     }
 
+    /// The plugin stops.
     async fn unload(&self) {
+        self.module.closing();
         let (op, _) = op(&self.env, Name::Remap, Kind::Cleanup);
         self.module.unload(op).await.unwrap();
     }
@@ -347,6 +354,10 @@ impl Rig {
     async fn set(&self, button: &str, action: &str) -> Value {
         self.call("remap_set_action", vec![json!(button), json!(action)])
             .await
+    }
+
+    async fn status(&self) -> Value {
+        self.call("remap_get_status", vec![]).await
     }
 
     fn profile(&self) -> String {
@@ -722,21 +733,23 @@ fn a_running_system_is_not_shutting_down() {
 
 /// Only then may they be replaced when the buttons are given back.
 #[test]
-fn mappings_are_ours_only_in_our_profile_and_while_it_is_on() {
+fn mappings_are_ours_only_in_our_profile_until_it_is_given_back() {
     let on = RemapState {
         enabled: true,
         baseline_profile: Some(BASELINE_YAML.into()),
         ..RemapState::default()
     };
-    let off = RemapState {
+    let waits = RemapState {
         enabled: false,
         ..on.clone()
     };
+    let off = RemapState::default();
     let ours = build_profile(BASELINE_YAML, &on).unwrap();
     let defaults =
         BTreeMap::from(["desktop", "page", "m1", "m2"].map(|b| (b, "default".to_owned())));
     for (profile, state, wanted) in [
-        (ours.as_str(), &on, defaults),
+        (ours.as_str(), &on, defaults.clone()),
+        (&ours, &waits, defaults),
         (BASELINE_YAML, &on, BTreeMap::new()),
         (&ours, &off, BTreeMap::new()),
     ] {
@@ -1276,25 +1289,5 @@ fn a_bad_entry_in_extras_is_left_out_alone() {
         let extras = json!({"later": [1], "buttons": {"m2": "f3"}, "games": {}, "previous": {}});
         assert_eq!(rig.file()["extras"], extras);
         rig.unload().await;
-    });
-}
-
-#[test]
-fn every_profile_waits_for_the_buttons_first_but_not_for_good() {
-    run(async {
-        let rig = Rig::new();
-        rig.start().await;
-        rig.enable(true).await;
-        rig.set("m1", "f1").await;
-        rig.enable(false).await;
-        assert_eq!(rig.state().waits, [0, 1, 2]);
-        assert!(rig.env.diag.find("button_held").is_none());
-        rig.state().held = true;
-        assert_eq!(rig.enable(true).await["ok"], true);
-        assert!(rig.profile().contains("KeyF1"));
-        assert!(rig.env.diag.find("button_held").is_some());
-        rig.unload().await;
-        assert_eq!(rig.profile(), BASELINE_YAML);
-        assert_eq!(rig.state().waits, [0, 1, 2, 3, 4]);
     });
 }

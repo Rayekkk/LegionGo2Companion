@@ -43,8 +43,6 @@ const CHECK_INTERVAL: Duration = Duration::from_secs(60);
 const WATCH_TICK: Duration = Duration::from_secs(5);
 const RECOVERY_RETRY: Duration = Duration::from_secs(5);
 const BATTERY_SAMPLE_TIMEOUT: Duration = Duration::from_millis(250);
-/// How long a changed button mapping waits for a pressed button; a stop has 4 s for all of its work.
-const RELEASE_LIMIT: Duration = Duration::from_secs(2);
 const BATTERY_CACHE: Duration = Duration::from_secs(15);
 const STATUS_CACHE: Duration = Duration::from_secs(5);
 const SLEEP_CHECK: Duration = Duration::from_secs(120);
@@ -428,10 +426,10 @@ pub fn fresh_batteries(env: &Env, console: Console) -> Value {
     read_batteries(&RealHw, env, console)
 }
 
-/// Wait until Desktop, Page, M1 and M2 are released, at most [`RELEASE_LIMIT`]; false when one is still pressed. Pads
-/// that report nothing hold nothing back. Blocking; it only listens.
-pub fn wait_released(root: &Root, console: Console) -> bool {
-    released_within(&RealHw, root, console, RELEASE_LIMIT)
+/// Wait until Desktop, Page, M1 and M2 are released, at most `limit`; false when one is still pressed. Pads that
+/// report nothing hold nothing back. Blocking; it only listens.
+pub fn wait_released(root: &Root, console: Console, limit: Duration) -> bool {
+    released_within(&RealHw, root, console, limit)
 }
 
 /// Whether the switch on the right controller surely stands on FPS. Blocking.

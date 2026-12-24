@@ -27,7 +27,8 @@ QtObject {
     property real overviewDetailsAt:-1000
     property real networkDetailsAt:-1000
     property real controllerDetailsAt:-1000
-    readonly property bool controllerTrial:!!state("remap_get_status").controller_trial // 15 s to keep a controller type
+    // 15 s to keep a controller type, or a change that waits for a button's release
+    readonly property bool remapSoon:!!state("remap_get_status").controller_trial || !!state("remap_get_status").waiting
     property bool reportSaving:false // save_device_report runs beside the rest of the app, not as a blocking change
     property string reportText:""
     property real panelLeaseAt:-1000 // backend lease TTL is 90 s; renew every 30 s, not every poll
@@ -83,7 +84,7 @@ QtObject {
                 controllerDetailsAt=now();
                 methods=methods.concat(["vibe_is_ready","vibe_get_settings","vibe_get_capabilities",
                     "vibe_get_driver_status","remap_get_status","battery_get_controller_levels"]);
-            } else if(controllerTrial)methods.push("remap_get_status");
+            } else if(remapSoon)methods.push("remap_get_status");
             return methods;
         }
         if(page === "overview") {
