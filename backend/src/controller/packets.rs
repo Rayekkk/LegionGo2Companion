@@ -11,6 +11,8 @@ use serde_json::{Value, json};
 pub(crate) const SOURCES: [&str; 4] = ["system", "combined", "left", "right"];
 pub(crate) const SIDES: [&str; 2] = ["left", "right"];
 pub(crate) const SLEEP_MINUTES: [i64; 7] = [0, 5, 10, 15, 30, 45, 60];
+/// What hid-lenovo-go takes for `fps_mode_dpi`.
+pub(crate) const MOUSE_DPI: [i64; 4] = [500, 800, 1200, 1800];
 pub(crate) const IMU_KEYS: [&str; 6] = [
     "Accelerometer:Center",
     "Accelerometer:Left",
@@ -28,8 +30,8 @@ pub(crate) fn imu_err(msg: impl Into<String>) -> Error {
     Error::new("ImuError", msg).into_refusal()
 }
 
-pub(crate) fn sleep_pending_err(msg: impl Into<String>) -> Error {
-    Error::new("SleepPending", msg).into_refusal()
+pub(crate) fn choice_pending_err(msg: impl Into<String>) -> Error {
+    Error::new("ChoicePending", msg).into_refusal()
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

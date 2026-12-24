@@ -25,7 +25,8 @@ use super::packets::{
 };
 use super::pads::{Pads, apply_sleep};
 use super::{
-    Controller, ControllerState, battery_result, fresh_batteries, read_batteries, released_within,
+    Choice, Controller, ControllerState, battery_result, fresh_batteries, read_batteries,
+    released_within,
 };
 use crate::core::device::{Console, Device};
 use crate::core::root::Root;
@@ -299,7 +300,7 @@ mod a_pad_that_does_not_answer {
             assert_eq!(error.message(), text);
             assert_eq!(rig.saved()["gyro_source"], "system");
             let worker = rig.module.worker();
-            assert_eq!(worker.sleep_minutes(&rig.env), None);
+            assert_eq!(worker.chosen(&rig.env, Choice::Sleep), None);
             rig.state().hw.pads[0].asleep = false;
             rig.withdraw().await.unwrap();
             assert_eq!(rig.hw(), before);
@@ -1261,7 +1262,7 @@ mod the_watch {
             let worker = rig.module.worker();
             let none = worker.save_key(&rig.env, "sleep_minutes", Value::Null);
             none.unwrap();
-            assert!(worker.apply_sleep(&rig.op()));
+            assert!(worker.apply_choice(&rig.op(), Choice::Sleep));
             let sleep = json!({"available": true, "minutes": null, "error": ""});
             assert_eq!(rig.status().await["sleep"], sleep);
             rig.unload().await;
@@ -1563,17 +1564,26 @@ fn the_module_turned_off_and_on_again_has_its_choices_back() {
         rig.choose("combined").await.unwrap();
         let sleep = vec![json!(30)];
         rig.call("controller_set_sleep_time", sleep).await.unwrap();
+        let dpi = vec![json!(1800)];
+        rig.call("controller_set_mouse_dpi", dpi).await.unwrap();
         let saved = rig.module.resume(rig.op()).await.unwrap();
-        assert_eq!(json!(saved), json!({"source": "combined", "sleep": 30}));
+        assert_eq!(
+            json!(saved),
+            json!({"source": "combined", "sleep": 30, "dpi": 1800})
+        );
         rig.withdraw().await.unwrap();
         assert_eq!(rig.state().bypass(), [false, false]);
+        assert_eq!(rig.status().await["mouse"]["dpi"], Value::Null);
+        assert_eq!(rig.hw().dpi, "1800", "the controllers keep it");
+        rig.state().hw.dpi = "500".into();
         rig.module.restore(rig.op(), saved).await.unwrap();
         assert_eq!(rig.state().bypass(), [true, true]);
+        assert_eq!(rig.hw().dpi, "1800");
         assert_eq!(rig.hw().pads.map(|pad| pad.sleep), [30, 30]);
 
         // what a damaged file could hold is not sent to the pads
         rig.writes();
-        let odd = json!({"source": "system", "sleep": 7});
+        let odd = json!({"source": "system", "sleep": 7, "dpi": 700});
         let odd = odd.as_object().unwrap().clone();
         rig.module.restore(rig.op(), odd).await.unwrap();
         assert!(rig.writes().is_empty());
@@ -1683,6 +1693,128 @@ fn a_sleep_time_is_a_plain_number_of_three_digits_at_most() {
         let written = ["left sleep=45", "right sleep=45"];
         assert_eq!(rig.writes(), written, "{reply}");
     }
+}
+
+#[test]
+fn nothing_is_written_to_the_mouse_until_a_sensitivity_is_chosen_and_then_only_where_it_differs() {
+    run(async {
+        let rig = Rig::new();
+        rig.start().await;
+        rig.module.controller_event();
+        rig.seconds(400).await;
+        let mouse = json!({"available": true, "dpi": null, "switch": "gamepad", "error": ""});
+        assert_eq!(rig.status().await["mouse"], mouse);
+        assert!(rig.writes().is_empty());
+        let set = |dpi: i64| rig.call("controller_set_mouse_dpi", vec![json!(dpi)]);
+        let status = set(1200).await.unwrap();
+        assert_eq!(status["mouse"]["dpi"], 1200);
+        assert_eq!(rig.writes(), ["dpi=1200"]);
+        set(1200).await.unwrap();
+        rig.seconds(400).await;
+        assert!(rig.writes().is_empty());
+        // the receiver comes back with its own value, also after a restart of the plugin
+        rig.state().hw.dpi = "800".into();
+        rig.module.controller_event();
+        rig.seconds(1).await;
+        assert_eq!(rig.writes(), ["dpi=1200"]);
+        rig.state().hw.dpi = "500".into();
+        let rig = rig.restart().await;
+        rig.seconds(6).await;
+        assert_eq!(rig.hw().dpi, "1200");
+        rig.unload().await;
+    });
+}
+
+#[test]
+fn a_mouse_sensitivity_that_is_not_confirmed_is_saved_said_and_tried_again() {
+    run(async {
+        let rig = Rig::new();
+        rig.start().await;
+        for (answer, text) in [
+            (
+                "800",
+                "The controllers have not confirmed the mouse sensitivity yet. Companion tries again when they respond.",
+            ),
+            (
+                "0800x",
+                "The controller returned an invalid mouse sensitivity.",
+            ),
+        ] {
+            rig.state().dpi_deaf = true;
+            rig.state().hw.dpi = answer.into();
+            let refused = rig.call("controller_set_mouse_dpi", vec![json!(1800)]);
+            assert_eq!(refused.await.unwrap_err(), text);
+            let mouse = rig.status().await["mouse"].clone();
+            assert_eq!(
+                (&mouse["dpi"], &mouse["error"]),
+                (&json!(1800), &json!(text))
+            );
+            rig.state().dpi_deaf = false;
+            rig.state().hw.dpi = "800".into();
+            rig.seconds(11).await;
+            assert_eq!(rig.hw().dpi, "1800");
+            assert_eq!(rig.status().await["mouse"]["error"], "");
+        }
+        rig.unload().await;
+    });
+}
+
+/// Whether the attributes exist while the switch is at FPS is not known: without them nothing fails or is lost.
+#[test]
+fn a_driver_without_the_mouse_mode_is_no_error_and_keeps_the_choice() {
+    run(async {
+        let rig = Rig::new();
+        rig.start().await;
+        let set = |dpi: i64| rig.call("controller_set_mouse_dpi", vec![json!(dpi)]);
+        set(1200).await.unwrap();
+        rig.writes();
+        rig.state().switch = None;
+        rig.module.controller_event();
+        rig.seconds(300).await;
+        let status = rig.status().await;
+        let mouse = json!({"available": false, "dpi": 1200, "switch": null, "error": ""});
+        assert_eq!(status["mouse"], mouse);
+        assert_eq!(
+            (&status["error"], &status["available"]),
+            (&json!(""), &json!(true))
+        );
+        let refused = set(500).await.unwrap_err();
+        assert_eq!(
+            refused,
+            "The controllers do not offer a mouse sensitivity now."
+        );
+        assert!(rig.writes().is_empty());
+        // turned off and on meanwhile
+        let saved = rig.module.resume(rig.op()).await.unwrap();
+        rig.withdraw().await.unwrap();
+        rig.module.restore(rig.op(), saved).await.unwrap();
+        assert!(rig.writes().is_empty());
+        rig.state().switch = Some("gamepad");
+        rig.state().hw.dpi = "800".into();
+        rig.module.controller_event();
+        rig.seconds(1).await;
+        assert_eq!(rig.writes(), ["dpi=1200"]);
+        rig.unload().await;
+    });
+}
+
+#[test]
+fn the_position_of_the_switch_is_read_again_after_an_event_of_the_controllers() {
+    run(async {
+        let rig = Rig::new();
+        rig.start().await;
+        let position = || async {
+            let status = rig.call("controller_get_status", vec![]).await.unwrap();
+            status["mouse"]["switch"].clone()
+        };
+        assert_eq!(position().await, "gamepad");
+        for (read, shown) in [("fps", "fps"), ("unknown", "unknown"), ("?", "unknown")] {
+            rig.state().switch = Some(read);
+            rig.module.controller_event();
+            assert_eq!(position().await, shown);
+        }
+        rig.unload().await;
+    });
 }
 
 #[test]
@@ -1822,6 +1954,10 @@ fn bad_arguments_are_refused() {
         for bad in [json!(7), json!("5"), json!(true), json!(5.0), Value::Null] {
             let refused = rig.call("controller_set_sleep_time", vec![bad]).await;
             assert_eq!(refused.unwrap_err(), "Unsupported controller sleep time.");
+        }
+        for bad in [json!(700), json!("800"), json!(800.0), Value::Null] {
+            let refused = rig.call("controller_set_mouse_dpi", vec![bad]).await;
+            assert_eq!(refused.unwrap_err(), "Unsupported mouse sensitivity.");
         }
         assert!(rig.writes().is_empty());
         rig.unload().await;

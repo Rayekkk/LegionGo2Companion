@@ -230,6 +230,7 @@ pub fn table(core: &Rc<Core>) -> Table {
         .rpc(&rpc, "controller_set_gyro_source", &["source"], &[])
         .rpc(&rpc, "controller_release_control", &[], &[])
         .rpc(&rpc, "controller_set_sleep_time", &["minutes"], &[])
+        .rpc(&rpc, "controller_set_mouse_dpi", &["dpi"], &[])
         .rpc(&rpc, "controller_start_diagnostics", &[], &[])
         .rpc(&rpc, "controller_get_diagnostics", &["token"], &[])
         .rpc(&rpc, "controller_stop_diagnostics", &["token"], &[])
@@ -288,7 +289,7 @@ mod tests {
             let root = Scratch::go2();
             let core = core(&root, crate::modules);
             let table = table(&core);
-            assert_eq!(table.names().count(), 80);
+            assert_eq!(table.names().count(), 81);
             core.start().await;
             let answer = table.answer(Source::Decky, "save_device_report", vec![]);
             assert_eq!(answer.unwrap().await.unwrap()["ok"], json!(true));

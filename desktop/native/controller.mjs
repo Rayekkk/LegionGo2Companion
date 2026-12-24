@@ -51,5 +51,30 @@ export const sleepOptions = status => [
 /** A real choice that differs from the saved one; picking "Controller default" again writes nothing. */
 export const sleepChange = (status, value) => typeof value === "number" && SLEEP_MINUTES.includes(value) && value !== sleepValue(status);
 export const sleepNote = status => status?.sleep?.error ? `${SLEEP_NOTE} ${status.sleep.error}` : SLEEP_NOTE;
+
+export const MOUSE_TITLE = "Mouse mode";
+export const MOUSE_LABEL = "Mouse sensitivity";
+const MOUSE_NOTE = "Pointer speed while the right controller is used as a mouse.";
+const MOUSE_DPI = [500, 800, 1200, 1800];
+export const mouseText = dpi => `${dpi} DPI`;
+/** Only where the driver tells the sensitivity or the switch; a saved choice stays visible also while it tells neither. */
+export const mouseShown = status => status?.mouse?.available === true || !!status?.mouse?.switch || typeof status?.mouse?.dpi === "number";
+export const mouseLocked = status => status?.mouse?.available !== true;
+/** The saved choice, as for the sleep time: "default" until the user picks one. */
+export const mouseValue = status => typeof status?.mouse?.dpi === "number" ? status.mouse.dpi : "default";
+export const mouseOptions = status => [
+  ...(mouseValue(status) === "default" ? [{ id: "default", label: SLEEP_DEFAULT }] : []),
+  ...MOUSE_DPI.map(id => ({ id, label: mouseText(id) })),
+];
+export const mouseChange = (status, value) => typeof value === "number" && MOUSE_DPI.includes(value) && value !== mouseValue(status);
+export const mouseNote = status => mouseLocked(status) ? `${MOUSE_NOTE} Not available right now.`
+  : status.mouse.error ? `${MOUSE_NOTE} ${status.mouse.error}` : MOUSE_NOTE;
+/** The switch on the right controller, which software cannot move. */
+export const SWITCH_LABEL = "FPS switch";
+export const switchShown = status => !!status?.mouse?.switch;
+export const switchText = status => ({ gamepad: "Off · gamepad", fps: "On · mouse" })[status?.mouse?.switch] || "Unknown";
+export const switchNote = status => status?.mouse?.switch === "fps"
+  ? "Button mapping and the gyro source do not work while it is on." : "";
+
 const reporting = value => value === true ? "On" : value === false ? "Off" : "Unknown";
 export const reportingText = status => `left ${reporting(status?.imu?.actual?.left)} · right ${reporting(status?.imu?.actual?.right)}`;

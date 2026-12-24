@@ -50,7 +50,7 @@ The same controls in the Desktop Mode app:
 | **[Vibration](docs/GUIDE.md#vibration)** | Set handle vibration and touchpad feedback, also per game |
 | **[Lighting](docs/GUIDE.md#lighting)** | Set the stick-light effect, colour, brightness and speed, and switch the power-button light |
 | **[Button mapping](docs/GUIDE.md#button-mapping)** | Give the Desktop, Page, M1 and M2 buttons your own actions |
-| **[Gyro & touchpad](docs/GUIDE.md#gyro--touchpad)** | Choose which controller's gyro Steam uses, test the gyro and touchpad, and set when detached controllers turn off |
+| **[Gyro & touchpad](docs/GUIDE.md#gyro--touchpad)** | Choose which controller's gyro Steam uses, test the gyro and touchpad, and set when detached controllers turn off and the mouse sensitivity |
 | **[Battery](docs/GUIDE.md#battery)** | Stop charging at about 80%, and see the console and both controller batteries |
 | **[Display](docs/GUIDE.md#display)** | Fix the HDR brightness that games read |
 | **[Wi-Fi](docs/GUIDE.md#wi-fi)** | Prefer or require the faster 5 and 6 GHz bands |
@@ -87,6 +87,7 @@ Not checked yet: updating the controllers to a newer firmware (I only reinstalle
 | Button mapping | ✅ | ➖ | ➖ |
 | Gyro & touchpad | ✅ | ✅ ³ | ➖ |
 | Controller sleep | ✅ | ✅ ³ | ➖ |
+| Mouse sensitivity | ✅ | ✅ ³ | ➖ |
 | Battery protection | ✅ | ✅ ¹ | ✅ ¹ |
 | Display | ✅ | ➖ | ➖ |
 | Wi-Fi band policy | ✅ | ✅ ¹ | ✅ ¹ |

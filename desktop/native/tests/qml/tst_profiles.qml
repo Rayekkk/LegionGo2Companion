@@ -353,7 +353,7 @@ TestCase {
         const hidden=["Fan Control","Vibration","Button mapping","Gyro & touchpad","Display"],kept=["TDP","Lighting","Battery","Wi-Fi"];
         fake.data=Object.assign({},fake.data,{get_version:all,rgb_get_status:{settings:{control_enabled:true},rgb:{supported:true},power_led:{supported:true,current:true}}});
         panel.page="controller";
-        compare(panel.cards.map(card=>card.owner).join(","),"vibration,remap,controller,controller,firmware");
+        compare(panel.cards.map(card=>card.owner).join(","),"vibration,remap,controller,controller,controller,firmware");
         for(const name of hidden.concat(kept))verify(field("modules",name).visible(),name);
         compare(field("modules","Lighting").note(),"Stick lights and power button light. Off: the previous lighting returns.");
         verify(field("rgb","Power button light").visible());
@@ -427,6 +427,32 @@ TestCase {
         verify(!entry.choices().some(item=>item.id==="default"),"After a choice the default is gone");
         entry.set(10);
         compare(fake.calls.length,1,"The saved time is not written again");
+    }
+    // As in Decky: hidden where the driver tells nothing of the mouse mode, locked while it only keeps the choice.
+    function test_mouseSensitivityWaitsForTheUsersChoice() {
+        const modules={blocked:false,modules:{controller:{enabled:true,ready:true}}};
+        const show=mouse=>{ fake.data=Object.assign({},fake.data,{get_version:modules,controller_get_status:{available:true,mouse:mouse}}); };
+        show({available:false,dpi:null,switch:null,error:""});
+        panel.page="controller";
+        const card=panel.cards.find(card=>card.title==="Mouse mode");verify(card!==undefined);
+        verify(!card.visible());
+        show({available:true,dpi:null,switch:"gamepad",error:""});
+        verify(card.visible());
+        const entry=field("controller","Mouse sensitivity"),position=field("controller","FPS switch");
+        compare(position.get(),"Off · gamepad");compare(position.note(),"");
+        compare(entry.get(),"default");
+        compare(entry.choices().map(item=>item.label).join(","),"Controller default,500 DPI,800 DPI,1200 DPI,1800 DPI");
+        entry.set("default");
+        compare(fake.calls.length,0,"Picking the default again writes nothing");
+        entry.set(1200);
+        compare(fake.calls.length,1);compare(fake.calls[0].method,"controller_set_mouse_dpi");compare(fake.calls[0].args.join(","),"1200");
+        show({available:true,dpi:1200,switch:"fps",error:""});
+        compare(entry.get(),1200);compare(position.get(),"On · mouse");
+        compare(position.note(),"Button mapping and the gyro source do not work while it is on.");
+        show({available:false,dpi:1200,switch:null,error:""});
+        verify(card.visible());verify(!position.visible());
+        verify(!panel.fieldEnabled("controller",entry));
+        compare(entry.note(),"Pointer speed while the right controller is used as a mouse. Not available right now.");
     }
     function test_discardConfirmedAfterTheGameChangedDoesNotTouchTheNewGame() {
         fake.data=Object.assign({},fake.data,{get_game_profile:gameProfile()});
@@ -549,7 +575,7 @@ TestCase {
             vibe_is_ready:{ready:true},vibe_get_settings:{settings:{},app_id:"0",profile_id:"0"},
             rgb_get_status:{settings:{control_enabled:true},rgb:{supported:true}},remap_get_status:{supported:true}});
         panel.page="controller";
-        compare(panel.cards.map(card=>card.owner).join(","),"vibration,remap,controller,controller,firmware","Firmware stays last");
+        compare(panel.cards.map(card=>card.owner).join(","),"vibration,remap,controller,controller,controller,firmware","Firmware stays last");
         const firmware=panel.cards.find(c=>c.owner==="firmware");
         verify(firmware!==undefined);
         panel.page="rgb";compare(panel.cards.map(card=>card.owner).join(","),"rgb,rgb");panel.page="controller";

@@ -474,6 +474,10 @@ RowLayout {
             ]},{title:Gyro.SLEEP_TITLE,column:1,visible:()=>Gyro.sleepShown(gyro()),fields:[
                 choices(Gyro.SLEEP_LABEL,()=>Gyro.sleepValue(gyro()),v=>{ if(Gyro.sleepChange(gyro(),v))change("controller_set_sleep_time",[v]); },()=>Gyro.sleepOptions(gyro()),
                     {note:()=>Gyro.sleepNote(gyro())})
+            ]},{title:Gyro.MOUSE_TITLE,column:1,visible:()=>Gyro.mouseShown(gyro()),fields:[
+                text(Gyro.SWITCH_LABEL,()=>Gyro.switchText(gyro()),{visible:()=>Gyro.switchShown(gyro()),note:()=>Gyro.switchNote(gyro())}),
+                choices(Gyro.MOUSE_LABEL,()=>Gyro.mouseValue(gyro()),v=>{ if(Gyro.mouseChange(gyro(),v))change("controller_set_mouse_dpi",[v]); },()=>Gyro.mouseOptions(gyro()),
+                    {note:()=>Gyro.mouseNote(gyro()),available:()=>!Gyro.mouseLocked(gyro())})
             ]},{title:"Controller firmware",owner:"firmware",column:0,fields:[
                 notice("",firmwareMessage),
                 text("Status",()=>firmwarePhase()),

@@ -19,7 +19,7 @@ same controls are also available as a native [Desktop app](#desktop-app).
 | [Vibration](#vibration) | Set handle vibration and touchpad feedback, also per game |
 | [Lighting](#lighting) | Set the stick-light effect, colour, brightness and speed, and switch the power-button light |
 | [Button mapping](#button-mapping) | Give the Desktop, Page, M1 and M2 buttons your own actions |
-| [Gyro & touchpad](#gyro--touchpad) | Choose which controller's gyro Steam uses, test the gyro and touchpad, and set when the detached controllers turn off |
+| [Gyro & touchpad](#gyro--touchpad) | Choose which controller's gyro Steam uses, test the gyro and touchpad, and set when the detached controllers turn off and the mouse sensitivity |
 | [Controller firmware](#controller-firmware) | Update the controllers and their receiver with Lenovo's firmware (experimental) |
 | [Battery](#battery) | Limit charging to about 80% and see the console and both controller batteries |
 | [Display](#display) | Fix the HDR brightness games read |
@@ -318,6 +318,17 @@ before they turn themselves off: **Never**, 5, 10, 15, 30, 45 or 60 minutes, the
 again only on a controller that reports another one, so a controller that was asleep when you
 chose gets it after it wakes. The section appears only when both controllers have the timer.
 Turning the module off leaves the controllers at their current time.
+
+**Mouse mode** belongs to the FPS switch on the right controller, which turns that controller into a mouse:
+
+- **FPS switch** shows where the switch stands. Only your hand can move it; no app can.
+- **Mouse sensitivity** sets the pointer speed: 500, 800, 1200 or 1800 DPI. Until you pick one,
+  Companion changes nothing and shows **Controller default**. It then checks your choice every
+  two minutes and after a wake or a reconnect. Turning the module off leaves the current value.
+
+While the switch is on, [Button mapping](#button-mapping) and the gyro source do not work, and the
+controller's mouse buttons and wheel cannot be remapped. The section appears only when the
+controller driver of your SteamOS has these settings.
 
 <details>
 <summary><b>Gyro and test details</b></summary>
@@ -641,6 +652,7 @@ left out on purpose.
 | Button mapping | ✅ | ➖ | ➖ |
 | Gyro & touchpad | ✅ | ✅ ² | ➖ |
 | Controller sleep | ✅ | ✅ ² | ➖ |
+| Mouse sensitivity | ✅ | ✅ ² | ➖ |
 | Battery protection | ✅ | ✅ ¹ | ✅ ¹ |
 | Display | ✅ | ➖ | ➖ |
 | Wi-Fi and band policy | ✅ | ✅ ¹ | ✅ ¹ |
@@ -745,6 +757,7 @@ settings and verifies the interface it uses.
 | Package power | RAPL energy counters |
 | Haptics / joystick RGB | `hid-lenovo-go` sysfs controls |
 | Button mappings | InputPlumber's D-Bus profile API |
+| Controller sleep / mouse sensitivity | `hid-lenovo-go` sysfs controls |
 | Controller gyro | Lenovo IMU bypass controls and InputPlumber D-Bus event filters |
 | Passive diagnostics | Read-only copies of native and virtual controller HID reports during an explicit test |
 | Battery protection | The kernel battery `charge_types` attribute |

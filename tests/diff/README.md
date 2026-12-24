@@ -115,6 +115,7 @@ Differences that are intended:
 - Module choices that cannot be read (not only damaged ones) keep every module off until the next start.
 - The button remapping status has no `inputplumber_version`: no interface read it. The device report still names the version.
 - The button remapping status also has `m1_action` and `m2_action`, its file has `extras`, and two actions are new; its texts name no number of buttons.
+- The controller status also has `mouse`, its file `mouse_dpi` once a sensitivity was chosen, and its `resume` has `dpi`; `controller_set_mouse_dpi` is new.
 - "Unexpected error (TypeError)" and the like are "Unexpected error" now, also for a call with the wrong arguments.
 - An error's text names no Python class any more: the event log's `type` of a fan error is `Fault` or `FanTimeout`
   (2.5.0: `RuntimeError`, `TimeoutError`), and a plain error of the plugin has none. The device report shows only the text

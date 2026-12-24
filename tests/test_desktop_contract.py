@@ -19,7 +19,7 @@ class DesktopContractTest(unittest.TestCase):
         with open(os.path.join(ROOT, "desktop", "native", "rpc-methods.json"), encoding="utf-8") as f:
             listed = set(json.load(f))
         backend = set(rust_methods(os.path.join(ROOT, "backend", "src")))
-        self.assertEqual(len(backend), 80)
+        self.assertEqual(len(backend), 81)
         self.assertTrue(listed)
         self.assertEqual(listed - backend, set())
 

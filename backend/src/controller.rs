@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 
-//! The gyro source, the sleep time of the controllers and their diagnostics.
+//! The gyro source, the sleep time and the mouse mode of the controllers, and their diagnostics.
 
 mod hw;
 mod packets;
@@ -31,9 +31,9 @@ use crate::diag::{Key, shown};
 use crate::inputplumber::{INTERFACE, ProcessWatch, SERVICE, is_composite_device_path};
 use hw::{ControllerHw, HidRecord, PacketReader, RealHw};
 use packets::{
-    IMU_KEYS, ImuPair, SIDES, SLEEP_MINUTES, SOURCES, ctl_err, desired_filters, filter_map,
-    imu_values, mapped_button_pressed, parse_physical_report, parse_virtual_report, selects,
-    sleep_pending_err,
+    IMU_KEYS, ImuPair, MOUSE_DPI, SIDES, SLEEP_MINUTES, SOURCES, choice_pending_err, ctl_err,
+    desired_filters, filter_map, imu_values, mapped_button_pressed, parse_physical_report,
+    parse_virtual_report, selects,
 };
 use pads::Pads;
 
@@ -51,6 +51,64 @@ const SLEEP_CHECK: Duration = Duration::from_secs(120);
 const BUSCTL_TIMEOUT: Duration = Duration::from_secs(5);
 /// The class of a release that is saved but not finished; the module keeps trying.
 const RESTORE_PENDING: &str = "RestorePending";
+
+/// A number the controllers keep themselves: nothing is written until the user picks one, and then only where they
+/// report another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Choice {
+    Sleep,
+    Mouse,
+}
+
+impl Choice {
+    const ALL: [Self; 2] = [Self::Sleep, Self::Mouse];
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Sleep => "sleep_minutes",
+            Self::Mouse => "mouse_dpi",
+        }
+    }
+
+    fn values(self) -> &'static [i64] {
+        match self {
+            Self::Sleep => &SLEEP_MINUTES,
+            Self::Mouse => &MOUSE_DPI,
+        }
+    }
+
+    fn action(self) -> &'static str {
+        match self {
+            Self::Sleep => "sleep_time",
+            Self::Mouse => "mouse_dpi",
+        }
+    }
+
+    fn missing(self) -> &'static str {
+        match self {
+            Self::Sleep => "These controllers do not offer a sleep timer.",
+            Self::Mouse => "The controllers do not offer a mouse sensitivity now.",
+        }
+    }
+
+    fn waiting(self) -> &'static str {
+        match self {
+            Self::Sleep => {
+                "The controllers have not confirmed the sleep time yet. Companion tries again when they respond."
+            }
+            Self::Mouse => {
+                "The controllers have not confirmed the mouse sensitivity yet. Companion tries again when they respond."
+            }
+        }
+    }
+
+    fn unsupported(self) -> &'static str {
+        match self {
+            Self::Sleep => "Unsupported controller sleep time.",
+            Self::Mouse => "Unsupported mouse sensitivity.",
+        }
+    }
+}
 
 fn inputplumber_name(console: Console) -> Option<&'static str> {
     match console {
@@ -278,7 +336,8 @@ struct Inner {
     service_watch: ProcessWatch,
     status_cache: Option<(Instant, Value)>,
     battery_cache: Option<(Duration, Value)>,
-    sleep_error: String,
+    /// Why each [`Choice`] is not confirmed.
+    choice_errors: [String; 2],
     sleep_retry: Duration,
     sleep_due: Instant,
     gyro_retry: Duration,
@@ -306,7 +365,7 @@ impl Inner {
             service_watch: ProcessWatch::default(),
             status_cache: None,
             battery_cache: None,
-            sleep_error: String::new(),
+            choice_errors: Default::default(),
             sleep_retry: RECOVERY_RETRY,
             sleep_due: now,
             gyro_retry: RECOVERY_RETRY,
@@ -452,11 +511,10 @@ impl Worker {
         Ok(())
     }
 
-    fn sleep_minutes(&self, env: &Env) -> Option<i64> {
+    fn chosen(&self, env: &Env, choice: Choice) -> Option<i64> {
         let store = self.open_store(env).ok()?;
-        let val = store.get("sleep_minutes").ok()??;
-        let n = val.as_i64()?;
-        SLEEP_MINUTES.contains(&n).then_some(n)
+        let n = store.get(choice.key()).ok()??.as_i64()?;
+        choice.values().contains(&n).then_some(n)
     }
 
     fn filters(&self, path: &str) -> Result<BTreeMap<String, Vec<String>>, Error> {
@@ -1021,96 +1079,110 @@ impl Worker {
         }
     }
 
-    fn sleep_status(&self, op: &Op) -> Value {
+    fn supported(&self, op: &Op, console: Console, choice: Choice) -> bool {
+        match choice {
+            Choice::Sleep => pads::sleep_supported(&*self.hw, op, console),
+            Choice::Mouse => pads::mouse_supported(&*self.hw, op, console),
+        }
+    }
+
+    /// The saved choice, whether the controllers offer it, and why it is not confirmed.
+    fn choice_status(&self, op: &Op, choice: Choice, name: &str) -> Value {
         let console = self.lock().console;
-        let available = console.is_some_and(|c| pads::sleep_supported(&*self.hw, op, c));
-        let minutes = self.sleep_minutes(&op.env);
-        let error = self.lock().sleep_error.clone();
         json!({
-            "available": available,
-            "minutes": minutes,
-            "error": error,
+            "available": console.is_some_and(|c| self.supported(op, c, choice)),
+            name: self.chosen(&op.env, choice),
+            "error": self.lock().choice_errors[choice as usize],
         })
     }
 
-    fn apply_sleep(&self, op: &Op) -> bool {
-        let _guard = self.op_lock.lock().unwrap_or_else(|e| e.into_inner());
-        self.apply_sleep_locked(op)
+    fn mouse_status(&self, op: &Op) -> Value {
+        let mut status = self.choice_status(op, Choice::Mouse, "dpi");
+        let console = self.lock().console;
+        status["switch"] = json!(console.and_then(|c| pads::switch_position(&*self.hw, op, c)));
+        status
     }
 
-    fn apply_sleep_locked(&self, op: &Op) -> bool {
-        let Some(minutes) = self.sleep_minutes(&op.env) else {
-            let mut g = self.lock();
-            if !g.sleep_error.is_empty() {
-                g.sleep_error.clear();
-                g.status_cache = None;
-            }
+    fn apply_choice(&self, op: &Op, choice: Choice) -> bool {
+        let _guard = self.op_lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.apply_choice_locked(op, choice)
+    }
+
+    fn apply_choice_locked(&self, op: &Op, choice: Choice) -> bool {
+        let Some(wanted) = self.chosen(&op.env, choice) else {
+            self.note_choice(choice, String::new());
             return true;
         };
         let Ok(console) = self.console() else {
             return false;
         };
-        let (ok, error) = match pads::apply_sleep(&*self.hw, op, console, minutes as u8) {
-            Ok(true) => (true, String::new()),
-            Ok(false) => (
-                false,
-                "The controllers have not confirmed the sleep time yet. Companion tries again when they respond.".to_owned(),
-            ),
-            Err(exc) => (false, shown(&exc)),
+        let applied = match choice {
+            Choice::Sleep => pads::apply_sleep(&*self.hw, op, console, wanted as u16).map(Some),
+            Choice::Mouse => pads::apply_mouse(&*self.hw, op, console, wanted as u16),
         };
+        let (outcome, error) = match applied {
+            Ok(Some(true)) => ("confirmed", String::new()),
+            Ok(Some(false)) => ("deferred", choice.waiting().to_owned()),
+            // not offered now, which is no failure: the controllers' next event looks again
+            Ok(None) => ("unavailable", String::new()),
+            Err(exc) => ("deferred", shown(&exc)),
+        };
+        let ok = outcome != "deferred";
         let mut ev = op
             .env
             .diag
-            .transition(
-                "controller",
-                "sleep_time",
-                if ok { "confirmed" } else { "deferred" },
-            )
-            .with(Key::Outcome, if ok { "confirmed" } else { "deferred" });
+            .transition("controller", choice.action(), outcome)
+            .with(Key::Outcome, outcome);
         if !ok {
             ev = ev.warning();
         }
         ev.log();
-        let mut g = self.lock();
-        if error != g.sleep_error {
-            g.sleep_error = error;
-            g.status_cache = None;
-        }
+        self.note_choice(choice, error);
         ok
     }
 
-    fn set_sleep(&self, op: &Op, minutes: i64) -> Result<(), Error> {
+    fn note_choice(&self, choice: Choice, error: String) {
+        let mut g = self.lock();
+        if error != g.choice_errors[choice as usize] {
+            g.choice_errors[choice as usize] = error;
+            g.status_cache = None;
+        }
+    }
+
+    fn set_choice(&self, op: &Op, choice: Choice, wanted: i64) -> Result<(), Error> {
         let _guard = self.op_lock.lock().unwrap_or_else(|e| e.into_inner());
         if self.lock().closed {
             return Err(ctl_err("Controller support is stopped."));
         }
         let console = self.console()?;
-        if !pads::sleep_supported(&*self.hw, op, console) {
-            return Err(ctl_err("These controllers do not offer a sleep timer."));
+        if !self.supported(op, console, choice) {
+            return Err(ctl_err(choice.missing()));
         }
-        self.save_key(&op.env, "sleep_minutes", json!(minutes))?;
+        self.save_key(&op.env, choice.key(), json!(wanted))?;
         self.lock().status_cache = None;
-        if !self.apply_sleep_locked(op) {
+        if !self.apply_choice_locked(op, choice) {
             let msg = {
                 let mut g = self.lock();
                 g.sleep_retry = RECOVERY_RETRY;
                 g.sleep_due = Instant::now() + RECOVERY_RETRY;
-                g.sleep_error.clone()
+                g.choice_errors[choice as usize].clone()
             };
-            return Err(sleep_pending_err(msg));
+            return Err(choice_pending_err(msg));
         }
         Ok(())
     }
 
-    /// Turning the module off only stops managing: the pads keep their time. A value read back to restore could be the
-    /// driver's stale one.
-    fn release_sleep(&self, env: &Env) -> Result<(), Error> {
+    /// Turning the module off only stops managing: the controllers keep their values. One read back to restore could
+    /// be the driver's stale one.
+    fn release_choices(&self, env: &Env) -> Result<(), Error> {
         let _guard = self.op_lock.lock().unwrap_or_else(|e| e.into_inner());
-        if self.sleep_minutes(env).is_some() {
-            self.save_key(env, "sleep_minutes", Value::Null)?;
+        for choice in Choice::ALL {
+            if self.chosen(env, choice).is_some() {
+                self.save_key(env, choice.key(), Value::Null)?;
+            }
         }
         let mut g = self.lock();
-        g.sleep_error.clear();
+        g.choice_errors = Default::default();
         g.status_cache = None;
         Ok(())
     }
@@ -1191,7 +1263,8 @@ impl Worker {
                 "virtual": virtual_rec.as_ref().map(HidRecord::to_json),
                 "imu": imu,
                 "recovery_pending": state.ownership.as_ref().is_some_and(|o| o.pending),
-                "sleep": self.sleep_status(op),
+                "sleep": self.choice_status(op, Choice::Sleep, "minutes"),
+                "mouse": self.mouse_status(op),
             });
             self.lock().status_cache = Some((now, built.clone()));
             built
@@ -1609,7 +1682,13 @@ async fn watch(op: Op, worker: Worker, wake: Arc<Notify>) -> Result<(), Error> {
         };
         if sleep_due {
             let w = worker.clone();
-            let ok = op.blocking(move |op| Ok(w.apply_sleep(op))).await;
+            let ok = op
+                .blocking(move |op| {
+                    // both, also when the first one fails
+                    let applied = Choice::ALL.map(|choice| w.apply_choice(op, choice));
+                    Ok(applied == [true; 2])
+                })
+                .await;
             let mut g = worker.lock();
             if ok == Ok(true) {
                 g.sleep_retry = RECOVERY_RETRY;
@@ -1646,7 +1725,7 @@ async fn watch(op: Op, worker: Worker, wake: Arc<Notify>) -> Result<(), Error> {
     }
 }
 
-/// Controller gyro source, sleep timer, battery levels and diagnostics module.
+/// Controller gyro source, sleep timer, mouse mode, battery levels and diagnostics module.
 pub struct Controller {
     inner: Arc<Mutex<Inner>>,
     op_lock: Arc<Mutex<()>>,
@@ -1781,15 +1860,18 @@ impl Module for Controller {
                     self.ensure_watch(&op);
                     op.blocking(move |op| worker.status(op, true)).await
                 }
-                "controller_set_sleep_time" => {
-                    let Some(minutes) = args.first().and_then(Value::as_i64) else {
-                        return Err(Error::refusal("Unsupported controller sleep time."));
+                "controller_set_sleep_time" | "controller_set_mouse_dpi" => {
+                    let choice = match rpc {
+                        "controller_set_sleep_time" => Choice::Sleep,
+                        _ => Choice::Mouse,
                     };
-                    if !SLEEP_MINUTES.contains(&minutes) {
-                        return Err(Error::refusal("Unsupported controller sleep time."));
-                    }
+                    let wanted = args.first().and_then(Value::as_i64);
+                    let Some(wanted) = wanted.filter(|n| choice.values().contains(n)) else {
+                        return Err(Error::refusal(choice.unsupported()));
+                    };
                     let w = worker.clone();
-                    op.blocking(move |op| w.set_sleep(op, minutes)).await?;
+                    op.blocking(move |op| w.set_choice(op, choice, wanted))
+                        .await?;
                     op.blocking(move |op| worker.status(op, true)).await
                 }
                 "controller_start_diagnostics" => {
@@ -1866,7 +1948,7 @@ impl Module for Controller {
             let w = worker.clone();
             op.blocking(move |op| {
                 let released = w.release(op, true);
-                w.release_sleep(&op.env)?;
+                w.release_choices(&op.env)?;
                 released
             })
             .await
@@ -1878,10 +1960,12 @@ impl Module for Controller {
         Box::pin(async move {
             op.blocking(move |op| {
                 let state = worker.load_state(&op.env)?;
-                let sleep = worker.sleep_minutes(&op.env);
+                let sleep = worker.chosen(&op.env, Choice::Sleep);
+                let dpi = worker.chosen(&op.env, Choice::Mouse);
                 let mut out = Map::new();
                 out.insert("source".into(), json!(state.gyro_source));
                 out.insert("sleep".into(), json!(sleep));
+                out.insert("dpi".into(), json!(dpi));
                 Ok(out)
             })
             .await
@@ -1891,6 +1975,18 @@ impl Module for Controller {
     fn restore(&self, op: Op, resume: Map<String, Value>) -> Fut<'_, ()> {
         let worker = self.worker();
         Box::pin(async move {
+            // First, and without asking whether it is offered now: a switch at FPS must not lose the choice.
+            if let Some(dpi) = resume.get("dpi").and_then(Value::as_i64)
+                && MOUSE_DPI.contains(&dpi)
+            {
+                let w = worker.clone();
+                op.blocking(move |op| {
+                    w.save_key(&op.env, Choice::Mouse.key(), json!(dpi))?;
+                    w.apply_choice(op, Choice::Mouse);
+                    Ok(())
+                })
+                .await?;
+            }
             if let Some(src) = resume.get("source").and_then(Value::as_str)
                 && matches!(src, "left" | "right" | "combined")
             {
@@ -1902,9 +1998,12 @@ impl Module for Controller {
                 && SLEEP_MINUTES.contains(&mins)
             {
                 let w = worker.clone();
-                match op.blocking(move |op| w.set_sleep(op, mins)).await {
+                match op
+                    .blocking(move |op| w.set_choice(op, Choice::Sleep, mins))
+                    .await
+                {
                     Ok(()) => {}
-                    Err(err) if err.name() == "SleepPending" => {}
+                    Err(err) if err.name() == "ChoicePending" => {}
                     Err(err) => return Err(err),
                 }
             }
@@ -1922,6 +2021,7 @@ impl Module for Controller {
             g.gyro_retry = RECOVERY_RETRY;
             g.gyro_due = now;
             g.reconnects += 1;
+            g.status_cache = None; // the switch may have moved
         }
         self.wake.notify_one();
     }

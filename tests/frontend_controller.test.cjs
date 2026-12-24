@@ -155,6 +155,36 @@ run(async () => {
   sleep.respond('controller_set_sleep_time', { ...status, sleep: { available: true, minutes: 30, error: 'No answer.' } }); await settle();
   assert.equal(sleepRow(sleep).props.selectedOption, 30, 'a refused time leaves the list');
   sleep.unmount();
+  // Mouse mode: hidden where the driver tells nothing of it, and nothing is written until the user picks a sensitivity.
+  const mouseRow = h => find(h.render(), node => node.type === 'DropdownItem' && node.props.label === 'Mouse sensitivity');
+  const mouse = harness(); mouse.render();
+  mouse.respond('controller_get_status', { ...status, mouse: { available: false, dpi: null, switch: null, error: '' } }); await settle();
+  assert.doesNotMatch(text(mouse.render()), /Mouse mode|FPS switch/);
+  mouse.unmount();
+  const desk = harness(); desk.render();
+  desk.respond('controller_get_status', { ...status, mouse: { available: true, dpi: null, switch: 'gamepad', error: '' } }); await settle();
+  assert.match(text(desk.render()), /Mouse mode/);
+  assert.match(text(desk.render()), /FPS switch\s+Off · gamepad\./);
+  assert.doesNotMatch(text(desk.render()), /do not work while it is on/);
+  assert.equal(mouseRow(desk).props.selectedOption, 'default');
+  assert.equal(mouseRow(desk).props.rgOptions.map(option => option.label).join(','), 'Controller default,500 DPI,800 DPI,1200 DPI,1800 DPI');
+  mouseRow(desk).props.onChange({ data: 'default' }); await settle();
+  assert.equal(desk.count('controller_set_mouse_dpi'), 0, 'picking the default again writes nothing');
+  mouseRow(desk).props.onChange({ data: 1200 }); await settle();
+  assert.equal(JSON.stringify(desk.calls.find(call => call.name === 'controller_set_mouse_dpi').args), '[1200]');
+  desk.respond('controller_set_mouse_dpi', { ...status, mouse: { available: true, dpi: 1200, switch: 'fps', error: '' } }); await settle();
+  assert.equal(mouseRow(desk).props.selectedOption, 1200);
+  assert.equal(mouseRow(desk).props.rgOptions[0].label, '500 DPI', 'after a choice the default is gone');
+  assert.match(text(desk.render()), /On · mouse\. Button mapping and the gyro source do not work while it is on\./);
+  desk.unmount();
+  // The attributes are gone, for example with the switch on: the choice stays, locked, and it is no error.
+  const away = harness(); away.render();
+  away.respond('controller_get_status', { ...status, mouse: { available: false, dpi: 1200, switch: null, error: '' } }); await settle();
+  assert.equal(mouseRow(away).props.disabled, true);
+  assert.equal(mouseRow(away).props.selectedOption, 1200);
+  assert.match(mouseRow(away).props.description, /Not available right now\.$/);
+  assert.doesNotMatch(text(away.render()), /FPS switch/);
+  away.unmount();
   const refused = harness(); await ready(refused);
   const gyro = () => find(refused.render(), node => node.type === 'DropdownItem' && node.props.label === 'Gyro source').props;
   gyro().onChange({ data: 'left' }); await settle();

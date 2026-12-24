@@ -7,8 +7,9 @@ import { FC, useCallback, useEffect, useRef, useState } from "react";
 import { FirmwarePanel } from "./firmware";
 import { errorText, mutationQueue, rpc } from "./shared";
 import { detailsRows, infoRow, notify as toast, statusPlaceholder } from "@rayek/deckykit/frontend/ui";
-import { FINISHING_TEXT, FINISHING_TITLE, gyroFinishing, reportingText, restoreShown, SLEEP_DEFAULT, SLEEP_LABEL, SLEEP_TITLE, sleepChange, sleepNote, sleepOptions, sleepShown, sleepText,
-  sleepValue, SOURCE_LABELS as sourceLabels, sourceLabel, sourceLocked, sourceNote, streamText, touchText,
+import { FINISHING_TEXT, FINISHING_TITLE, gyroFinishing, MOUSE_LABEL, MOUSE_TITLE, mouseChange, mouseLocked, mouseNote, mouseOptions, mouseShown,
+  mouseText, mouseValue, reportingText, restoreShown, SLEEP_DEFAULT, SLEEP_LABEL, SLEEP_TITLE, sleepChange, sleepNote, sleepOptions, sleepShown, sleepText,
+  sleepValue, SOURCE_LABELS as sourceLabels, sourceLabel, sourceLocked, sourceNote, streamText, SWITCH_LABEL, switchNote, switchShown, switchText, touchText,
   vectorText } from "../desktop/native/controller.mjs";
 
 type GyroSource = "system" | "combined" | "left" | "right";
@@ -28,6 +29,7 @@ export interface ControllerStatus {
   recovery_pending?: boolean;
   imu?: { available: boolean; actual: { left: boolean; right: boolean } | null; reason?: string };
   sleep?: { available: boolean; minutes: number | null; error: string };
+  mouse?: { available: boolean; dpi: number | null; switch: "gamepad" | "fps" | "unknown" | null; error: string };
 }
 
 interface Stream<T> {
@@ -65,6 +67,7 @@ const stopDiagnostics = rpc<[string], ControllerDiagnostics>("controller_stop_di
 const setGyroSource = rpc<[GyroSource], ControllerStatus>("controller_set_gyro_source");
 const releaseControl = rpc<[], ControllerStatus>("controller_release_control");
 const setSleepTime = rpc<[number], ControllerStatus>("controller_set_sleep_time");
+const setMouseDpi = rpc<[number], ControllerStatus>("controller_set_mouse_dpi");
 
 const sourceOptions: DropdownOption[] = Object.entries(sourceLabels).map(([data, label]) => ({ data, label }));
 
@@ -349,6 +352,25 @@ export const ControllerPage: FC<{ visible: boolean; firmware?: boolean }> = ({ v
             const minutes = option.data;
             if (!sleepChange(status, minutes)) return;
             void apply(() => setSleepTime(minutes), `Controller sleep: ${sleepText(minutes)}.`, (next) => next.sleep?.error || "");
+          }}
+        />
+      </PanelSectionRow>
+    </PanelSection>}
+    {mouseShown(status) && <PanelSection title={MOUSE_TITLE}>
+      {switchShown(status) && infoRow(SWITCH_LABEL, `${switchText(status)}. ${switchNote(status)}`.trim())}
+      <PanelSectionRow>
+        <DropdownItem
+          key={redraw}
+          label={MOUSE_LABEL}
+          description={busy ? "Applying…" : mouseNote(status)}
+          strDefaultLabel={SLEEP_DEFAULT}
+          selectedOption={mouseValue(status)}
+          rgOptions={mouseOptions(status).map(({ id, label }) => ({ data: id, label }))}
+          disabled={blocked || mouseLocked(status)}
+          onChange={(option) => {
+            const dpi = option.data;
+            if (!mouseChange(status, dpi)) return;
+            void apply(() => setMouseDpi(dpi), `${MOUSE_LABEL}: ${mouseText(dpi)}.`, (next) => next.mouse?.error || "");
           }}
         />
       </PanelSectionRow>

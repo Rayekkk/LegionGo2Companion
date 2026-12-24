@@ -30,6 +30,7 @@ pub struct Pad {
 pub struct Hardware {
     pub filters: BTreeMap<String, Vec<String>>,
     pub pads: [Pad; 2],
+    pub dpi: String,
 }
 
 pub struct State {
@@ -63,6 +64,10 @@ pub struct State {
     pub streams: BTreeMap<String, Box<dyn PacketReader>>,
     /// The node that cannot be opened for a test.
     pub shut: Option<&'static str>,
+    /// Where the mode switch stands; `None`: the driver has no attributes of the mouse mode.
+    pub switch: Option<&'static str>,
+    /// Every new mouse sensitivity is lost.
+    pub dpi_deaf: bool,
     /// Whether the files of the scratch folder are the pads.
     pub files: bool,
 }
@@ -202,6 +207,12 @@ impl ControllerHw for FakeHw {
     fn read_attr(&self, device: &Path, name: &str) -> Result<String, Error> {
         let mut s = self.lock();
         let files = s.files;
+        match name {
+            _ if files && !name.contains('/') => return RealHw.read_attr(device, name),
+            "fps_mode_dpi" => return Ok(s.hw.dpi.clone()),
+            "fps_switch_status" => return Ok(s.switch.unwrap().into()),
+            _ => {}
+        }
         let (n, rest) = side_of(name);
         if rest == "imu_bypass_enabled_index" {
             return match files {
@@ -225,8 +236,18 @@ impl ControllerHw for FakeHw {
 
     fn write_attr(&self, device: &Path, name: &str, value: &str) -> Result<(), Error> {
         let mut s = self.lock();
-        let (n, rest) = side_of(name);
         let wanted = value.strip_suffix('\n').unwrap();
+        if name == "fps_mode_dpi" {
+            s.writes.push(format!("dpi={wanted}"));
+            if s.files {
+                return RealHw.write_attr(device, name, value);
+            }
+            if !s.dpi_deaf {
+                s.hw.dpi = wanted.into();
+            }
+            return Ok(());
+        }
+        let (n, rest) = side_of(name);
         s.writes.push(match rest {
             "auto_sleep_time" => format!("{} sleep={wanted}", SIDES[n]),
             _ => format!("{}={wanted}", SIDES[n]),
@@ -247,9 +268,13 @@ impl ControllerHw for FakeHw {
     }
 
     fn attr_writable(&self, device: &Path, name: &str) -> Result<bool, Error> {
-        match self.lock().files {
+        let s = self.lock();
+        match s.files {
             true => RealHw.attr_writable(device, name),
-            false => Ok(true),
+            false if name.starts_with("fps_") && s.switch.is_none() => {
+                Err(imu_err("No such file or directory"))
+            }
+            false => Ok(name != "fps_switch_status"),
         }
     }
 
@@ -299,7 +324,14 @@ impl Rig {
             stale: VecDeque::new(),
         });
         let filters = BTreeMap::from([(NODE.into(), vec![FOREIGN.into()])]);
-        Self::over(Scratch::go2(), Hardware { filters, pads })
+        Self::over(
+            Scratch::go2(),
+            Hardware {
+                filters,
+                pads,
+                dpi: "800".into(),
+            },
+        )
     }
 
     /// The plugin's next life: the same files and hardware, nothing remembered.
@@ -332,6 +364,8 @@ impl Rig {
             packets: VecDeque::new(),
             streams: BTreeMap::new(),
             shut: None,
+            switch: Some("gamepad"),
+            dpi_deaf: false,
             files: false,
         }));
         let module = Rc::new(Controller::with_hw(Arc::new(FakeHw(state.clone()))));

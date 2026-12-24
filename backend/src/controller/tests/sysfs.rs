@@ -128,6 +128,28 @@ fn the_sleep_time_is_written_to_both_pads() {
 }
 
 #[test]
+fn the_mouse_mode_is_read_and_set_at_the_receiver() {
+    run(async {
+        let (rig, device) = plugged();
+        rig.start().await;
+        let nothing = json!({"available": false, "dpi": null, "switch": null, "error": ""});
+        assert_eq!(rig.status().await["mouse"], nothing, "an older driver");
+        let dpi = format!("{device}/fps_mode_dpi");
+        rig.scratch.write(&dpi, "800\n");
+        let switch = format!("{device}/fps_switch_status");
+        rig.scratch.write(&switch, "fps\n");
+        let path = rig.scratch.0.join(switch);
+        fs::set_permissions(path, fs::Permissions::from_mode(0o444)).unwrap();
+        let set = rig.call("controller_set_mouse_dpi", vec![json!(1200)]);
+        let status = set.await.unwrap();
+        let mouse = json!({"available": true, "dpi": 1200, "switch": "fps", "error": ""});
+        assert_eq!(status["mouse"], mouse);
+        assert_eq!(rig.scratch.read(&dpi), "1200\n");
+        rig.unload().await;
+    });
+}
+
+#[test]
 fn only_the_one_checked_device_is_written() {
     type Change = fn(&Rig, &str);
     let refused: [(Change, &str); 9] = [
