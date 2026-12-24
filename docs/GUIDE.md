@@ -582,10 +582,11 @@ finished release is out.
 <summary><b>How updates are checked</b></summary>
 
 The plugin asks GitHub for a new release when Decky starts, then once a day, and shows a green
-banner and Decky's update badge when there is one. Only releases with a plugin ZIP are
-offered. Companion verifies the ZIP's version, size, SHA-256 digest and contents before it
-offers the file; if checking or downloading fails, the page shows the reason and you can try
-again. A failed download never replaces an existing ZIP.
+banner and Decky's update badge when there is one. Turn off **Check automatically** in About to
+stop these checks, or turn on **Hide update banner** to keep only the badge and the About page.
+Only releases with a plugin ZIP are offered. Companion verifies the ZIP's version, size, SHA-256
+digest and contents before it offers the file; if checking or downloading fails, the page shows
+the reason and you can try again. A failed download never replaces an existing ZIP.
 
 </details>
 

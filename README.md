@@ -11,7 +11,7 @@
 
 **Hardware controls for the Legion Go 2, in the Steam overlay.** Nine modules for power, cooling, controllers, battery, HDR and Wi-Fi. Use the ones you need and hide the rest. Saved settings keep working while the menu is closed.
 
-[Features](#features) · [Compatibility](#compatibility) · [Installation](#installation) · [Quick start](#quick-start) · [Common problems](#common-problems) · [Documentation](#documentation)
+[Features](#features) · [Requirements](#requirements) · [Compatibility](#compatibility) · [Installation](#installation) · [Quick start](#quick-start) · [Common problems](#common-problems) · [Documentation](#documentation)
 
 </div>
 

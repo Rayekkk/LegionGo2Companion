@@ -80,7 +80,7 @@ The display module shells out to xprop from SteamOS. xprop is not redistributed.
 
 Qt 6 (external system libraries, not bundled)
 https://www.qt.io/ ; https://code.qt.io/
-The experimental native Desktop app dynamically links the Qt 6.9 or newer
+The native Desktop app dynamically links the Qt 6.9 or newer
 libraries that SteamOS provides (LGPLv3). Qt is not redistributed with this
 plugin. Application C++/QML source and build scripts are included.
 Desktop uses no bundled React, browser engine or Python GUI framework.
