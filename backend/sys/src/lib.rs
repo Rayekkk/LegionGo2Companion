@@ -2,7 +2,7 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 
 //! The only code of the backend that may be `unsafe`: system calls neither std nor nix wraps (mapping a piece of
-//! `/dev/mem`, evdev's ioctls). One small function per call, each block with a SAFETY comment; what to read or write,
+//! `/dev/mem`, the ioctls of evdev and uinput). One small function per call, each block with a SAFETY comment; what to read or write,
 //! and whether this console allows it, is decided by the caller. Everything with a safe interface (EC ports through
 //! `/dev/port`, hidraw, netlink, clocks) stays out of here.
 
@@ -215,6 +215,7 @@ pub fn rmw_mmio_bit(
 
 const FF_RUMBLE: u16 = 0x50;
 const EV_FF: u16 = 0x15;
+const EV_KEY: u16 = 0x01;
 
 /// Pack a Linux x86-64 `struct ff_effect` (48 bytes) for `FF_RUMBLE`.
 pub fn pack_ff_effect(duration_ms: u16, magnitude: u16) -> [u8; 48] {
@@ -356,6 +357,68 @@ pub fn evdev_play_rumble(
         io::ErrorKind::Unsupported,
         "Force feedback is only supported on Linux",
     ))
+}
+
+// ---------------------------------------------------------------------------
+// uinput keyboard
+// ---------------------------------------------------------------------------
+
+/// A virtual keyboard with these key codes, made through `path` (`/dev/uinput`). It is there until the file is closed;
+/// the kernel then releases what is still pressed. It repeats no key.
+#[cfg(target_os = "linux")]
+pub fn uinput_keyboard(path: &Path, name: &str, keys: &[u16]) -> io::Result<std::fs::File> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    const UI_SET_EVBIT: libc::c_ulong = 0x4004_5564;
+    const UI_SET_KEYBIT: libc::c_ulong = 0x4004_5565;
+    const UI_DEV_SETUP: libc::c_ulong = 0x405C_5503;
+    const UI_DEV_CREATE: libc::c_ulong = 0x5501;
+    /// Not Bluetooth: InputPlumber takes a virtual Bluetooth device over.
+    const BUS_VIRTUAL: u16 = 6;
+    const NAME: usize = 80;
+
+    // `struct uinput_setup`: the bus and three ids of 2 bytes, the name with its end, the count of force effects
+    let mut setup = [0u8; 92];
+    if name.len() >= NAME {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    setup[0..2].copy_from_slice(&BUS_VIRTUAL.to_le_bytes());
+    setup[8..8 + name.len()].copy_from_slice(name.as_bytes());
+
+    let mut options = std::fs::File::options();
+    options
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC);
+    let file = options.open(path)?;
+    let done = |rc: libc::c_int| match rc < 0 {
+        true => Err(io::Error::last_os_error()),
+        false => Ok(()),
+    };
+    let set = |request: libc::c_ulong, bit: u16| {
+        // SAFETY: `file` is open; both requests take a number by value.
+        done(unsafe { libc::ioctl(file.as_raw_fd(), request as _, libc::c_int::from(bit)) })
+    };
+    set(UI_SET_EVBIT, EV_KEY)?;
+    for key in keys {
+        set(UI_SET_KEYBIT, *key)?;
+    }
+    // SAFETY: `file` is open and `setup` has the 92 bytes the kernel reads for UI_DEV_SETUP.
+    done(unsafe { libc::ioctl(file.as_raw_fd(), UI_DEV_SETUP as _, setup.as_ptr()) })?;
+    // SAFETY: `file` is open; UI_DEV_CREATE takes no argument.
+    done(unsafe { libc::ioctl(file.as_raw_fd(), UI_DEV_CREATE as _, 0) })?;
+    Ok(file)
+}
+
+/// A key goes down (1) or up (0) and the report ends: two Linux x86-64 `struct input_event`, for one write. The kernel
+/// fills in the time.
+pub fn key_event(code: u16, value: i32) -> [u8; 48] {
+    let mut buf = [0u8; 48];
+    buf[16..18].copy_from_slice(&EV_KEY.to_le_bytes());
+    buf[18..20].copy_from_slice(&code.to_le_bytes());
+    buf[20..24].copy_from_slice(&value.to_le_bytes());
+    // the second one, EV_SYN with SYN_REPORT, is all zeros
+    buf
 }
 
 #[cfg(all(test, unix))]
@@ -580,6 +643,10 @@ mod tests {
         pub const ID: u32 = 0x8008_4502;
         pub const UPLOAD: u32 = 0x4030_4580;
         pub const REMOVE: u32 = 0x4004_4581;
+        pub const EVENTS: u32 = 0x4004_5564;
+        pub const KEYS: u32 = 0x4004_5565;
+        pub const SETUP: u32 = 0x405C_5503;
+        pub const CREATE: u32 = 0x5501;
 
         #[derive(Default)]
         pub struct Driver {
@@ -590,6 +657,8 @@ mod tests {
             pub fails: Option<u32>,
             pub uploaded: Vec<[u8; 48]>,
             pub removed: Vec<usize>,
+            /// What was asked of uinput: the request, and its number or the bytes it points to.
+            pub asked: Vec<(u32, Vec<u8>)>,
         }
 
         thread_local! {
@@ -612,7 +681,7 @@ mod tests {
                     unsafe { *libc::__errno_location() = libc::ENODEV };
                     return Some(-1);
                 }
-                // SAFETY: the sizes are those in the request numbers; REMOVE takes a number, not a pointer.
+                // SAFETY: the sizes are those in the request numbers; REMOVE, EVENTS and KEYS take a number.
                 unsafe {
                     match request {
                         HAS => arg.cast::<[u8; 32]>().write_unaligned(driver.bits),
@@ -625,6 +694,15 @@ mod tests {
                             effect.write_unaligned(bytes);
                         }
                         REMOVE => driver.removed.push(arg as usize),
+                        EVENTS | KEYS => {
+                            let number = arg as usize as u32;
+                            driver.asked.push((request, number.to_le_bytes().to_vec()));
+                        }
+                        SETUP => {
+                            let bytes = arg.cast::<[u8; 92]>().read_unaligned();
+                            driver.asked.push((request, bytes.to_vec()));
+                        }
+                        CREATE => driver.asked.push((request, vec![])),
                         _ => return None,
                     }
                 }
@@ -745,5 +823,61 @@ mod tests {
         std::fs::remove_file(&link).unwrap();
         assert_eq!(error.raw_os_error(), Some(libc::ELOOP));
         assert!(driver.uploaded.is_empty());
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_keyboard_has_its_keys_and_name_before_it_is_made() {
+        use std::os::fd::AsRawFd;
+        let node = Memory::new("uinput");
+        let make = |fails| {
+            let driver = evdev::Driver {
+                fails,
+                ..Default::default()
+            };
+            evdev::with(driver, || uinput_keyboard(&node.0, "Test keys", &[1, 300]))
+        };
+        let (made, driver) = make(None);
+        let mut setup = vec![0; 92];
+        setup[0] = 6; // BUS_VIRTUAL
+        setup[8..17].copy_from_slice(b"Test keys");
+        let wanted = [
+            (evdev::EVENTS, vec![1, 0, 0, 0]), // EV_KEY alone: no repeat
+            (evdev::KEYS, vec![1, 0, 0, 0]),
+            (evdev::KEYS, vec![44, 1, 0, 0]),
+            (evdev::SETUP, setup),
+            (evdev::CREATE, vec![]),
+        ];
+        assert_eq!(driver.asked, wanted);
+        let flags = flags(&made.unwrap().as_raw_fd().to_string());
+        let wanted = libc::O_WRONLY | libc::O_NONBLOCK | libc::O_CLOEXEC;
+        let seen = libc::O_ACCMODE | libc::O_NONBLOCK | libc::O_CLOEXEC;
+        assert_eq!(flags & seen, wanted);
+
+        for step in [evdev::EVENTS, evdev::KEYS, evdev::SETUP, evdev::CREATE] {
+            let (made, driver) = make(Some(step));
+            assert_eq!(made.unwrap_err().raw_os_error(), Some(libc::ENODEV));
+            assert!(
+                driver
+                    .asked
+                    .iter()
+                    .all(|(asked, _)| *asked != evdev::CREATE)
+            );
+        }
+        let long = "x".repeat(80);
+        let refused = uinput_keyboard(&node.0, &long, &[1]).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn a_key_event_ends_its_report() {
+        for (code, value, bytes) in [
+            (30, 1, [1, 0, 30, 0, 1, 0, 0, 0]),
+            (300, 0, [1, 0, 44, 1, 0, 0, 0, 0]),
+        ] {
+            let event = key_event(code, value);
+            assert_eq!(event[16..24], bytes);
+            assert_eq!((&event[..16], &event[24..]), (&[0; 16][..], &[0; 24][..]));
+        }
     }
 }

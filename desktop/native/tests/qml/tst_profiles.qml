@@ -706,6 +706,38 @@ TestCase {
         fake.data=Object.assign({},fake.data,{remap_get_status:{supported:false,enabled:true}});
         verify(!field("remap","Page button").visible());verify(!field("remap","Restore defaults").visible());
     }
+    function test_aMacroHasItsEditorUnderTheButton() {
+        const show=(macro,extra)=>{ fake.data=Object.assign({},fake.data,{remap_get_status:Object.assign({supported:true,enabled:true,active:true,actions:[{id:"default",label:"Default"},{id:"macro",label:"Macro"}],
+            app_id:"620",per_game:true,m1_action:macro?"macro":"default",m1_macro:macro,m2_action:"macro",m2_macro:{keys:["b","a"],gap_ms:20,together:true},
+            macro_keys:[{id:"a",label:"A"},{id:"b",label:"B"}]},extra)}); };
+        const named=name=>allFields("remap").find(item=>item.name==="M1 button "+name);
+        const shown=()=>[1,2,3,4,5].map(i=>named("Key "+i)).filter(item=>item.visible()).map(item=>item.get()).join();
+        const sent=()=>JSON.stringify(fake.calls[fake.calls.length-1].args);
+        show(null);compare(shown(),"");verify(!named("Press together").visible());verify(!named("Gap between keys").visible());
+        field("remap","M1 button").set("macro");compare(sent(),'["m1","macro","620"]');
+        show({keys:["a","b"],gap_ms:50,together:false});compare(shown(),"a,b,");
+        verify(field("remap","M1 button").note().startsWith("Some online games ban macros."));
+        compare(named("Key 2").choices().length,2);compare(named("Key 3").choices()[0].label,"Not used");
+        const before=fake.calls.length;named("Key 3").set("");compare(fake.calls.length,before);
+        named("Key 3").set("a");compare(sent(),'["m1",{"keys":["a","b","a"],"gap_ms":50,"together":false},"620"]');
+        named("Gap between keys").set(120);compare(sent(),'["m1",{"keys":["a","b"],"gap_ms":120,"together":false},"620"]');
+        named("Press together").set(true);compare(sent(),'["m1",{"keys":["a","b"],"gap_ms":50,"together":true},"620"]');
+        show({keys:["a","b","a"],gap_ms:50,together:true});compare(shown(),"a,b,a,");verify(!named("Gap between keys").visible());
+        named("Key 3").set("");compare(sent(),'["m1",{"keys":["a","b"],"gap_ms":50,"together":true},"620"]');
+        show({keys:["a","b","a","b","a"],gap_ms:50,together:false});compare(shown(),"a,b,a,b,a");
+        show({keys:["a","b"],gap_ms:50,together:false},{enabled:false});verify(!named("Key 1").available());
+
+        // the drawn rows: each button its own, the gap in steps of 10
+        fake.data=Object.assign({},fake.data,{get_version:{blocked:false,modules:{remap:{enabled:true,ready:true}}}});
+        show({keys:["a","b"],gap_ms:50,together:false});panel.page="controller";
+        const gap=findChild(panel,"field_remap_M1 button Gap between keys");verify(gap!==null);tryVerify(()=>gap.visible);
+        compare([gap.step,gap.minimum,gap.maximum,gap.liveValue,gap.suffix].join(),"10,10,1000,50, ms");
+        verify(!findChild(panel,"field_remap_M2 button Gap between keys").visible);
+        verify(findChild(panel,"field_remap_M2 button Key 3").visible);
+        const slider=findChild(gap,"nativeSlider");slider.forceActiveFocus();keyClick(Qt.Key_Right);
+        const count=fake.calls.length;tryVerify(()=>fake.calls.length===count+1);
+        compare(sent(),'["m1",{"keys":["a","b"],"gap_ms":60,"together":false},"620"]');
+    }
     function test_aRunningGameCanHaveItsOwnButtons() {
         const show=extra=>{ fake.data=Object.assign({},fake.data,{remap_get_status:Object.assign({supported:true,enabled:true,active:true,actions:[],app_id:"",per_game:false},extra)}); };
         const use=field("remap","Settings for this game");

@@ -53,7 +53,8 @@ function findSection(node, title, action = 'onOpen') {
 }
 const rgb = { settings: { configured: true, control_enabled: true, rings_enabled: true, effect: 'monocolor',
   hue: 255, saturation: 100, brightness: 50, speed: 50 }, rgb: { supported: true, effects: [] }, power_led: { supported: false } };
-const remap = { supported: true, enabled: true, desktop_action: 'f1', page_action: 'f2', m1_action: 'default', m2_action: 'default', app_id: '', per_game: false, actions: [{ id: 'f1', label: 'F1' }, { id: 'f3', label: 'F3' }],
+const remap = { supported: true, enabled: true, desktop_action: 'f1', page_action: 'f2', m1_action: 'default', m2_action: 'default', desktop_macro: null, page_macro: null, m1_macro: null, m2_macro: null,
+  macro_keys: [{ id: 'ctrl', label: 'Ctrl' }, { id: 'a', label: 'A' }, { id: '1', label: '1' }, { id: '2', label: '2' }], app_id: '', per_game: false, actions: [{ id: 'f1', label: 'F1' }, { id: 'f3', label: 'F3' }, { id: 'macro', label: 'Macro' }],
   controllers: [{ id: 'deck-uhid', label: 'Steam Deck' }], controller: 'deck-uhid', controller_active: null, controller_trial: null, controller_error: '' };
 const display = { edid_fix: true, edid_patched: true, edid_game_nits: 1107.4, edid_reason: 'applied, games read the real values' };
 const wifi = { connected: true, settings: { device_family: 'legion_go_2', driver: 'mt7921e', band_policy: 'five_six_no_24' }, live: {wifi_backend:'iwd', connection_state:'connected', connection_uuid:'fixture-profile', ssid:'Target', frequency:'5260'} };

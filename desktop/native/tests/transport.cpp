@@ -5,6 +5,7 @@
 #include "wait.h"
 #include <QTemporaryDir>
 #include <QFile>
+#include <QJSEngine>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTcpServer>
@@ -210,6 +211,35 @@ private slots:
         QVERIFY(request.toLower().contains("authorization: bearer " + QByteArray(43,'a')));
         QVERIFY(request.toLower().contains("origin: " + origin.toUtf8()));
         QCOMPARE(replies[0][3].toString(),QString("Backend redirect rejected."));
+    }
+    // A macro is an object among the arguments, made by the page's JavaScript.
+    void anObjectFromThePageArrivesWhole() {
+        QTcpServer server; QVERIFY(server.listen(QHostAddress::LocalHost));
+        QTemporaryDir directory; const auto path=directory.filePath("session.json");
+        const auto origin=QString("http://127.0.0.1:%1").arg(server.serverPort());
+        QFile file(path); QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QJsonDocument(QJsonObject{{"origin",origin},{"token",QString(43,'a')}}).toJson());
+        file.close(); file.setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner);
+        QByteArray request;
+        connect(&server,&QTcpServer::newConnection,this,[&] {
+            auto socket=server.nextPendingConnection();
+            connect(socket,&QTcpSocket::readyRead,this,[&,socket] {
+                request.append(socket->readAll());
+                if (!request.endsWith("}")) return;
+                socket->write("HTTP/1.1 200 OK\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{\"result\":true}");
+                socket->disconnectFromHost();
+            });
+            connect(socket,&QTcpSocket::disconnected,socket,&QObject::deleteLater);
+        });
+        RpcClient client(path); QSignalSpy replies(&client,&RpcClient::finished);
+        QJSEngine engine; QJSEngine::setObjectOwnership(&client,QJSEngine::CppOwnership);
+        engine.globalObject().setProperty("rpc",engine.newQObject(&client));
+        const auto sent=engine.evaluate("rpc.call('remap_set_action',['m1',{keys:['a','b'],gap_ms:50,together:false},''],true)");
+        QVERIFY2(!sent.isError(),qPrintable(sent.toString())); WAIT_COMPARE(replies.size(),1);
+        QCOMPARE(replies[0][3].toString(),QString());
+        const auto body=QJsonDocument::fromJson(request.mid(request.indexOf("\r\n\r\n")+4)).object();
+        const QJsonObject macro {{"keys",QJsonArray{"a","b"}},{"gap_ms",50},{"together",false}};
+        QCOMPARE(body.value("args").toArray(),(QJsonArray{"m1",macro,""}));
     }
     void truncatedHttpCannotConfirmMutationEvenWithValidJson() {
         QTcpServer server; QVERIFY(server.listen(QHostAddress::LocalHost));

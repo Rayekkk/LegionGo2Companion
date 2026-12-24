@@ -9,14 +9,17 @@ import {
   DropdownOption,
   PanelSection,
   PanelSectionRow,
+  SliderField,
 } from "@decky/ui";
-import { FC, useCallback, useEffect, useRef, useState } from "react";
+import { FC, Fragment, useCallback, useEffect, useRef, useState } from "react";
 import type { Result } from "@rayek/deckykit/frontend/result";
 import { CALL_LIMIT_MS, mutationQueue, rpc, runningApp, watchRunningApp } from "./shared";
 import { infoRow, notify as toast, statusPlaceholder, Switch } from "@rayek/deckykit/frontend/ui";
 import {
-  BUTTONS, CONTROLLER_LABEL, CONTROLLER_TITLE, KEEP_TITLE, LIMITS_TITLE, controllerLabel, controllerNote, controllerShown,
-  controllerValue, enableNote, gameUse, limitsNote, mappingEditable, scope, trialLeft, USES,
+  BUTTONS, CONTROLLER_LABEL, CONTROLLER_TITLE, GAP, GAP_LABEL, KEEP_TITLE, LIMITS_TITLE, TOGETHER_LABEL, TOGETHER_NOTE,
+  buttonNote, controllerLabel, controllerNote, controllerShown, controllerValue, enableNote, gameUse, keyLabel, keyOptions,
+  limitsNote, macroKey, macroOf, macroRows, mappingEditable, scope, trialLeft, USES, withGap, withKey, withTogether,
+  type Macro,
 } from "../desktop/native/remap.mjs";
 import { scopeNote } from "../desktop/native/tdp.mjs";
 
@@ -34,6 +37,12 @@ export interface RemapStatus {
   page_action: string;
   m1_action: string;
   m2_action: string;
+  /** What a button with the action "macro" types, else null. */
+  desktop_macro: Macro | null;
+  page_macro: Macro | null;
+  m1_macro: Macro | null;
+  m2_macro: Macro | null;
+  macro_keys: ActionOption[];
   /** The running game, "" for none, and whether it uses its own buttons: the actions above are those in use. */
   app_id: string;
   per_game: boolean;
@@ -60,7 +69,7 @@ export const getRemapStatus = async () => {
   return readRemapStatus();
 };
 const setRemapEnabled = callable<[boolean], RemapResult>("remap_set_enabled");
-const setRemapAction = callable<[string, string, string], RemapResult>("remap_set_action");
+const setRemapAction = callable<[string, string | Macro, string], RemapResult>("remap_set_action");
 const setPerGame = callable<[string, boolean], RemapResult>("remap_set_per_game");
 const setActiveApp = rpc<[string], void>("remap_set_active_app");
 const setController = callable<[string], RemapResult>("remap_set_controller");
@@ -126,13 +135,18 @@ export const RemapPage: FC<{ visible?: boolean }> = ({ visible: tabShown = true 
   const readRevision = useRef(0);
   const readInFlight = useRef(false);
   const refreshAfterRead = useRef(false);
+  // The gap slider saves its last value after a short pause, or at once before another change and on close.
+  const gapTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const gapWrite = useRef<(() => void) | undefined>(undefined);
+  // Draws the key rows anew: a list shows what was picked until its value changes.
+  const [redrawn, setRedrawn] = useState(0);
   isVisible.current = visible;
   useEffect(() => { mounted.current = true; return () => {
     mounted.current = false; readRevision.current += 1;
   }; }, []);
 
   const refresh = useCallback(async () => {
-    if (!mounted.current || !isVisible.current || pending.current || readInFlight.current) return;
+    if (!mounted.current || !isVisible.current || pending.current || readInFlight.current || gapWrite.current) return;
     readInFlight.current = true;
     const revision = readRevision.current;
     try {
@@ -170,9 +184,18 @@ export const RemapPage: FC<{ visible?: boolean }> = ({ visible: tabShown = true 
     return () => { gameListeners.delete(changed); };
   }, [refresh]);
 
-  const enqueue = useCallback((operation: () => Promise<RemapResult>, message: string, control: string) => {
-    if (!mounted.current) return Promise.resolve();
+  const flushGap = useCallback(() => {
+    clearTimeout(gapTimer.current);
+    const write = gapWrite.current;
+    gapWrite.current = undefined;
+    write?.();
+  }, []);
+  useEffect(() => flushGap, [flushGap]);
+
+  const enqueue = useCallback((operation: () => Promise<RemapResult>, message: string, control: string, persistAfterClose = false) => {
+    if (!mounted.current && !persistAfterClose) return Promise.resolve();
     readRevision.current += 1;
+    flushGap();
     pending.current += 1;
     const run = async () => {
       let needsRefresh = false;
@@ -201,7 +224,7 @@ export const RemapPage: FC<{ visible?: boolean }> = ({ visible: tabShown = true 
       }
     };
     return mutations.push(run);
-  }, [refresh]);
+  }, [flushGap, refresh]);
 
   if (!status) return statusPlaceholder({ label: "Button mapping status unavailable", error, onRetry: () => void refresh() });
 
@@ -213,7 +236,7 @@ export const RemapPage: FC<{ visible?: boolean }> = ({ visible: tabShown = true 
 
   const failure = (control: string) => failed?.control === control ? failed.text : undefined;
   const dropdown = (button: (typeof BUTTONS)[number]["id"], value: string, label: string, description: string) => (
-    <PanelSectionRow key={button}>
+    <PanelSectionRow>
       <DropdownItem
         label={label}
         description={failure(button) ?? description}
@@ -237,6 +260,57 @@ export const RemapPage: FC<{ visible?: boolean }> = ({ visible: tabShown = true 
       />
     </PanelSectionRow>
   );
+
+  const macroEditor = ({ id, label }: (typeof BUTTONS)[number]) => {
+    const macro = macroOf(status, id);
+    if (!macro) return null;
+    const disabled = busy || !mappingEditable(status);
+    const show = (next: Macro) => setStatus((current) => current ? { ...current, [`${id}_macro`]: next } : current);
+    const write = (next: Macro, control: string, persistAfterClose = false) => enqueue(
+      () => setRemapAction(id, next, scope(status)), `${label}: macro saved.`, control, persistAfterClose);
+    const save = (next: Macro, control: string) => {
+      if (!mounted.current) return Promise.resolve();
+      show(next);
+      return write(next, control);
+    };
+    const pick = (index: number, key: string) => {
+      if (!mounted.current || key === macroKey(macro, index)) return;
+      const next = withKey(macro, index, key);
+      // The same key moved up into the place of the one left out.
+      if (macroKey(next, index) === macroKey(macro, index)) setRedrawn((times) => times + 1);
+      void save(next, `${id}-${index}`);
+    };
+    return <>
+      {Array.from({ length: macroRows(macro) }, (_, index) => <PanelSectionRow key={index}>
+        <DropdownItem
+          key={redrawn}
+          label={keyLabel(index)}
+          description={failure(`${id}-${index}`)}
+          selectedOption={macroKey(macro, index)}
+          rgOptions={keyOptions(status, index).map((key) => ({ data: key.id, label: key.label }))}
+          disabled={disabled}
+          onChange={({ data }) => pick(index, String(data))}
+        />
+      </PanelSectionRow>)}
+      <PanelSectionRow>
+        <Switch label={TOGETHER_LABEL} description={failure(`${id}-together`) ?? TOGETHER_NOTE} checked={macro.together} disabled={disabled}
+          onChange={(together) => save(withTogether(macro, together), `${id}-together`)} />
+      </PanelSectionRow>
+      {!macro.together && <PanelSectionRow>
+        <SliderField label={GAP_LABEL} description={failure(`${id}-gap`)} value={macro.gap_ms} min={GAP.min} max={GAP.max} step={GAP.step}
+          showValue valueSuffix=" ms" disabled={disabled}
+          onChange={(value) => {
+            if (!mounted.current) return;
+            const next = withGap(macro, Math.round(value));
+            readRevision.current += 1;
+            show(next);
+            clearTimeout(gapTimer.current);
+            gapWrite.current = () => void write(next, `${id}-gap`, true);
+            gapTimer.current = setTimeout(flushGap, 450);
+          }} />
+      </PanelSectionRow>}
+    </>;
+  };
 
   return <>
   <PanelSection title="Button mapping">
@@ -273,7 +347,10 @@ export const RemapPage: FC<{ visible?: boolean }> = ({ visible: tabShown = true 
           }}
         />
       </PanelSectionRow>}
-      {BUTTONS.map(({ id, label, note }) => dropdown(id, status[`${id}_action`], label, note))}
+      {BUTTONS.map((button) => <Fragment key={button.id}>
+        {dropdown(button.id, status[`${button.id}_action`], button.label, buttonNote(status, button))}
+        {macroEditor(button)}
+      </Fragment>)}
       {/* The page's last row: always enabled; the mutation queue orders presses. */}
       <PanelSectionRow>
         <ButtonItem layout="below" description={failure("defaults")}

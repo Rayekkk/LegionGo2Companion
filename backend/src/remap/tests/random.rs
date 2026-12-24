@@ -10,16 +10,28 @@ use super::*;
 use crate::core::testing::random::{any_json, cases, damage, with_other};
 use crate::remap::profile::replace_name;
 
-fn action() -> impl Strategy<Value = String> {
+/// The name of an action.
+fn name() -> impl Strategy<Value = String> {
     select(ACTION_LABELS.to_vec()).prop_map(|(id, _)| id.to_owned())
+}
+
+fn action() -> impl Strategy<Value = Action> {
+    let keys = prop::sample::subsequence(vec!["a", "f1", "super", "slash", "9"], 2..=5);
+    (name(), keys, 10..=1000u16, any::<bool>()).prop_map(|(name, keys, gap, together)| {
+        let keys = json!({"keys": keys, "gap_ms": gap, "together": together});
+        match name.as_str() {
+            "macro" => Action::Macro(Macro::read(&keys).unwrap()),
+            _ => Action::Named(name),
+        }
+    })
 }
 
 const BUTTON_IDS: [&str; 4] = ["desktop", "page", "m1", "m2"];
 
 /// An action for some of the buttons; the others have Default.
-fn actions() -> impl Strategy<Value = BTreeMap<&'static str, String>> {
+fn actions() -> impl Strategy<Value = BTreeMap<&'static str, Action>> {
     prop::collection::btree_map(select(BUTTON_IDS.to_vec()), action(), 0..=4).prop_map(|mut all| {
-        all.retain(|_, action| action != "default");
+        all.retain(|_, action| action.name() != "default");
         all
     })
 }
@@ -47,13 +59,13 @@ fn block(source: &str, name: &str, events: &str) -> String {
 }
 
 fn events() -> impl Strategy<Value = Vec<(String, String)>> {
-    let kind = select(vec!["gamepad", "mouse", "keyboard"]).prop_map(str::to_owned);
+    let kind = select(vec!["gamepad", "mouse", "keyboard", "dbus"]).prop_map(str::to_owned);
     prop::collection::vec((kind, "[A-Za-z0-9]{1,10}"), 0..4)
 }
 
 fn written(events: &[(String, String)]) -> String {
     let event = |(kind, value): &(String, String)| match kind.as_str() {
-        "keyboard" => format!("  - keyboard: {value}\n"),
+        "keyboard" | "dbus" => format!("  - {kind}: {value}\n"),
         _ => format!("  - {kind}:\n      button: {value}\n"),
     };
     events.iter().map(event).collect()
@@ -98,7 +110,7 @@ proptest! {
 
     #[test]
     fn a_mapping_gives_its_source_and_events(
-        events in events(), name in "[ -~]{0,12}", bad in select(vec!["  - dial: X\n", "  - gamepad:\n", "  - keyboard:\n", "    x\n"]),
+        events in events(), name in "[ -~]{0,12}", bad in select(vec!["  - dial: X\n", "  - gamepad:\n", "  - keyboard:\n", "  - dbus:\n", "    x\n"]),
         at in any::<Index>()
     ) {
         for source in ["Keyboard", "QuickAccess2", "LeftStickTouch", "RightStickTouch"] {
@@ -139,7 +151,7 @@ proptest! {
         for button in BUTTON_IDS {
             let previous_actions = Some(previous_actions(&built, &state).unwrap());
             let mut state = RemapState { previous_actions, ..state.clone() };
-            state.set_action(button, &next);
+            state.set_action(button, next.clone());
             let again = build_profile(&built, &state).unwrap();
             prop_assert!(profile_matches(&again, &state));
             prop_assert_eq!(others(&again), others(&base));
@@ -199,7 +211,7 @@ proptest! {
     #[test]
     fn the_saved_state_reads_back_the_same(
         base in prop::option::of(profile()), on in any::<bool>(), actions in actions(),
-        previous_actions in prop::option::of(prop::collection::btree_map(select(BUTTON_IDS.to_vec()), action(), 0..=4)),
+        previous_actions in prop::option::of(prop::collection::btree_map(select(BUTTON_IDS.to_vec()), name(), 0..=4)),
         games in games()
     ) {
         let state = RemapState {

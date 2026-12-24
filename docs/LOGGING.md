@@ -102,6 +102,9 @@ of time names its `modules`; a slow start says its `seconds`. Applied TDP limits
 `operation` names it). Removing the display script of 2.3.0 and older is
 `display.old_script_cleanup` with its `outcome`.
 
+Macros that stopped by themselves are `remap.macros_stopped` with the `stage` that failed, `bus` or `keyboard`; the module
+starts them again.
+
 Examples of useful boundaries include:
 
 - RPC start, returned success/failure, rejection and caller cancellation;
@@ -149,7 +152,7 @@ display detection) stay silent until they first fail, then record the failure
 and the recovery.
 
 New structured events use selected scalar fields. They do not record RPC
-arguments, whole settings or profiles, game names/history, session capabilities,
+arguments, whole settings or profiles, the keys of macros, game names/history, session capabilities,
 credentials, SSIDs/BSSIDs, controller serials or packet contents. Text has
 additional redaction, but code must not rely on regular expressions to make
 arbitrary input safe: log fixed codes and exception metadata instead.

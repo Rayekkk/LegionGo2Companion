@@ -21,6 +21,32 @@ export const scope = status => status?.per_game ? status.app_id : "";
 export const enableNote = status => `Change what the Desktop, Page, M1 and M2 buttons do.${
   status?.enabled && !status.active ? " Waiting to reapply…" : ""}`;
 
+const MOST_KEYS = 5;
+/** What the button types; null when its action is not a macro. */
+export const macroOf = (status, button) => status?.[`${button}_action`] === "macro" ? status[`${button}_macro`] || null : null;
+/** How many key rows the editor shows: those in use and an empty one, up to the fifth. */
+export const macroRows = macro => macro ? Math.min(MOST_KEYS, macro.keys.length + 1) : 0;
+/** The id of a key by its place, "" for the empty row. */
+export const macroKey = (macro, index) => macro?.keys[index] ?? "";
+export const keyLabel = index => `Key ${index + 1}`;
+/** A macro has at least two keys: only the later ones can be left out. */
+export const keyOptions = (status, index) => (index > 1 ? [{ id: "", label: "Not used" }] : []).concat(Array.from(status?.macro_keys || []));
+const macroWith = (macro, change) => Object.assign({ keys: Array.from(macro.keys), gap_ms: macro.gap_ms, together: macro.together }, change);
+/** The macro with another key at this place: "" leaves it out, and one in the empty row is added. */
+export const withKey = (macro, index, key) => {
+  const keys = Array.from(macro.keys);
+  if (key) keys.splice(index, 1, key); else keys.splice(index, 1);
+  return macroWith(macro, { keys });
+};
+export const withGap = (macro, gap_ms) => macroWith(macro, { gap_ms });
+export const withTogether = (macro, together) => macroWith(macro, { together });
+export const TOGETHER_LABEL = "Press together";
+export const TOGETHER_NOTE = "Holds all keys at once, for shortcuts like Ctrl+C.";
+export const GAP_LABEL = "Gap between keys";
+export const GAP = { min: 10, max: 1000, step: 10 };
+export const buttonNote = (status, button) => macroOf(status, button.id)
+  ? "Some online games ban macros. Macros don't work in FPS mode." : button.note;
+
 export const CONTROLLER_TITLE = "Controller type";
 export const CONTROLLER_LABEL = "Steam sees";
 export const KEEP_TITLE = "Keep this controller?";

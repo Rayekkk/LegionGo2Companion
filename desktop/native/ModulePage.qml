@@ -84,6 +84,17 @@ RowLayout {
         pendingMethod=method; pendingArgs=args; confirmation=text; pendingAction=null;
         dialog.title=title || "Confirm change"; dialog.okText=okText || "OK"; dialog.danger=!!danger; dialog.open();
     }
+    // The editor under a button whose action is a macro.
+    function macroFields(button) {
+        const status=()=>s("remap_get_status"),macro=()=>Remap.macroOf(status(),button.id);
+        const save=next=>change("remap_set_action",[button.id,next,Remap.scope(status())]);
+        const row=(label,extra)=>Object.assign({join:true,name:button.label+" "+label,visible:()=>!!macro(),available:()=>Remap.mappingEditable(status())},extra);
+        return [0,1,2,3,4].map(i=>choices(Remap.keyLabel(i),()=>Remap.macroKey(macro(),i),v=>{ if(v!==Remap.macroKey(macro(),i))save(Remap.withKey(macro(),i,v)); },
+            ()=>Remap.keyOptions(status(),i),row(Remap.keyLabel(i),{visible:()=>Remap.macroRows(macro())>i}))).concat([
+            field(Remap.TOGETHER_LABEL,"toggle",()=>macro()?.together,v=>save(Remap.withTogether(macro(),v)),row(Remap.TOGETHER_LABEL,{note:Remap.TOGETHER_NOTE})),
+            number(Remap.GAP_LABEL,()=>macro()?.gap_ms ?? Remap.GAP.min,v=>save(Remap.withGap(macro(),v)),Remap.GAP.min,Remap.GAP.max,
+                row(Remap.GAP_LABEL,{step:Remap.GAP.step,suffix:" ms",visible:()=>macro()?.together===false}))]);
+    }
     // A confirmed local step (discarding a draft), not an RPC.
     function confirmAction(text,title,okText,action) { confirm("",[],text,title,okText,false); pendingAction=action; }
     function confirmed() {
@@ -453,8 +464,9 @@ RowLayout {
                     ()=>Remap.USES,{kind:"options",visible:()=>Remap.mappingEditable(s("remap_get_status")) && !!s("remap_get_status").app_id,
                         note:()=>Tdp.scopeNote(Remap.gameUse(s("remap_get_status")),gameTitle(s("remap_get_status").app_id))}),
                 // As in Decky: the choices wait for mapping to be on, and an unsupported controller shows none of them.
-                ...Remap.BUTTONS.map(b=>choices(b.label,()=>s("remap_get_status")[b.id+"_action"],v=>change("remap_set_action",[b.id,v,Remap.scope(s("remap_get_status"))]),()=>s("remap_get_status").actions || [],
-                    {note:b.note,visible:()=>s("remap_get_status").supported===true,available:()=>Remap.mappingEditable(s("remap_get_status"))})),
+                ...Remap.BUTTONS.map(b=>[choices(b.label,()=>s("remap_get_status")[b.id+"_action"],v=>change("remap_set_action",[b.id,v,Remap.scope(s("remap_get_status"))]),()=>s("remap_get_status").actions || [],
+                    {note:()=>Remap.buttonNote(s("remap_get_status"),b),visible:()=>s("remap_get_status").supported===true,available:()=>Remap.mappingEditable(s("remap_get_status"))}),
+                    ...macroFields(b)]).reduce((all,own)=>all.concat(own),[]),
                 action("Restore defaults","remap_restore_defaults",()=>[Remap.scope(s("remap_get_status"))],{button:"Restore",visible:()=>s("remap_get_status").supported===true})
             ]},{title:Remap.CONTROLLER_TITLE,icon:"controller",visible:()=>Remap.controllerShown(s("remap_get_status")),fields:[
                 choices(Remap.CONTROLLER_LABEL,()=>Remap.controllerValue(s("remap_get_status")),v=>{ if(v!==Remap.controllerValue(s("remap_get_status")))change("remap_set_controller",[v]); },
@@ -658,6 +670,7 @@ RowLayout {
                     choices:modelData.choices?modelData.choices():[]
                     minimum:typeof modelData.minimum==="function"?modelData.minimum():modelData.minimum || 0
                     maximum:typeof modelData.maximum==="function"?modelData.maximum():modelData.maximum || 100
+                    step:modelData.step || 1
                     visible:section.open && (modelData.visible?modelData.visible():true)
                     enabled:tick>=0 && panel.fieldEnabled(section.modelData.owner,modelData)
                     onEdited:function(value) { modelData.set(value); }

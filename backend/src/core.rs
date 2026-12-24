@@ -42,6 +42,8 @@
 pub mod active_app;
 pub mod clock;
 pub mod conflict;
+#[cfg(target_os = "linux")]
+pub mod dbus;
 pub mod device;
 pub mod life;
 pub mod root;

@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use dk::Error;
 use serde_json::{Map, Value, json};
 
+use super::macros::{Macro, Macros};
 use crate::core::active_app::{DEFAULT_APP, app_id};
 
 pub(crate) const MAX_PROFILE_BYTES: usize = 128 * 1024;
@@ -22,7 +23,10 @@ pub(crate) const BUTTONS: [(&str, &str, &str); 4] = [
     ("m2", "RightStickTouch", "M2"),
 ];
 
-pub(crate) const ACTION_LABELS: [(&str, &str); 32] = [
+/// The name of every macro: the profile is the same whatever it types.
+pub(crate) const MACRO: &str = "macro";
+
+pub(crate) const ACTION_LABELS: [(&str, &str); 33] = [
     ("default", "Default"),
     ("keyboard", "On-screen keyboard"),
     ("screenshot", "Screenshot"),
@@ -54,6 +58,7 @@ pub(crate) const ACTION_LABELS: [(&str, &str); 32] = [
     ("f10", "F10"),
     ("f11", "F11"),
     ("f12", "F12"),
+    (MACRO, "Macro"),
     ("disabled", "Disabled"),
 ];
 
@@ -78,7 +83,7 @@ fn in_state(button: &str) -> bool {
 
 /// Whether 3.0.0 reads this in `previous_actions`; one action it does not know makes it refuse all of `state`.
 fn previous_in_state(button: &str, action: &str) -> bool {
-    in_state(button) && !matches!(action, "tab" | "middle_click")
+    in_state(button) && !matches!(action, "tab" | "middle_click" | MACRO)
 }
 
 pub(crate) fn is_valid_action(action: &str) -> bool {
@@ -94,20 +99,62 @@ pub(crate) fn actions_json() -> Value {
     )
 }
 
+/// What a button does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Action {
+    /// One of [`ACTION_LABELS`], never [`MACRO`].
+    Named(String),
+    Macro(Macro),
+}
+
+impl Action {
+    pub(crate) fn name(&self) -> &str {
+        match self {
+            Self::Named(name) => name,
+            Self::Macro(_) => MACRO,
+        }
+    }
+
+    /// From the panel or the file. A macro without its keys is none.
+    pub(crate) fn read(value: &Value) -> Result<Self, Error> {
+        match value {
+            Value::Object(_) => Macro::read(value).map(Self::Macro),
+            Value::String(name) if is_valid_action(name) && name != MACRO => {
+                Ok(Self::Named(name.clone()))
+            }
+            _ => Err(remap_err("Unsupported button or action.")),
+        }
+    }
+
+    fn to_json(&self) -> Value {
+        match self {
+            Self::Named(name) => json!(name),
+            Self::Macro(keys) => keys.to_json(),
+        }
+    }
+}
+
+type Actions = BTreeMap<&'static str, Action>;
+
+fn saved_actions(actions: &Actions) -> Value {
+    let saved = actions.iter();
+    saved.map(|(button, a)| (*button, a.to_json())).collect()
+}
+
 /// The buttons of one game.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct GameButtons {
     /// False: kept for later, the game uses the global ones.
     pub active: bool,
     /// By button; one that is missing has the global action.
-    pub actions: BTreeMap<&'static str, String>,
+    pub actions: Actions,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RemapState {
     pub enabled: bool,
     /// The global ones, by button; one that is missing has `default`.
-    pub actions: BTreeMap<&'static str, String>,
+    pub actions: Actions,
     /// By app id.
     pub games: BTreeMap<String, GameButtons>,
     /// The running game, "" for none. Not saved.
@@ -127,25 +174,41 @@ impl RemapState {
     }
 
     fn global(&self, button: &str) -> &str {
-        self.actions.get(button).map_or("default", String::as_str)
+        self.actions.get(button).map_or("default", Action::name)
+    }
+
+    /// `None`: Default.
+    fn chosen(&self, button: &str) -> Option<&Action> {
+        let own = self.games.get(self.scope());
+        own.and_then(|own| own.actions.get(button))
+            .or_else(|| self.actions.get(button))
     }
 
     /// The action that counts now: the running game's or the global one.
     pub(crate) fn action(&self, button: &str) -> &str {
-        let own = self.games.get(self.scope());
-        own.and_then(|own| own.actions.get(button))
-            .map_or_else(|| self.global(button), String::as_str)
+        self.chosen(button).map_or("default", Action::name)
+    }
+
+    /// The macros that count now.
+    pub(crate) fn macros(&self) -> Macros {
+        let own = BUTTONS
+            .into_iter()
+            .filter_map(|(button, ..)| match self.chosen(button)? {
+                Action::Macro(keys) => Some((button, keys.clone())),
+                Action::Named(_) => None,
+            });
+        own.collect()
     }
 
     /// Change what [`RemapState::action`] reads.
-    pub(crate) fn set_action(&mut self, button: &'static str, action: &str) {
+    pub(crate) fn set_action(&mut self, button: &'static str, action: Action) {
         let scope = self.scope().to_owned();
         if let Some(own) = self.games.get_mut(&scope) {
-            own.actions.insert(button, action.to_owned());
-        } else if action == "default" {
+            own.actions.insert(button, action);
+        } else if action.name() == "default" {
             self.actions.remove(button);
         } else {
-            self.actions.insert(button, action.to_owned());
+            self.actions.insert(button, action);
         }
     }
 
@@ -158,7 +221,13 @@ impl RemapState {
                     "The limit of games with their own buttons has been reached.",
                 ));
             }
-            let actions = BUTTONS.map(|(button, ..)| (button, self.global(button).to_owned()));
+            let actions = BUTTONS.map(|(button, ..)| {
+                let global = self.actions.get(button).cloned();
+                (
+                    button,
+                    global.unwrap_or(Action::Named("default".to_owned())),
+                )
+            });
             let actions = actions.into();
             let own = GameButtons {
                 active: on,
@@ -177,10 +246,10 @@ impl RemapState {
         if let Some(map) = raw.as_object() {
             state.enabled = map.get("enabled") == Some(&Value::Bool(true));
             for (button, ..) in BUTTONS.into_iter().filter(|b| in_state(b.0)) {
-                if let Some(val) = map.get(&format!("{button}_action")).and_then(Value::as_str)
-                    && is_valid_action(val)
+                if let Some(Ok(action @ Action::Named(_))) =
+                    map.get(&format!("{button}_action")).map(Action::read)
                 {
-                    state.set_action(button, val);
+                    state.set_action(button, action);
                 }
             }
             if let Some(base) = map.get("baseline_profile").and_then(Value::as_str)
@@ -203,14 +272,15 @@ impl RemapState {
             }
         }
         for (button, ..) in BUTTONS {
-            let saved = |key: &str| {
-                let action = extras[key][button].as_str();
-                action.filter(|action| is_valid_action(action))
-            };
-            if let Some(action) = saved("buttons").filter(|_| !in_state(button)) {
+            // of Desktop and Page only a macro, which `state` has as Default; a choice made in 3.0.0 counts more
+            if let Ok(action) = Action::read(&extras["buttons"][button])
+                && (!in_state(button)
+                    || action.name() == MACRO && state.global(button) == "default")
+            {
                 state.set_action(button, action);
             }
-            if let Some(action) = saved("previous") {
+            let previous = extras["previous"][button].as_str();
+            if let Some(action) = previous.filter(|action| is_valid_action(action)) {
                 let previous = state.previous_actions.get_or_insert_default();
                 previous.entry(button).or_insert(action.to_owned());
             }
@@ -220,9 +290,7 @@ impl RemapState {
                 continue;
             }
             let actions = BUTTONS.into_iter().filter_map(|(button, ..)| {
-                let action = saved["buttons"][button].as_str();
-                let action = action.filter(|action| is_valid_action(action))?;
-                Some((button, action.to_owned()))
+                Some((button, Action::read(&saved["buttons"][button]).ok()?))
             });
             let own = GameButtons {
                 active: saved["active"] == true,
@@ -243,10 +311,14 @@ impl RemapState {
             };
             json!({"desktop": known("desktop"), "page": known("page")})
         });
+        let known = |button| match self.global(button) {
+            MACRO => "default",
+            action => action,
+        };
         json!({
             "enabled": self.enabled,
-            "desktop_action": self.global("desktop"),
-            "page_action": self.global("page"),
+            "desktop_action": known("desktop"),
+            "page_action": known("page"),
             "baseline_profile": self.baseline_profile,
             "previous_actions": previous,
         })
@@ -255,15 +327,15 @@ impl RemapState {
     /// The keys of `extras` that are ours to write.
     pub(crate) fn extras_json(&self) -> Map<String, Value> {
         let mut buttons = self.actions.clone();
-        buttons.retain(|button, _| !in_state(button));
+        buttons.retain(|button, action| !in_state(button) || action.name() == MACRO);
         let mut previous = self.previous_actions.clone().unwrap_or_default();
         previous.retain(|button, action| !previous_in_state(button, action));
         let games = self.games.iter().map(|(id, own)| {
-            let own = json!({"active": own.active, "buttons": own.actions});
+            let own = json!({"active": own.active, "buttons": saved_actions(&own.actions)});
             (id.clone(), own)
         });
         Map::from_iter([
-            ("buttons".to_owned(), json!(buttons)),
+            ("buttons".to_owned(), saved_actions(&buttons)),
             ("games".to_owned(), games.collect()),
             ("previous".to_owned(), json!(previous)),
         ])
@@ -456,6 +528,7 @@ pub(crate) fn action_events(
         "left_click" => vec![("mouse", "Left")],
         "right_click" => vec![("mouse", "Right")],
         "middle_click" => vec![("mouse", "Middle")],
+        MACRO => return Ok(vec![("dbus", format!("companion_{button}"))]),
         "disabled" => vec![],
         _ => return Err(Error::refusal("unsupported button action")),
     };
@@ -482,11 +555,7 @@ pub(crate) fn render_mapping(button: &str, action: &str) -> Result<String, Error
                 out.push_str(&value);
                 out.push('\n');
             }
-            _ => {
-                out.push_str("  - keyboard: ");
-                out.push_str(&value);
-                out.push('\n');
-            }
+            _ => out.push_str(&format!("  - {kind}: {value}\n")),
         }
     }
     Ok(out)
@@ -529,12 +598,15 @@ pub(crate) fn events_for_block(block: &str) -> Option<Vec<(String, String)>> {
             idx += 2;
             continue;
         }
-        if let Some(rest) = line.strip_prefix("  - keyboard:") {
-            let key = rest.trim();
-            if key.is_empty() || key.contains(char::is_whitespace) {
+        let named = ["keyboard", "dbus"].into_iter().find_map(|kind| {
+            let rest = line.strip_prefix("  - ")?.strip_prefix(kind)?;
+            Some((kind, rest.strip_prefix(':')?.trim()))
+        });
+        if let Some((kind, value)) = named {
+            if value.is_empty() || value.contains(char::is_whitespace) {
                 return None;
             }
-            events.push(("keyboard".to_owned(), key.to_owned()));
+            events.push((kind.to_owned(), value.to_owned()));
             idx += 1;
             continue;
         }
@@ -753,7 +825,7 @@ pub(crate) fn owned_actions<'a>(state: &'a RemapState, button: &str) -> Vec<&'a 
     let mut actions = vec![state.action(button)];
     let previous = state.previous_actions.iter().filter_map(|p| p.get(button));
     let games = state.games.values().filter_map(|g| g.actions.get(button));
-    let more = previous.chain(games).map(String::as_str);
+    let more = previous.map(String::as_str).chain(games.map(Action::name));
     for action in std::iter::once(state.global(button)).chain(more) {
         if !actions.contains(&action) {
             actions.push(action);

@@ -103,10 +103,10 @@ impl Core {
         match result {
             Ok(answer) if answer.get("ok").is_some_and(Value::is_boolean) => Ok(answer),
             Ok(state) => Ok(ok(Some(state))),
-            // without the fields only the core reads
             // The panel asks for it at every wake, when SteamOS may be looking for updates: no warning in Decky's log. The
             // vibration's own watch does it after the pause.
             Err(e) if rpc == "vibe_reapply" && e.name() == PAUSED => Ok(fail(PAUSED_TEXT, None)),
+            // without the fields only the core reads
             Err(e) if e.is_refusal() => {
                 Err(Error::new(e.name().to_owned(), e.message()).into_refusal())
             }

@@ -18,7 +18,7 @@ same controls are also available as a native [Desktop app](#desktop-app).
 | [Fan Control](#fan-control) | Draw your own fan curve with touch or controller and see the measured fan speed and temperature |
 | [Vibration](#vibration) | Set handle vibration and touchpad feedback, also per game |
 | [Lighting](#lighting) | Set the stick-light effect, colour, brightness and speed, and switch the power-button light |
-| [Button mapping](#button-mapping) | Give the Desktop, Page, M1 and M2 buttons your own actions, also for a single game |
+| [Button mapping](#button-mapping) | Give the Desktop, Page, M1 and M2 buttons your own actions or macros, also for a single game |
 | [Gyro & touchpad](#gyro--touchpad) | Choose which controller's gyro Steam uses, test the gyro and touchpad, and set when the detached controllers turn off and the mouse sensitivity |
 | [Controller firmware](#controller-firmware) | Update the controllers and their receiver with Lenovo's firmware (experimental) |
 | [Battery](#battery) | Limit charging to about 80% and see the console and both controller batteries |
@@ -284,7 +284,8 @@ available. The power-button light needs the BIOS to describe the light as explai
 Turn on **Enable button mapping**, then choose actions for the left controller's
 **Desktop button** (upper extra button) and **Page button** (lower extra button), and for
 **M1** and **M2**: Steam menus, the on-screen keyboard, screenshots, Steam zoom (Steam + LB),
-window switching, navigation keys, Tab, left, right or middle mouse clicks, F1–F12 or **Disabled**.
+window switching, navigation keys, Tab, left, right or middle mouse clicks, F1–F12, a
+[macro](#macros) or **Disabled**.
 
 <a href="screenshots/button-remapper.png"><img src="screenshots/button-remapper.png" alt="Separate Desktop and Page button mappings" width="360"></a>
 
@@ -293,6 +294,23 @@ window switching, navigation keys, Tab, left, right or middle mouse clicks, F1�
 **Settings for &lt;game&gt;** (while a game runs) chooses **Global** or **This game**. The first time, **This game**
 starts with your global actions; what you change then, also with **Restore defaults**, is for that game only. **Global**
 keeps the game's own actions for later: choose **This game** again to bring them back.
+
+#### Macros
+
+**Macro** makes one press of a button type 2 to 5 keys. Its settings are right under the button:
+
+- **Key 1** to **Key 5**: letters, digits, punctuation, F1–F12, arrows and navigation keys, Ctrl, Shift, Alt and Super.
+  They are named as on a US keyboard. **Not used** leaves a key out.
+- **Press together** holds all of them at once, for shortcuts like Ctrl+C. Ctrl+Alt with Delete or an F key is refused:
+  the system uses those.
+- **Gap between keys** is the pause between them, 10 to 1000 ms. Each key is held for 50 ms.
+
+> [!WARNING]
+> Some online games ban macros. Check the rules of your game first; you use them at your own risk.
+
+A macro plays once for each press, also when you keep the button pressed, and presses while it plays do not count.
+Leaving the game, changing the macro or putting the console to sleep ends it and releases its keys. Macros do not work
+in FPS mode, like all of button mapping. Choosing another action for the button deletes its macro.
 
 <details>
 <summary><b>How mappings are applied</b></summary>
@@ -303,6 +321,10 @@ elsewhere.
 
 A change waits up to two seconds for a pressed Desktop, Page, M1 or M2 button to be released, so
 that no key stays pressed.
+
+Macros come from a virtual keyboard, **Legion Go 2 Companion Macros**, which is there only while a button has a macro.
+Version 3.0.0 has no macros and shows such a button as **Default**. If you go back to it while a macro is in use and M1 or M2
+does nothing, turn button mapping off before the change, or load another InputPlumber profile (a restart does it too).
 
 A game's own actions apply while Steam shows that game in front and give way to the global ones when it ends. When
 Steam does not say which game is in front, for example in Desktop Mode, the last one counts for as long as it runs.
@@ -765,7 +787,7 @@ settings and verifies the interface it uses.
 | CPU Boost / EPP | Kernel CPU policy controls under sysfs |
 | Package power | RAPL energy counters |
 | Haptics / joystick RGB | `hid-lenovo-go` sysfs controls |
-| Button mappings | InputPlumber's D-Bus profile API |
+| Button mappings | InputPlumber's D-Bus profile API; macros through a `uinput` keyboard |
 | Controller sleep / mouse sensitivity | `hid-lenovo-go` sysfs controls |
 | Controller gyro | Lenovo IMU bypass controls and InputPlumber D-Bus event filters |
 | Passive diagnostics | Read-only copies of native and virtual controller HID reports during an explicit test |

@@ -2,6 +2,7 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 
 mod games;
+mod macros;
 mod random;
 mod target;
 
@@ -13,10 +14,12 @@ use std::time::Duration;
 use dk::Error;
 use serde_json::{Value, json};
 
+use super::macros::{Macro, MacroPlayer, Macros};
 use super::profile::{
-    ACTION_LABELS, BUTTONS, GameButtons, PROFILE_NAME, RemapState, action_events, build_profile,
-    events_for_block, join_profile, mapping_blocks, previous_actions, profile_matches,
-    profile_name, render_mapping, restore_confirmed, source_for_block, valid_profile,
+    ACTION_LABELS, Action, BUTTONS, GameButtons, PROFILE_NAME, RemapState, action_events,
+    build_profile, events_for_block, join_profile, mapping_blocks, previous_actions,
+    profile_matches, profile_name, render_mapping, restore_confirmed, source_for_block,
+    valid_profile,
 };
 use super::{RealHw, Remap, RemapHw, remap_err};
 use crate::core::root::Root;
@@ -89,6 +92,11 @@ struct FakeState {
     pad_reads: usize,
     fail_pad: Option<String>,
     fps: bool,
+    /// What the player of macros was told, and how many profiles had been loaded by then.
+    played: Vec<(String, usize)>,
+    /// It ended by itself, or cannot be set.
+    player_ended: bool,
+    fail_player: bool,
 }
 
 impl Default for FakeState {
@@ -119,6 +127,9 @@ impl Default for FakeState {
             pad_reads: 0,
             fail_pad: None,
             fps: false,
+            played: Vec::new(),
+            player_ended: false,
+            fail_player: false,
         }
     }
 }
@@ -229,6 +240,54 @@ impl RemapHw for FakeHw {
     fn fps_mode(&self, _op: &Op) -> bool {
         self.state.lock().unwrap().fps
     }
+
+    fn player(&self, _env: &Env) -> Result<Box<dyn MacroPlayer>, Error> {
+        let player = FakePlayer(self.state.clone());
+        player.note("made".to_owned());
+        Ok(Box::new(player))
+    }
+}
+
+struct FakePlayer(Arc<Mutex<FakeState>>);
+
+impl FakePlayer {
+    fn note(&self, what: String) {
+        let mut state = self.0.lock().unwrap();
+        let loaded = state.load_calls;
+        state.played.push((what, loaded));
+    }
+}
+
+impl MacroPlayer for FakePlayer {
+    fn set(&mut self, game: &str, macros: &Macros) -> Result<(), Error> {
+        let keys =
+            |(button, keys): (&&str, &Macro)| format!(" {button}={}", keys.to_json()["keys"]);
+        self.note(format!(
+            "{game}:{}",
+            macros.iter().map(keys).collect::<String>()
+        ));
+        let mut state = self.0.lock().unwrap();
+        state.player_ended = state.fail_player;
+        match state.fail_player {
+            true => Err(remap_err("no player")),
+            false => Ok(()),
+        }
+    }
+
+    fn works(&self) -> bool {
+        !self.0.lock().unwrap().player_ended
+    }
+}
+
+impl Drop for FakePlayer {
+    fn drop(&mut self) {
+        self.note("gone".to_owned());
+    }
+}
+
+/// An action of the panel's list.
+fn named(name: &str) -> Action {
+    Action::Named(name.to_owned())
 }
 
 const KEYBOARD: &str = "/org/shadowblip/InputPlumber/devices/target/keyboard0";
@@ -907,7 +966,7 @@ fn profiles_are_read_and_built_as_in_2_5_0() {
                 actions: ["desktop", "page"]
                     .into_iter()
                     .zip(built["actions"].as_array().unwrap())
-                    .map(|(button, action)| (button, action.as_str().unwrap().to_owned()))
+                    .map(|(button, action)| (button, named(action.as_str().unwrap())))
                     .collect(),
                 baseline_profile: Some(profile.into()),
                 ..RemapState::default()
@@ -924,7 +983,7 @@ fn profiles_are_read_and_built_as_in_2_5_0() {
 
 #[test]
 fn every_action_is_the_one_of_2_5_0() {
-    let new = ["tab", "middle_click"];
+    let new = ["tab", "middle_click", "macro"];
     let actions = vectors("remap_actions");
     assert_eq!(actions.len(), 2 * (ACTION_LABELS.len() - new.len()));
     for case in actions {
@@ -1196,7 +1255,7 @@ fn an_unfinished_change_of_m1_to_default_is_finished() {
 fn a_bad_entry_in_extras_is_left_out_alone() {
     run(async {
         let read = |extras: Value| RemapState::sanitize(&json!({}), &extras).unwrap().actions;
-        let m2 = BTreeMap::from([("m2", "f3".to_owned())]);
+        let m2 = BTreeMap::from([("m2", named("f3"))]);
         for bad in [
             json!("jump"),
             json!(7),

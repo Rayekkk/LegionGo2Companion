@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 
-//! Messages of the bus with random data: the fan's guardian must not fall over one.
+//! Messages of the bus with random data: neither the fan's guardian nor a macro may fall over one.
 
 use proptest::prelude::*;
 use proptest::sample::{Index, select};
@@ -9,8 +9,11 @@ use proptest::sample::{Index, select};
 use super::*;
 use crate::core::testing::random::{cases, damage};
 
+const MANAGER: &str = "org.freedesktop.login1.Manager";
+const TROUBLE: &str = "The bus is unavailable.";
+
 /// A message as a program on the bus may write it, in either byte order, with one number and these texts.
-fn message(
+pub fn message(
     little: bool,
     kind: u8,
     number: (u8, u32),
@@ -59,6 +62,7 @@ proptest! {
         prop_assert_eq!(size, Some(data.len()));
         let read = Message::parse(&data, &mut vec![]).unwrap();
         prop_assert_eq!((&read.interface, &read.member), (&interface, &member));
+        prop_assert!(read.directed);
         prop_assert_eq!(&read.signature, &"s".repeat(arguments.len()));
         let mut body = Reader::new(&read.body, true);
         for argument in arguments {
@@ -81,9 +85,26 @@ proptest! {
         prop_assert_eq!(Message::size(&data), Some(data.len()));
         let read = Message::parse(&data, &mut vec![]).unwrap();
         prop_assert!(read.is_signal(MANAGER, member) && !read.is_signal(BUS, member));
+        prop_assert!(!read.directed);
         prop_assert_eq!(read.reader("b").unwrap().u32(), Some(preparing.into()));
         prop_assert!(read.reader("s").is_none(), "not of these types");
         prop_assert_eq!((read.sender, read.reply_to), (sender, reply_to));
+    }
+
+    #[test]
+    fn a_text_with_a_number_is_read_in_either_byte_order(
+        little in any::<bool>(), name in "[a-z_0-9]{0,12}", value in any::<f64>()
+    ) {
+        let number = |n: u32| if little { n.to_le_bytes() } else { n.to_be_bytes() };
+        let mut body = number(name.len() as u32).to_vec();
+        body.extend(name.bytes());
+        body.push(0);
+        pad(&mut body, 8);
+        body.extend(if little { value.to_le_bytes() } else { value.to_be_bytes() });
+        let mut read = Reader::new(&body, little);
+        prop_assert_eq!(read.string(), Some(name));
+        prop_assert_eq!(read.f64().map(f64::to_bits), Some(value.to_bits()));
+        prop_assert_eq!(read.f64(), None, "nothing follows");
     }
 
     #[test]
@@ -154,6 +175,7 @@ fn a_message_has_a_largest_size() {
 fn bus() -> (Bus, UnixStream) {
     let (socket, other) = UnixStream::pair().unwrap();
     let bus = Bus {
+        trouble: TROUBLE,
         socket,
         serial: 0,
         buffer: vec![],
@@ -161,6 +183,28 @@ fn bus() -> (Bus, UnixStream) {
         waiting: VecDeque::new(),
     };
     (bus, other)
+}
+
+/// The bus for one client that only listens to signals: its greeting, `Hello` and the rule it asks for.
+pub fn listened_to(listener: &std::os::unix::net::UnixListener) -> (UnixStream, String) {
+    let (mut bus, _) = bus();
+    bus.socket = listener.accept().unwrap().0;
+    let deadline = monotonic() + 10.0;
+    bus.expect("\0AUTH EXTERNAL ", deadline).unwrap();
+    bus.write(b"OK 0\r\n").unwrap();
+    bus.expect("NEGOTIATE_UNIX_FD", deadline).unwrap();
+    bus.write(b"AGREE_UNIX_FD\r\n").unwrap();
+    bus.expect("BEGIN", deadline).unwrap();
+    let mut answer = |serial, member: &str| {
+        let call = bus.next(10.0).unwrap().unwrap();
+        assert_eq!(call.member, member);
+        let done = message(true, METHOD_RETURN, (5, serial), &[], &[]);
+        bus.write(&done).unwrap();
+        call.reader("s").and_then(|mut body| body.string())
+    };
+    answer(1, "Hello");
+    let rule = answer(2, "AddMatch").unwrap();
+    (bus.socket, rule)
 }
 
 /// Do this in a thread of its own: it has to end.
@@ -190,7 +234,10 @@ fn a_greeting_in_pieces_gets_no_more_time() {
         }
     });
     let greeted = ends(move || bus.expect("OK ", monotonic() + 0.5));
-    assert_eq!(greeted, Err(unavailable(Errno::ETIMEDOUT)));
+    assert_eq!(
+        greeted,
+        Err(Error::os(Some(Errno::ETIMEDOUT as i32), TROUBLE))
+    );
 }
 
 /// 64 signals may come before the answer of a call; they are kept for later.

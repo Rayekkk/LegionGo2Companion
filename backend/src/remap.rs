@@ -5,11 +5,12 @@
 //!
 //! `remap_settings.json` has two keys. `state` is as 3.0.0 wrote it, with the choices for Desktop and Page: 3.0.0
 //! refuses one with more buttons, and keeps a key it does not know. `extras` has the rest: `buttons` (the action of
-//! M1 and M2, absent for Default), `games` (by app id: `active`, and all four `buttons` of that game), `previous`
-//! (theirs before a change that is not confirmed yet, and one of Desktop or Page that 3.0.0 does not know),
-//! `controller` (the chosen kind of virtual pad, absent for Steam Deck) and `target_applied` (the kind we set, until it
-//! is given back).
+//! M1 and M2, absent for Default, and a macro of any button: an object with its keys, `default` in `state`), `games`
+//! (by app id: `active`, and all four `buttons` of that game), `previous` (theirs before a change that is not confirmed
+//! yet, and one of Desktop or Page that 3.0.0 does not know), `controller` (the chosen kind of virtual pad, absent for
+//! Steam Deck) and `target_applied` (the kind we set, until it is given back).
 
+mod macros;
 mod profile;
 mod target;
 #[cfg(test)]
@@ -36,9 +37,10 @@ use crate::core::work::{Monitor, Op};
 use crate::core::{Env, Fut, Module};
 use crate::diag::{Key, shown};
 use crate::inputplumber::{self, INTERFACE, ProcessWatch, SERVICE};
+use macros::{MacroPlayer, keys_json};
 use profile::{
-    BUTTONS, PROFILE_NAME, RemapState, actions_json, build_profile, button_id, expected_blocks,
-    is_valid_action, join_profile, mapping_blocks, mapping_matches, owned_actions,
+    Action, BUTTONS, MACRO, PROFILE_NAME, RemapState, actions_json, build_profile, button_id,
+    expected_blocks, join_profile, mapping_blocks, mapping_matches, owned_actions,
     previous_actions, profile_matches, profile_name, remap_err, replace_name, restore_confirmed,
     source_button, source_for_block, valid_profile,
 };
@@ -74,6 +76,8 @@ trait RemapHw: Send + Sync {
     fn wait_released(&self, root: &Root) -> bool;
     /// Whether the switch on the right controller surely stands on FPS.
     fn fps_mode(&self, op: &Op) -> bool;
+    /// What types the macros; nothing is made before its first `set`.
+    fn player(&self, env: &Env) -> Result<Box<dyn MacroPlayer>, Error>;
 }
 
 struct RealHw;
@@ -101,6 +105,16 @@ impl RemapHw for RealHw {
     fn fps_mode(&self, op: &Op) -> bool {
         crate::controller::fps_mode(op, Console::Go2)
     }
+
+    #[cfg(target_os = "linux")]
+    fn player(&self, env: &Env) -> Result<Box<dyn MacroPlayer>, Error> {
+        Ok(Box::new(macros::Player::new(env)))
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn player(&self, _env: &Env) -> Result<Box<dyn MacroPlayer>, Error> {
+        Err(remap_err("Macros are only supported on Linux."))
+    }
 }
 
 struct Inner {
@@ -112,8 +126,11 @@ struct Inner {
     /// The running game as the panel reported it, "" for none, and when.
     app: String,
     app_at: Option<Duration>,
-    /// The game the buttons were last set for; `None` while no game has its own.
+    /// The game the buttons were last set for; `None` while no game has its own and there is no macro, which a change
+    /// of the game ends.
     set_for: Option<String>,
+    /// Only while a macro is in effect.
+    player: Option<Box<dyn MacroPlayer>>,
     trial: Option<target::Trial>,
     /// A kind of pad could not be set: not again before the next choice, wake or controller event.
     refused: bool,
@@ -133,6 +150,7 @@ impl Inner {
             app: String::new(),
             app_at: None,
             set_for: None,
+            player: None,
             trial: None,
             refused: false,
             died: false,
@@ -381,7 +399,7 @@ impl Worker {
         state: &RemapState,
         adopt_external: bool,
     ) -> Result<(RemapState, String), Error> {
-        let own = state.games.values().any(|own| own.active);
+        let own = state.games.values().any(|own| own.active) || !state.macros().is_empty();
         self.lock().set_for = own.then(|| state.game.clone());
         let (path, _) = self.find_device()?;
         let current = self.get_profile(&path)?;
@@ -399,6 +417,8 @@ impl Worker {
                 "The original InputPlumber profile is unavailable.",
             ));
         }
+        // before the profile: the first press already counts
+        self.set_player(env, &working)?;
         if profile_matches(&current, &working) {
             if working.previous_actions.is_some() {
                 working.previous_actions = None;
@@ -418,6 +438,29 @@ impl Worker {
             self.save_state(env, &working)?;
         }
         Ok((working, applied))
+    }
+
+    fn set_player(&self, env: &Env, state: &RemapState) -> Result<(), Error> {
+        let macros = state.macros();
+        let player = self.lock().player.take();
+        if macros.is_empty() {
+            // dropping it waits for its thread, and `inner` is not held meanwhile
+            drop(player);
+            return Ok(());
+        }
+        let mut player = match player {
+            Some(player) => player,
+            None => self.hw.player(env)?,
+        };
+        let set = player.set(&state.game, &macros);
+        self.lock().player = Some(player);
+        set
+    }
+
+    /// Before the profile is given back: no key is typed or stays pressed after it.
+    fn stop_player(&self) {
+        let player = self.lock().player.take();
+        drop(player);
     }
 
     fn restore_if_owned_locked(&self, env: &Env, state: &RemapState) -> Result<bool, Error> {
@@ -474,6 +517,7 @@ impl Worker {
 
     fn restore_current_if_owned(&self, env: &Env) -> Result<bool, Error> {
         let _guard = self.op_lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.stop_player();
         let state = self.load_state(env)?;
         self.restore_if_owned_locked(env, &state)
     }
@@ -506,9 +550,13 @@ impl Worker {
         out.insert("enabled".into(), json!(state.enabled));
         out.insert("active".into(), json!(false));
         out.insert("drift".into(), json!(false));
+        let macros = state.macros();
         for (button, ..) in BUTTONS {
             out.insert(format!("{button}_action"), json!(state.action(button)));
+            let keys = macros.get(button).map(macros::Macro::to_json);
+            out.insert(format!("{button}_macro"), json!(keys));
         }
+        out.insert("macro_keys".into(), keys_json());
         out.insert("app_id".into(), json!(state.game));
         out.insert("per_game".into(), json!(!state.scope().is_empty()));
         out.insert("actions".into(), actions_json());
@@ -581,6 +629,7 @@ impl Worker {
                     }
                 }
             } else {
+                self.stop_player();
                 let res: Result<(), Error> = (|| {
                     if before.enabled
                         && let Err(exc) = self.restore_if_owned_locked(env, &before)
@@ -631,6 +680,7 @@ impl Worker {
             }
         };
         if !state.enabled {
+            self.stop_player();
             let mut inner = self.lock();
             inner.service_watch.clear();
             inner.set_for = None;
@@ -719,6 +769,10 @@ async fn watch(
         };
         let trial_over = worker.trial_left().is_some_and(|left| left.is_zero());
         let mut check = due || woken || trial_over;
+        if !check && retry_at.is_none() {
+            let inner = worker.lock();
+            check = inner.player.as_ref().is_some_and(|player| !player.works());
+        }
         let per_game = worker.lock().set_for.is_some();
         if !check && per_game {
             // the panel may have stopped reporting
@@ -890,16 +944,27 @@ impl Module for Remap {
                 "remap_set_action" => {
                     let mut it = args.into_iter();
                     let button = it.next().and_then(|v| v.as_str().map(str::to_owned));
-                    let action = it.next().and_then(|v| v.as_str().map(str::to_owned));
                     let button = button.and_then(|button| button_id(&button));
-                    let action = action.filter(|action| is_valid_action(action));
-                    let (Some(button), Some(action)) = (button, action) else {
-                        let w = self.worker();
-                        let state = op.blocking(move |op| w.status(&op.env)).await.ok();
-                        return Ok(fail("Unsupported button or action.", state));
+                    let button = button.ok_or_else(|| remap_err("Unsupported button or action."));
+                    let choice = button.and_then(|button| {
+                        Ok(match it.next().unwrap_or_default() {
+                            // the one it has, or one to start with
+                            Value::String(name) if name == MACRO => (button, None),
+                            action => (button, Some(Action::read(&action)?)),
+                        })
+                    });
+                    let (button, action) = match choice {
+                        Ok(choice) => choice,
+                        Err(exc) => {
+                            let w = self.worker();
+                            let state = op.blocking(move |op| w.status(&op.env)).await.ok();
+                            return Ok(fail(shown(&exc), state));
+                        }
                     };
                     let change = move |state: &mut RemapState| {
-                        state.set_action(button, &action);
+                        let started = || state.macros().remove(button).unwrap_or_default();
+                        let action = action.unwrap_or_else(|| Action::Macro(started()));
+                        state.set_action(button, action);
                         Ok(())
                     };
                     self.mutate_reply(&op, it.next(), change).await
@@ -907,7 +972,7 @@ impl Module for Remap {
                 "remap_restore_defaults" => {
                     let change = |state: &mut RemapState| {
                         for (button, ..) in BUTTONS {
-                            state.set_action(button, "default");
+                            state.set_action(button, Action::Named("default".to_owned()));
                         }
                         Ok(())
                     };

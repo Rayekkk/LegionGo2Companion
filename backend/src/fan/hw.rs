@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 use std::fs::{DirBuilder, File, OpenOptions};
 use std::io::Write;
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::unix::fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -16,12 +16,12 @@ use std::time::{Duration, Instant};
 use dk::{Error, Map, Value, json};
 use nix::errno::Errno;
 use nix::fcntl::OFlag;
-use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 use nix::sys::socket::{MsgFlags, recv, send};
 
 use super::ec::{Ports, fault, retry};
 use super::sleep::{Login, SleepGuard};
 use crate::core::Root;
+pub use crate::core::dbus::{monotonic, os, readable};
 use crate::core::store::{Replace, write_file};
 use crate::diag::{Diag, Key};
 
@@ -136,31 +136,9 @@ pub fn try_lock(file: &File) -> Result<bool, Error> {
     }
 }
 
-/// CLOCK_MONOTONIC in seconds: the same clock in every process, which the session's files rely on.
-pub fn monotonic() -> f64 {
-    use nix::time::{ClockId, clock_gettime};
-    let now = clock_gettime(ClockId::CLOCK_MONOTONIC).map(Duration::from);
-    now.unwrap_or_default().as_secs_f64()
-}
-
 /// In a process without an event loop.
 pub fn sleep(seconds: f64) {
     std::thread::sleep(Duration::from_secs_f64(seconds));
-}
-
-/// Whether there is something to read (also an end) within this many seconds.
-pub fn readable(fd: BorrowedFd, seconds: f64) -> Result<bool, Error> {
-    let ms = (seconds.max(0.0) * 1000.0).ceil() as i32;
-    let timeout = PollTimeout::try_from(ms).unwrap_or(PollTimeout::ZERO);
-    match poll(&mut [PollFd::new(fd, PollFlags::POLLIN)], timeout) {
-        Ok(count) => Ok(count > 0),
-        Err(Errno::EINTR) => Ok(false),
-        Err(errno) => Err(os(errno)),
-    }
-}
-
-pub fn os(errno: Errno) -> Error {
-    Error::os(Some(errno as i32), "")
 }
 
 /// The packets between the plugin and the guardian (a SEQPACKET socket, one JSON object each, never waiting).

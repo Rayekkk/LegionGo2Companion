@@ -168,5 +168,63 @@ run(async () => {
     h.advance(20000); h.fire(); await settle(); assert.equal(told().length, 4, 'a call that hangs is given up');
     h.unmount(); stopRemapWatcher(); assert.equal(h.timers.size, 0);
   }
+  {
+    // A macro: its keys right under the button, one more row than it has, and every change saves the whole of it.
+    const macro = (keys, gap_ms = 50, together = false) => ({ keys, gap_ms, together });
+    const status = m => ({ ...remap, m1_action: 'macro', m1_macro: m });
+    const h = harness('remap.tsx', 'RemapPage'); h.render(); h.respond('remap_get_status', remap); await settle();
+    const row = label => find(h.render(), label)?.props;
+    const sent = () => h.calls.filter(c => c.name === 'remap_set_action').map(c => structuredClone(c.args));
+    const answer = async m => { await settle(); h.respond('remap_set_action', { ok: true, state: status(m) }); await settle(); };
+    const rows = () => [0, 1, 2, 3, 4].map(i => row(`Key ${i + 1}`)?.selectedOption);
+    assert.equal(row('Key 1'), undefined, 'no macro, no editor');
+    row('M1 button').onChange({ data: 'macro' }); assert.equal(row('Key 1'), undefined, 'its keys come with the answer');
+    await answer(macro(['1', '2']));
+    assert.deepEqual(sent().at(-1), ['m1', 'macro', '']);
+    assert.match(row('M1 button').description, /ban macros\. Macros don't work in FPS mode\.$/);
+    assert.deepEqual(rows(), ['1', '2', '', undefined, undefined]);
+    assert.equal(row('Key 2').rgOptions.length, 4, 'two keys stay');
+    assert.deepEqual([row('Key 3').rgOptions[0].label, row('Key 3').rgOptions.length], ['Not used', 5]);
+
+    row('Key 3').onChange({ data: '' }); await settle(); assert.equal(sent().length, 1, 'nothing changed');
+    row('Key 3').onChange({ data: 'a' }); assert.deepEqual(rows(), ['1', '2', 'a', '', undefined]);
+    await answer(macro(['1', '2', 'a']));
+    assert.deepEqual(sent().at(-1), ['m1', macro(['1', '2', 'a']), '']);
+    row('Key 1').onChange({ data: 'ctrl' }); await answer(macro(['ctrl', '2', 'a']));
+    assert.deepEqual(sent().at(-1)[1].keys, ['ctrl', '2', 'a']);
+    row('Key 4').onChange({ data: 'a' }); await answer(macro(['ctrl', '2', 'a', 'a']));
+    row('Key 3').onChange({ data: '' }); assert.deepEqual(rows(), ['ctrl', '2', 'a', '', undefined], 'the next one moves up');
+    await answer(macro(['ctrl', '2', 'a']));
+    assert.deepEqual(sent().at(-1)[1].keys, ['ctrl', '2', 'a']);
+    assert.deepEqual(M.withKey(macro(['a', 'a', 'a', 'a']), 4, '1').keys.length, 5);
+    assert.equal(M.macroRows(macro(['a', 'a', 'a', 'a', 'a'])), 5, 'no sixth row');
+
+    // Together there is no gap, and a refusal is shown at its control.
+    assert.deepEqual([row('Gap between keys').value, row('Gap between keys').valueSuffix], [50, ' ms']);
+    row('Press together').onChange(true); assert.equal(row('Gap between keys'), undefined, 'as pressed until the answer'); await settle();
+    h.respond('remap_set_action', { ok: false, error: 'Reserved for the system.', state: status(macro(['ctrl', '2', 'a'])) }); await settle();
+    assert.deepEqual([row('Press together').checked, row('Press together').description], [false, 'Reserved for the system.']);
+    row('Press together').onChange(true); await answer(macro(['ctrl', '2', 'a'], 50, true));
+    assert.equal(row('Gap between keys'), undefined);
+    row('Press together').onChange(false); await answer(macro(['ctrl', '2', 'a']));
+
+    // The slider saves once after a pause, before another change, and on close.
+    let before = sent().length;
+    for (const gap of [60, 70, 80]) row('Gap between keys').onChange(gap);
+    assert.equal(row('Gap between keys').value, 80); await settle(); assert.equal(sent().length, before);
+    const pause = [...h.timers.values()].find(timer => timer.delay === 450);
+    pause.fn(); h.render(); await answer(macro(['ctrl', '2', 'a'], 80));
+    assert.deepEqual(sent().slice(before), [['m1', macro(['ctrl', '2', 'a'], 80), '']]);
+    before = sent().length;
+    row('Gap between keys').onChange(90); row('Key 1').onChange({ data: '1' }); h.render();
+    await answer(macro(['ctrl', '2', 'a'], 90)); await answer(macro(['1', '2', 'a'], 90));
+    assert.deepEqual(sent().slice(before).map(args => args[1]), [macro(['ctrl', '2', 'a'], 90), macro(['1', '2', 'a'], 90)]);
+    before = sent().length;
+    row('Gap between keys').onChange(100); const late = row('Gap between keys'); h.unmount(); await settle();
+    assert.deepEqual(sent().slice(before).map(args => args[1].gap_ms), [100], 'saved on close');
+    late.onChange(110); await settle(); assert.equal(sent().length, before + 1);
+    h.respond('remap_set_action', { ok: true, state: remap }); await settle();
+    assert.ok(![...h.timers.values()].some(timer => timer.delay === 450));
+  }
   console.log('Remap page verified.');
 });
