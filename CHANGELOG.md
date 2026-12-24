@@ -2,7 +2,7 @@
 
 All notable changes to Legion Go 2 Companion, newest first.
 
-## [3.0.0] - Unreleased
+## [3.0.0] - 2026-12-24
 
 ### ✨ Added
 
