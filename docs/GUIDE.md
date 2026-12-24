@@ -18,7 +18,7 @@ same controls are also available as a native [Desktop app](#desktop-app).
 | [Fan Control](#fan-control) | Draw your own fan curve with touch or controller and see the measured fan speed and temperature |
 | [Vibration](#vibration) | Set handle vibration and touchpad feedback, also per game |
 | [Lighting](#lighting) | Set the stick-light effect, colour, brightness and speed, and switch the power-button light |
-| [Button mapping](#button-mapping) | Give the Desktop, Page, M1 and M2 buttons your own actions or macros, also for a single game |
+| [Button mapping](#button-mapping) | Give the Desktop, Page, M1 and M2 buttons your own actions or macros, also for a single game, and choose the controller type Steam sees |
 | [Gyro & touchpad](#gyro--touchpad) | Choose which controller's gyro Steam uses, test the gyro and touchpad, and set when the detached controllers turn off and the mouse sensitivity |
 | [Controller firmware](#controller-firmware) | Update the controllers and their receiver with Lenovo's firmware (experimental) |
 | [Battery](#battery) | Limit charging to about 80% and see the console and both controller batteries |
@@ -312,6 +312,25 @@ its settings; in the Desktop app they are right under the button:
 A macro plays once for each press, also when you keep the button pressed, and presses while it plays do not count.
 Leaving the game, changing the macro or putting the console to sleep ends it and releases its keys. Macros do not work
 in FPS mode, like all of button mapping. Choosing another action for the button deletes its macro.
+
+#### Controller type
+
+**Steam sees** chooses which controller Steam and games get: **Steam Deck** (the SteamOS default), **DualSense Edge** or
+**Xbox Elite**. It works also with button mapping off and is the same for all games.
+
+- Close your game first: the change disconnects the old controller and connects a new one.
+- A new type is on trial for 15 seconds. Press **Keep** to save it; otherwise the previous one comes back. Going back
+  to **Steam Deck** needs no confirmation.
+- Steam keeps a separate controller layout for each type.
+- With DualSense Edge and Xbox Elite, **M1** and **M2** do not appear in Steam Input: they work only with an action set in
+  **Button mapping**. **Zoom** and **Screenshot** work differently than with Steam Deck.
+- Xbox Elite has no gyro or touchpad.
+- DualSense Edge gyro works through Steam Input. Games and emulators that read the controller directly may get wrong
+  motion: InputPlumber 0.78 in SteamOS sends a wrong tilt and sensor clock.
+- After sleep or detaching a controller, SteamOS starts with Steam Deck. Your type comes back within a few seconds.
+- With the FPS switch on you cannot try a new type.
+
+Turning the module off or uninstalling Companion brings Steam Deck back.
 
 <details>
 <summary><b>How mappings are applied</b></summary>
@@ -802,7 +821,7 @@ settings and verifies the interface it uses.
 | CPU Boost / EPP | Kernel CPU policy controls under sysfs |
 | Package power | RAPL energy counters |
 | Haptics / joystick RGB | `hid-lenovo-go` sysfs controls |
-| Button mappings | InputPlumber's D-Bus profile API; macros through a `uinput` keyboard |
+| Button mappings, controller type | InputPlumber's D-Bus API; macros through a `uinput` keyboard |
 | Controller sleep / mouse sensitivity | `hid-lenovo-go` sysfs controls |
 | Controller gyro | Lenovo IMU bypass controls and InputPlumber D-Bus event filters |
 | Passive diagnostics | Read-only copies of native and virtual controller HID reports during an explicit test |

@@ -6,7 +6,8 @@
 //! - Steam Deck is the system's own: with it chosen and nothing of ours left, InputPlumber is not even asked.
 //! - Another kind is on trial for [`TRIAL`] first and saved only when the user keeps it.
 //! - SteamOS puts Steam Deck back on every new device (after a sleep, a detached pad, the FPS switch), so the choice is
-//!   set again then. Only Steam Deck and what we set are replaced, never a kind another program chose.
+//!   set again then, also while an updater of someone else runs. Only Steam Deck and what we set are replaced, never a
+//!   kind another program chose.
 //! - InputPlumber answers before it changes anything: only the kind read back counts.
 //! - A kind that failed is not set in the place of Steam Deck again before the next choice, wake or controller event;
 //!   after a pad died, not before the next choice or wake. The way back is tried until it works.
@@ -29,8 +30,8 @@ pub(super) const DECK: &str = "deck-uhid";
 /// InputPlumber's id, the label, and whether it is offered.
 pub(super) const KINDS: [(&str, &str, bool); 3] = [
     (DECK, "Steam Deck", true),
-    ("ds5-edge", "DualSense Edge", false),
-    ("xbox-elite", "Xbox Elite", false),
+    ("ds5-edge", "DualSense Edge", true),
+    ("xbox-elite", "Xbox Elite", true),
 ];
 
 /// The keys in `extras`: the user's choice, absent for Steam Deck, and the kind we set, until it is given back.
@@ -138,6 +139,20 @@ impl Worker {
         self.hw.busctl_text(&args, BUSCTL_DEFAULT_TIMEOUT).map(drop)
     }
 
+    /// Which kind is ours: the noted one, or the one before it when that is still there after a change without an answer.
+    fn ours(
+        &self,
+        env: &Env,
+        pad: &Pad,
+        noted: Option<&'static str>,
+    ) -> Result<Option<&'static str>, Error> {
+        let before = self.lock().unsure.take().filter(|kind| pad.is(kind));
+        if before.is_some() {
+            self.save_target(env, APPLIED, before)?;
+        }
+        Ok(before.or(noted))
+    }
+
     /// Set the kind and see it there. `before` is the one of ours until now.
     fn set_target(
         &self,
@@ -181,7 +196,10 @@ impl Worker {
                 let text = "InputPlumber did not change the controller type. Try again.";
                 sent.err().unwrap_or_else(|| remap_err(text))
             }
-            Err(error) => sent.err().unwrap_or(error),
+            Err(error) => {
+                self.lock().unsure = before;
+                sent.err().unwrap_or(error)
+            }
         };
         event
             .warning()
@@ -207,6 +225,7 @@ impl Worker {
         }
         let (device, _) = self.find_device()?;
         let pad = self.settled_pad(env, &device)?;
+        let applied = self.ours(env, &pad, saved.applied)?;
         let trial = trial.filter(|kind| pad.is(kind));
         let mut inner = self.lock();
         if trial.is_none() {
@@ -220,7 +239,7 @@ impl Worker {
         let refused = inner.refused || inner.died;
         drop(inner);
         let want = trial.unwrap_or(saved.want);
-        match next_target(&pad, want, saved.applied) {
+        match next_target(&pad, want, applied) {
             None => {
                 if want == DECK && pad != Pad::None {
                     self.save_target(env, APPLIED, None)?; // ours was replaced already
@@ -232,7 +251,7 @@ impl Worker {
             }
             Some(_) if refused && pad.is(DECK) => Ok(()),
             Some(kind) => {
-                let set = self.set_target(env, &device, kind, saved.applied);
+                let set = self.set_target(env, &device, kind, applied);
                 let mut inner = self.lock();
                 match &set {
                     Ok(()) => inner.target_error.clear(),
@@ -251,7 +270,9 @@ impl Worker {
             return Ok(());
         };
         let (device, _) = self.find_device()?;
-        match self.settled_pad(env, &device)?.is(applied) {
+        let pad = self.settled_pad(env, &device)?;
+        let applied = self.ours(env, &pad, Some(applied))?;
+        match applied.is_some_and(|applied| pad.is(applied)) {
             true => self.set_target(env, &device, DECK, None),
             false => Ok(()),
         }
@@ -299,6 +320,7 @@ impl Worker {
         }
         let (device, _) = self.find_device()?;
         let pad = self.settled_pad(&op.env, &device)?;
+        let applied = self.ours(&op.env, &pad, applied)?;
         match &pad {
             Pad::None => {
                 return Err(Error::refusal(

@@ -400,6 +400,40 @@ fn a_kind_another_program_set_is_left_alone() {
     });
 }
 
+/// Found on a Legion Go 2: after a wake SteamOS looked for updates for 20 s, and Steam had a Steam Deck pad for that time.
+#[test]
+fn an_updater_of_someone_else_does_not_hold_the_pad_and_the_buttons_back() {
+    run(async {
+        let rig = Rig::with(EDGE).await;
+        rig.enable(true).await;
+        rig.set("page", "f12").await;
+        let shared = &rig.env.shared;
+        let new_device = async || {
+            rig.state().profile = BASELINE_YAML.to_owned();
+            rig.becomes(kind(DECK)).await;
+            (rig.pad(), rig.profile().contains("KeyF12"))
+        };
+        rig.scratch.write("proc/77/comm", "fwupdmgr\n");
+        rig.env.clock.advance(Duration::from_secs(3));
+        assert!(rig.op().controller().is_err());
+        assert!(shared.paused());
+        assert_eq!(new_device().await, (kind(EDGE), true));
+        // what reaches the controllers still waits, also for this module
+        assert!(rig.op().controller().is_err());
+        assert_eq!(rig.choose(XBOX).await["ok"], false);
+
+        // the plugin's own install
+        shared.resume();
+        assert!(shared.pause());
+        assert_eq!(new_device().await, (kind(DECK), false));
+        shared.resume();
+        rig.module.resumed();
+        rig.seconds(1).await;
+        assert_eq!(rig.pad(), kind(EDGE));
+        rig.unload().await;
+    });
+}
+
 /// InputPlumber says yes before it does anything.
 #[test]
 fn only_the_kind_that_is_read_back_counts() {
@@ -500,6 +534,37 @@ fn a_way_back_that_fails_is_tried_until_it_works() {
             assert_eq!(rig.status().await["controller_error"], "");
             rig.unload().await;
         }
+    });
+}
+
+/// InputPlumber answers neither the change nor what is asked after it, so nobody knows which of the two runs.
+#[test]
+fn a_kind_of_ours_is_still_ours_after_a_change_without_an_answer() {
+    run(async {
+        // the way back from a trial
+        let rig = Rig::with(EDGE).await;
+        rig.choose(XBOX).await;
+        rig.state().mute = true;
+        rig.seconds(17).await;
+        assert_eq!(rig.pad(), kind(XBOX));
+        assert_eq!(rig.status().await["controller_error"], STALLED);
+        rig.state().mute = false;
+        rig.state().fail_pad = None;
+        rig.seconds(60).await;
+        assert_eq!(rig.pad(), kind(EDGE));
+        assert_eq!(rig.status().await["controller_error"], "");
+        rig.unload().await;
+        assert_eq!(rig.pad(), kind(DECK));
+
+        // the trial itself
+        let rig = Rig::with(EDGE).await;
+        rig.state().mute = true;
+        assert_eq!(rig.choose(XBOX).await["error"], STALLED);
+        rig.state().mute = false;
+        rig.state().fail_pad = None;
+        assert_eq!(rig.choose(DECK).await["ok"], true);
+        assert_eq!(rig.pad(), kind(DECK));
+        rig.unload().await;
     });
 }
 

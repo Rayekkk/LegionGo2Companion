@@ -10,6 +10,11 @@ All notable changes to Legion Go 2 Companion, newest first.
 - Actions for the **M1** and **M2** buttons, unchanged until you choose one.
 - **Settings for &lt;game&gt;** gives a game its own Desktop, Page, M1 and M2 buttons while it runs.
 - The action **Macro**: one press types 2 to 5 keys, one after another or together. Some online games ban macros.
+- **Controller type** lets Steam and games see a **DualSense Edge** or an **Xbox Elite** instead of a Steam Deck controller.
+  A new type goes back after 15 seconds unless you press **Keep**. DualSense gyro needs Steam Input for now: emulators
+  that read it directly may get wrong motion. Thanks for the idea to [Adrián (@adrigm)](https://github.com/adrigm)
+  ([PR #12](https://github.com/Rayekkk/LegionGo2Companion/pull/12)) and [@Fing3rSalad](https://github.com/Fing3rSalad)
+  ([issue #14](https://github.com/Rayekkk/LegionGo2Companion/issues/14)).
 - The actions **Tab** and **Middle mouse click**. Version 3.0.0 reads them, and macros, as **Default**.
 
 **Gyro & touchpad**

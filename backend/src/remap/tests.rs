@@ -91,6 +91,8 @@ struct FakeState {
     turns: Option<Pad>,
     /// InputPlumber answers a change of the pad with this error.
     fail_set: Option<String>,
+    /// It answers neither such a change nor what is asked about the pad from then on.
+    mute: bool,
     /// How many kinds had been asked for each time udev read its rules again, and whether it refuses.
     reloads: Vec<usize>,
     fail_reload: bool,
@@ -131,6 +133,7 @@ impl Default for FakeState {
             sets: Vec::new(),
             turns: None,
             fail_set: None,
+            mute: false,
             reloads: Vec::new(),
             fail_reload: false,
             pad_reads: 0,
@@ -185,6 +188,10 @@ impl RemapHw for FakeHw {
                 assert_eq!(args[8..], ["keyboard", "mouse"]);
                 let (kind, loaded) = (args[7].to_owned(), s.load_calls);
                 s.sets.push((kind.clone(), loaded));
+                if s.mute {
+                    s.fail_pad = Some(STALLED.to_owned());
+                    return Err(remap_err(STALLED));
+                }
                 if let Some(error) = &s.fail_set {
                     return Err(remap_err(error.clone()));
                 }

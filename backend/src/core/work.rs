@@ -128,6 +128,8 @@ pub struct Shared {
     firmware: Gate,
     controller: Gate,
     paused: AtomicBool,
+    /// The pause is only for an updater of someone else that turned up while the plugin ran.
+    yielded: AtomicBool,
     /// Grows with each pause: work that began before one cannot go on after it.
     generation: AtomicU64,
     /// When a firmware updater was last looked for.
@@ -158,8 +160,15 @@ impl Shared {
         first
     }
 
+    /// Whether the plugin itself may be writing the controllers' firmware: also when an updater ran at the start, as one
+    /// of ours outlives the plugin.
+    pub fn installing(&self) -> bool {
+        self.paused() && !self.yielded.load(Ordering::SeqCst)
+    }
+
     /// Open it again.
     pub fn resume(&self) {
+        self.yielded.store(false, Ordering::SeqCst);
         self.paused.store(false, Ordering::SeqCst);
     }
 
@@ -170,6 +179,7 @@ impl Shared {
         if before.is_some_and(|at| now.saturating_sub(at) < UPDATER_LOOK) {
             *lock(&self.looked) = before;
         } else if updater_busy(&env.root) && self.pause() {
+            self.yielded.store(true, Ordering::SeqCst);
             self.updater.notify_one();
         }
     }
@@ -289,7 +299,7 @@ impl Op {
         let shared = &self.env.shared;
         let old = |began| began != shared.generation.load(Ordering::SeqCst);
         match self.module.is_controller() && (shared.paused() || self.generation.is_some_and(old)) {
-            true => Err(Error::new(PAUSED, PAUSED_TEXT).into_refusal()),
+            true => Err(paused()),
             false => Ok(()),
         }
     }
@@ -324,6 +334,26 @@ impl Op {
         work: impl FnOnce(&Op) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, Error> {
         self.unpaused()?;
+        self.run(work).await
+    }
+
+    /// [`Op::blocking`] for work that changes nothing but InputPlumber's virtual devices: only the plugin's own firmware
+    /// install stops it. SteamOS sets those devices itself while its updater runs, and nothing of it reaches the
+    /// controllers; [`Op::controller`] stays refused.
+    pub async fn blocking_virtual<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Op) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, Error> {
+        if self.env.shared.installing() {
+            return Err(paused());
+        }
+        self.run(work).await
+    }
+
+    async fn run<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Op) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, Error> {
         let op = self.clone();
         let counted = Counted::new(&self.env.shared, self.module);
         dk::blocking(move || {
@@ -412,6 +442,10 @@ impl Op {
     pub fn transition(&self, action: &str, state: &str) -> Event {
         self.diag.transition(self.module.as_str(), action, state)
     }
+}
+
+fn paused() -> Error {
+    Error::new(PAUSED, PAUSED_TEXT).into_refusal()
 }
 
 pub(super) fn stopped() -> Error {

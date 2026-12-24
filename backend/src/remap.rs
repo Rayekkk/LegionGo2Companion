@@ -150,6 +150,8 @@ struct Inner {
     /// Only while a macro is in effect.
     player: Option<Box<dyn MacroPlayer>>,
     trial: Option<target::Trial>,
+    /// The kind of ours before a change whose result could not be read: it may still be there.
+    unsure: Option<&'static str>,
     /// A kind of pad could not be set: not again before the next choice, wake or controller event.
     refused: bool,
     /// The pad died: no other kind than Steam Deck before the next choice or wake.
@@ -172,6 +174,7 @@ impl Inner {
             set_for: None,
             player: None,
             trial: None,
+            unsure: None,
             refused: false,
             died: false,
             target_error: String::new(),
@@ -814,7 +817,7 @@ async fn watch(
             }
             _ = wake.notified() => true,
         };
-        if op.env.shared.paused() {
+        if op.env.shared.installing() {
             continue;
         }
         let now = Instant::now();
@@ -856,18 +859,20 @@ async fn watch(
             let hw = worker.hw.clone();
             // not under `op_lock`: a change or a stop does not wait for it
             let look = move |op: &Op| Ok(hw.wait_released(&op.env.root, HELD_LOOK));
-            check = matches!(op.blocking(look).await, Ok(true));
+            check = matches!(op.blocking_virtual(look).await, Ok(true));
         }
         let per_game = worker.lock().set_for.is_some();
         if !check && per_game {
             // the panel may have stopped reporting
             let w = worker.clone();
-            let changed = op.blocking(move |op| Ok(w.game_changed(&op.env))).await;
+            let changed = op
+                .blocking_virtual(move |op| Ok(w.game_changed(&op.env)))
+                .await;
             check = matches!(changed, Ok(true));
         }
         if check {
             let w = worker.clone();
-            let repaired = op.blocking(move |op| Ok(w.repair(&op.env))).await;
+            let repaired = op.blocking_virtual(move |op| Ok(w.repair(&op.env))).await;
             last_check = Instant::now();
             // an error is a stop or a pause that came in between; its end checks again
             if matches!(repaired, Ok(false)) {

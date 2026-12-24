@@ -238,7 +238,7 @@ QtObject {
         }
     }
     property Timer polling: Timer {
-        interval: !backend.windowActive ? 10000 : !backend.connected ? 3000 : backend.page === "fan" || backend.page === "overview" || (backend.page === "controller" && (backend.diagnosticToken || backend.controllerTrial)) ? 1000 : 3000
+        interval: !backend.windowActive ? 10000 : !backend.connected ? 3000 : backend.page === "fan" || backend.page === "overview" || (backend.page === "controller" && (backend.diagnosticToken || backend.remapSoon)) ? 1000 : 3000
         repeat: true
         running: backend.windowActive || !!(backend.host && backend.host.trayVisible)
         onTriggered: backend.refresh()

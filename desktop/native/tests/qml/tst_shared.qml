@@ -572,6 +572,18 @@ TestCase {
         publish(true);
         verify(!fan.takeOverShown,"No take-over while Fan Control is on");
     }
+    function test_aTrialOrAWaitingChangePollsEachSecond_data() {
+        return [
+            {tag:"trial",remap:{controller_trial:{id:"ds5-edge",seconds_left:9}},interval:1000},
+            {tag:"waiting",remap:{waiting:true},interval:1000},
+            {tag:"neither",remap:{},interval:3000}
+        ];
+    }
+    function test_aTrialOrAWaitingChangePollsEachSecond(data) {
+        model.page="controller";model.windowActive=true;
+        model.snapshots=Object.assign({},model.snapshots,{remap_get_status:data.remap});
+        compare(model.polling.interval,data.interval);
+    }
     function test_combinedControllerBoundsReadsDuringDiagnosticsAndStopsOnLeave() {
         model.page="controller";
         const first=model.panelMethods();
