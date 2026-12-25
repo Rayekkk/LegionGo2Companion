@@ -12,7 +12,7 @@ all = { level = "warn", priority = -1 }
 
 [package]
 name = "backend"
-version = "3.1.0"
+version = "3.1.1"
 edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false
