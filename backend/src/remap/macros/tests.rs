@@ -332,6 +332,8 @@ mod thread {
             start.elapsed() < Duration::from_millis(900),
             "nothing waits"
         );
+        let sent = rig.bus.unwrap().write_all(&press());
+        assert!(sent.is_err(), "nobody listens any more");
     }
 
     #[test]

@@ -91,6 +91,9 @@ struct FakeState {
     sets: Vec<(String, usize)>,
     /// What becomes of the pad when another kind than Steam Deck is asked for; `None`: that kind.
     turns: Option<Pad>,
+    /// How many more looks at the pad see the old one, and what a change made of it meanwhile.
+    late: usize,
+    coming: Option<Pad>,
     /// InputPlumber answers a change of the pad with this error.
     fail_set: Option<String>,
     /// It answers neither such a change nor what is asked about the pad from then on.
@@ -134,6 +137,8 @@ impl Default for FakeState {
             pad: Pad::Kind("deck-uhid".to_owned()),
             sets: Vec::new(),
             turns: None,
+            late: 0,
+            coming: None,
             fail_set: None,
             mute: false,
             reloads: Vec::new(),
@@ -200,7 +205,11 @@ impl RemapHw for FakeHw {
                 let turns = s.turns.clone().filter(|_| kind != "deck-uhid");
                 // a dead one makes InputPlumber refuse every change, which it does not tell
                 if s.pad != Pad::Dead {
-                    s.pad = turns.unwrap_or(Pad::Kind(kind));
+                    let pad = turns.unwrap_or(Pad::Kind(kind));
+                    match s.late {
+                        0 => s.pad = pad,
+                        _ => s.coming = Some(pad),
+                    }
                 }
                 Ok(String::new())
             }
@@ -222,6 +231,11 @@ impl RemapHw for FakeHw {
                 Some("Capabilities") => Ok(json!(s.caps)),
                 Some("TargetDevices") => {
                     s.pad_reads += 1;
+                    if s.late > 0 {
+                        s.late -= 1;
+                    } else if let Some(pad) = s.coming.take() {
+                        s.pad = pad;
+                    }
                     if let Some(error) = &s.fail_pad {
                         return Err(remap_err(error.clone()));
                     }
@@ -769,6 +783,14 @@ fn a_running_system_is_not_shutting_down() {
     assert!(!RealHw.system_stopping());
 }
 
+/// Else no change of the buttons and no other kind of pad would ever be let through.
+#[test]
+fn without_a_controller_no_button_is_pressed_and_the_fps_switch_is_not_on() {
+    let rig = Rig::new();
+    assert!(RealHw.wait_released(&rig.env.root, Duration::ZERO));
+    assert!(!RealHw.fps_mode(&rig.op()));
+}
+
 /// Only then may they be replaced when the buttons are given back.
 #[test]
 fn mappings_are_ours_only_in_our_profile_until_it_is_given_back() {
@@ -846,6 +868,11 @@ fn the_watch_repairs_fast_after_an_event_and_slowly_otherwise() {
         rig.module.resumed();
         rig.seconds(1).await;
         assert!(ours(), "told of a wake");
+        rig.seconds(40).await;
+        lose();
+        rig.module.virtual_pad();
+        rig.seconds(1).await;
+        assert!(ours(), "a new virtual pad, with the Controller module off");
         rig.seconds(40).await;
         lose();
         rig.env.clock.sleep_until(Some(Duration::from_secs(900)));

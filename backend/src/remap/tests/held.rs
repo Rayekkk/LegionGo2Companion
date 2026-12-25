@@ -195,10 +195,13 @@ fn the_module_turns_off_only_after_the_release() {
         let off = async || {
             let (op, _) = op(&rig.env, Name::Remap, Kind::Cleanup);
             rig.module.unload(op.clone()).await.unwrap();
+            rig.state().longest = Duration::ZERO;
             rig.module.withdraw(op).await
         };
         let refused = off().await.unwrap_err();
         assert!(refused.message().starts_with("Release the "), "{refused:?}");
+        let again = rig.state().longest;
+        assert!(again < Duration::from_secs(1), "the stop waited already");
         assert_eq!(rig.loads(), loaded);
         rig.state().held = false;
         off().await.unwrap();

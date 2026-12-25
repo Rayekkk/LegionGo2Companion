@@ -241,6 +241,9 @@ fn a_kind_no_longer_offered_is_cleaned_up() {
         rig.state().pad = kind(EDGE);
         rig.start_both().await;
         assert_eq!(rig.pad(), kind(DECK));
+        let refused = rig.choose(EDGE).await;
+        assert_eq!(refused["error"], "Unsupported controller type.");
+        assert_eq!(rig.pad(), kind(DECK));
         rig.unload_both().await;
     });
 }
@@ -551,6 +554,19 @@ fn only_the_kind_that_is_read_back_counts() {
 }
 
 #[test]
+fn a_pad_that_comes_a_moment_after_the_answer_counts() {
+    run(async {
+        let rig = Rig::with(DECK).await;
+        rig.state().late = 4;
+        let reply = rig.choose(EDGE).await;
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert_eq!(reply["state"]["trial"]["id"], EDGE);
+        assert_eq!((rig.pad(), rig.asked()), (kind(EDGE), vec![EDGE.into()]));
+        rig.unload_both().await;
+    });
+}
+
+#[test]
 fn a_saved_kind_that_fails_is_tried_once_for_each_wake() {
     run(async {
         let rig = Rig::with(EDGE).await;
@@ -742,6 +758,15 @@ fn button_mapping_off_changes_nothing_about_the_pad() {
         rig.env.clock.sleep_until(Some(Duration::from_secs(900)));
         rig.seconds(6).await;
         assert_eq!(rig.pad(), kind(EDGE));
+        // one that failed is tried again after a controller event
+        rig.state().turns = Some(kind(DECK));
+        rig.becomes(kind(DECK)).await;
+        rig.state().turns = None;
+        rig.becomes(kind(DECK)).await;
+        assert_eq!(rig.pad(), kind(DECK));
+        rig.controller_event();
+        rig.seconds(1).await;
+        assert_eq!(rig.pad(), kind(EDGE));
         // also while an updater of someone else runs
         rig.scratch.write("proc/77/comm", "fwupdmgr\n");
         rig.env.clock.advance(Duration::from_secs(3));
@@ -837,18 +862,24 @@ fn turning_the_module_off_waits_for_a_stalled_inputplumber_but_not_for_a_missing
     });
 }
 
-/// Killed in the middle of a trial.
+/// Killed in the middle of a trial; SteamOS may have put Steam Deck back meanwhile.
 #[test]
 fn the_next_start_ends_a_trial_that_a_crash_left() {
     run(async {
-        let rig = Rig::new();
-        let file = json!({"extras": {"target_applied": XBOX}}).to_string();
-        rig.scratch.write("settings/remap_settings.json", &file);
-        rig.state().pad = kind(XBOX);
-        rig.start_both().await;
-        assert_eq!(rig.pad(), kind(DECK));
-        assert_eq!(rig.extra("target_applied"), Value::Null);
-        rig.unload_both().await;
+        for left in [XBOX, DECK] {
+            let rig = Rig::new();
+            let file = json!({"extras": {"target_applied": XBOX}}).to_string();
+            rig.scratch.write("settings/remap_settings.json", &file);
+            rig.state().pad = kind(left);
+            rig.start_both().await;
+            assert_eq!(rig.pad(), kind(DECK));
+            assert_eq!(rig.extra("target_applied"), Value::Null);
+            // from now on that kind is the one of another program
+            rig.becomes(kind(XBOX)).await;
+            rig.seconds(100).await;
+            assert_eq!(rig.pad(), kind(XBOX), "{left}");
+            rig.unload_both().await;
+        }
     });
 }
 
