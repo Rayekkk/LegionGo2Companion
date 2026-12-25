@@ -288,7 +288,7 @@ Turn on **Enable button mapping**, then choose actions for the left controller's
 window switching, navigation keys, Tab, left, right or middle mouse clicks, F1–F12, a
 [macro](#macros) or **Disabled**.
 
-<a href="screenshots/button-remapper.png"><img src="screenshots/button-remapper.png" alt="Separate Desktop and Page button mappings" width="360"></a>
+<a href="screenshots/button-remapper.png"><img src="screenshots/button-remapper.png" alt="Actions for the Desktop, Page, M1 and M2 buttons" width="360"></a>
 
 **Default** restores a button's original action and **Restore defaults** restores all four.
 
@@ -340,7 +340,7 @@ Steam does not say which game is in front, for example in Desktop Mode, the last
 The controller Steam sees, its gyro, sleep and mouse sensitivity. The last rows open the [controller test](#controller-test)
 and [Controller firmware](#controller-firmware).
 
-<a href="screenshots/gyro-touchpad.png"><img src="screenshots/gyro-touchpad.png" alt="Gyro source, controller test and Controller sleep setting" width="360"></a>
+<a href="screenshots/controller.png"><img src="screenshots/controller.png" alt="Controller page with what Steam sees, the gyro source and the sleep time" width="360"></a>
 
 #### Steam sees
 
@@ -804,6 +804,9 @@ version has not been tested yet.
 
 Version 3.0.0 was also checked on the same console with SteamOS 3.9.10 and Decky Loader 4.0.0: the module
 settings, short sleeps, restarts of Decky, and how the Desktop app closes and restarts after an update.
+
+Version 3.1.0 was checked on the same setup: the button actions, macros and controller types in games, the
+controller type after short sleeps, and the changed pages in Decky.
 
 Other consoles rely on reports from their owners:
 

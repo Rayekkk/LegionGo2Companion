@@ -26,8 +26,8 @@
 </tr>
 <tr>
 <td align="center" width="25%"><a href="docs/screenshots/fan-control.png"><img src="docs/screenshots/fan-control.png" alt="Fan Control page with live readings and the curve"></a><br><a href="docs/GUIDE.md#fan-control">Fan Control</a></td>
-<td align="center" width="25%"><a href="docs/screenshots/button-remapper.png"><img src="docs/screenshots/button-remapper.png" alt="Button mapping page for the Desktop and Page buttons"></a><br><a href="docs/GUIDE.md#button-mapping">Button mapping</a></td>
-<td align="center" width="25%"><a href="docs/screenshots/gyro-touchpad.png"><img src="docs/screenshots/gyro-touchpad.png" alt="Gyro source, controller test and controller sleep"></a><br><a href="docs/GUIDE.md#controller">Controller</a></td>
+<td align="center" width="25%"><a href="docs/screenshots/button-remapper.png"><img src="docs/screenshots/button-remapper.png" alt="Button mapping page for the Desktop, Page, M1 and M2 buttons"></a><br><a href="docs/GUIDE.md#button-mapping">Button mapping</a></td>
+<td align="center" width="25%"><a href="docs/screenshots/controller.png"><img src="docs/screenshots/controller.png" alt="Controller page with what Steam sees, the gyro source and the sleep time"></a><br><a href="docs/GUIDE.md#controller">Controller</a></td>
 <td align="center" width="25%"><a href="docs/screenshots/wifi.png"><img src="docs/screenshots/wifi.png" alt="Wi-Fi page with the band policy"></a><br><a href="docs/GUIDE.md#wi-fi">Wi-Fi</a></td>
 </tr>
 </table>
