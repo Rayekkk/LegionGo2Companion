@@ -93,17 +93,20 @@ proptest! {
 
     #[test]
     fn a_text_with_a_number_is_read_in_either_byte_order(
-        little in any::<bool>(), name in "[a-z_0-9]{0,12}", value in any::<f64>()
+        little in any::<bool>(), name in "[a-z_0-9]{0,12}", value in any::<f64>(), then in any::<f64>()
     ) {
         let number = |n: u32| if little { n.to_le_bytes() } else { n.to_be_bytes() };
         let mut body = number(name.len() as u32).to_vec();
         body.extend(name.bytes());
         body.push(0);
         pad(&mut body, 8);
-        body.extend(if little { value.to_le_bytes() } else { value.to_be_bytes() });
+        for value in [value, then] {
+            body.extend(if little { value.to_le_bytes() } else { value.to_be_bytes() });
+        }
         let mut read = Reader::new(&body, little);
         prop_assert_eq!(read.string(), Some(name));
         prop_assert_eq!(read.f64().map(f64::to_bits), Some(value.to_bits()));
+        prop_assert_eq!(read.f64().map(f64::to_bits), Some(then.to_bits()));
         prop_assert_eq!(read.f64(), None, "nothing follows");
     }
 
@@ -214,6 +217,14 @@ fn ends<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
     std::thread::spawn(move || done.send(work()));
     let limit = std::time::Duration::from_secs(60);
     result.recv_timeout(limit).expect("it waits")
+}
+
+#[test]
+fn a_silent_bus_is_waited_for_as_long_as_asked() {
+    let (mut bus, _other) = bus();
+    let began = std::time::Instant::now();
+    assert!(bus.next(0.05).unwrap().is_none());
+    assert!(began.elapsed() >= Duration::from_millis(50));
 }
 
 /// The guardian must look at the fan meanwhile.

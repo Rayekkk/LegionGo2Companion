@@ -902,6 +902,7 @@ fn no_protection_no_fan() {
 #[test]
 fn a_refusal_of_the_bus_keeps_its_cause() {
     for (name, errno, outcome) in [
+        ("org.freedesktop.DBus.Error.AccessDenied", 13, "fault"),
         ("org.freedesktop.DBus.Error.ServiceUnknown", 113, "fault"),
         ("org.freedesktop.DBus.Error.NameHasNoOwner", 6, "fault"),
         ("org.freedesktop.DBus.Error.NoReply", 110, "retry"),

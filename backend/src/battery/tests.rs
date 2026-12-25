@@ -1077,29 +1077,80 @@ fn protection_chosen_after_the_module_could_not_be_turned_off_holds() {
 }
 
 #[test]
-fn an_interrupted_change_on_a_full_disk_does_not_keep_the_protection_on() {
+fn a_module_whose_battery_refuses_the_mode_is_not_reported_as_off() {
     run(async {
         let rig = Rig::new();
-        rig.call("battery_set_enabled", vec![json!(true)]).await;
-        rig.faults.lock().unwrap().dies_at = Some(("Fast", true));
-        rig.call("battery_set_enabled", vec![json!(false)]).await;
-        let fresh = rig.restarted();
-        fresh.worker().status(&rig.op(Kind::Work).0); // the settings are read, which a full disk allows
+        let core = plugin(&rig).await;
+        let call = |rpc, args| core.call(Source::Decky, rpc, args);
+        let on = call("battery_set_enabled", vec![json!(true)]).await;
+        assert_eq!(on.unwrap()["ok"], json!(true));
         rig.fill_disk();
-        fresh.start(rig.op(Kind::Start).0).await.unwrap();
-        let args = vec![json!(false)];
-        let (op, _) = rig.op(Kind::Work);
-        let off = fresh.call(op, "battery_set_enabled", args).await.unwrap();
-        let error = off["error"].as_str().unwrap();
-        assert!(error.starts_with(OFF_UNSAVED), "{error}");
-        assert_eq!(off["state"]["recovery_pending"], json!(false));
-        assert_eq!(rig.current(), "Fast");
+        rig.faults.lock().unwrap().fail_write_for = Some("Fast".into());
+        let off = vec![json!("battery"), json!(false)];
+        let error = call("modules_set_enabled", off).await.unwrap_err();
+        let error = error.message();
+        assert!(error.starts_with("Battery setting failed: "), "{error}");
+        assert_eq!(rig.current(), "Long_Life");
+        let status = call("battery_get_status", vec![]).await.unwrap();
+        assert_eq!(status["state"]["requested_enabled"], json!(true));
+        rig.free_disk();
+        core.unload().await;
+    });
+}
+
+#[test]
+fn control_released_after_the_module_could_not_be_turned_off_leaves_no_error() {
+    run(async {
+        let rig = Rig::new();
+        let core = plugin(&rig).await;
+        let call = |rpc, args| core.call(Source::Decky, rpc, args);
+        call("battery_set_enabled", vec![json!(true)])
+            .await
+            .unwrap();
+        rig.fill_disk();
+        let off = vec![json!("battery"), json!(false)];
+        call("modules_set_enabled", off).await.unwrap_err();
+        let released = call("battery_release_control", vec![]).await.unwrap();
+        assert_eq!(released["ok"], json!(false), "it cannot be saved");
         rig.free_disk();
         rig.wait(130).await;
+        assert_eq!(rig.saved()["state"]["managed"], json!(false));
+        let status = call("battery_get_status", vec![]).await.unwrap();
+        assert_eq!(status["ok"], json!(true), "{status}");
         assert_eq!(rig.current(), "Fast");
-        assert!(rig.saved().get("pending").is_none());
-        assert_eq!(rig.saved()["state"]["requested_enabled"], json!(false));
-        fresh.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+        core.unload().await;
+    });
+}
+
+#[test]
+fn an_interrupted_change_on_a_full_disk_does_not_keep_the_protection_on() {
+    run(async {
+        // turned off by the user, or given back because its module cannot be saved as off
+        for (rpc, arg, text, choice) in [
+            ("battery_set_enabled", json!(false), OFF_UNSAVED, false),
+            (GIVE_BACK, json!("the disk is full"), RELEASED_UNSAVED, true),
+        ] {
+            let rig = Rig::new();
+            rig.call("battery_set_enabled", vec![json!(true)]).await;
+            rig.faults.lock().unwrap().dies_at = Some(("Fast", true));
+            rig.call("battery_set_enabled", vec![json!(false)]).await;
+            let fresh = rig.restarted();
+            fresh.worker().status(&rig.op(Kind::Work).0); // the settings are read, which a full disk allows
+            rig.fill_disk();
+            fresh.start(rig.op(Kind::Start).0).await.unwrap();
+            let (op, _) = rig.op(Kind::Work);
+            let off = fresh.call(op, rpc, vec![arg]).await.unwrap();
+            let error = off["error"].as_str().unwrap();
+            assert!(error.starts_with(text), "{error}");
+            assert_eq!(off["state"]["recovery_pending"], json!(false));
+            assert_eq!(rig.current(), "Fast");
+            rig.free_disk();
+            rig.wait(130).await;
+            assert_eq!(rig.current(), "Fast");
+            assert!(rig.saved().get("pending").is_none());
+            assert_eq!(rig.saved()["state"]["requested_enabled"], json!(choice));
+            fresh.unload(rig.op(Kind::Cleanup).0).await.unwrap();
+        }
     });
 }
 

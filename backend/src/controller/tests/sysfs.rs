@@ -6,6 +6,7 @@
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 
+use super::super::{fps_mode, wait_released};
 use super::*;
 
 const PORT: &str = "sys/devices/pci0000:00/0000:00:08.1/usb3/3-1";
@@ -144,6 +145,7 @@ fn the_mouse_mode_is_read_and_set_at_the_receiver() {
         let status = set.await.unwrap();
         let mouse = json!({"available": true, "dpi": 1200, "switch": "fps", "error": ""});
         assert_eq!(status["mouse"], mouse);
+        assert!(fps_mode(&rig.op(), Console::Go2));
         assert_eq!(rig.scratch.read(&dpi), "1200\n");
         rig.unload().await;
     });
@@ -276,6 +278,8 @@ fn a_device_node_that_changed_is_not_read() {
     assert_eq!(levels["available"], false);
     assert_eq!(levels["reason"], "The controller device node changed.");
     assert!(rig.env.diag.find("battery_read_failed").is_some());
+    // nor does a new button mapping wait for it
+    assert!(wait_released(&rig.env.root, Console::Go2, Duration::ZERO));
 }
 
 /// A HID device below `sys/devices` with its hidraw node.
