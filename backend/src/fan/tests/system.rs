@@ -864,7 +864,12 @@ fn the_inhibitor_is_held_as_long_as_the_session() {
     assert!(began.elapsed() < Duration::from_secs(10));
     assert!(held(&bus.inhibitor));
     drop(login);
-    assert!(!held(&bus.inhibitor));
+    // a program that another test starts right now has the descriptor too, until its exec
+    let until = Instant::now() + Duration::from_secs(5);
+    while held(&bus.inhibitor) {
+        assert!(Instant::now() < until, "the inhibitor is still held");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 #[test]
