@@ -894,7 +894,7 @@ fn a_change_before_the_pads_were_read_leaves_the_rest_to_them() {
         );
         rig.module.unload(rig.op(Kind::Cleanup).0).await.unwrap();
 
-        // no controller, or one that sleeps, while Per-game profile is switched on
+        // no controller, or one that sleeps, while This game is chosen
         for connected in [false, true] {
             let rig = Rig::go2();
             let dir = rig.hw.lock().unwrap().dev_dir.clone();

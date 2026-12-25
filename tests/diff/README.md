@@ -84,7 +84,7 @@ Errors of 2.5.0 that are fixed, each with the test that fails on its behaviour:
 | A release at the start that failed half-way was refused as foreign, so the fan stayed at a fixed speed and Fan Control went off. | The override is marked as ours first and its release is finished. | `a_release_at_the_start_that_fails_is_finished` |
 | An external AMD card made the sensors ambiguous and turned Fan Control off for good. | The APU is told by its VDDNB rail; a device that vanishes is worth another try. | `an_external_card_is_not_the_apu`, `a_device_unplugged_while_they_are_listed_is_worth_another_try` |
 | A session killed without a receipt blocked every later Enable. | Once its process has ended, a new session starts and releases what is left. | `a_dead_session_without_a_proof_never_blocks_the_next_one` |
-| A firmware updater was looked for only at startup, so RGB, vibration, remap and gyro went on writing controllers that Steam was updating. | The first access that meets one pauses them until it ends. | `an_updater_that_begins_later_pauses_the_controllers_until_it_ends`, `a_module_whose_start_met_an_updater_starts_after_it` |
+| A firmware updater was looked for only at startup, so RGB, vibration, remap and gyro went on writing controllers that Steam was updating. | The first access that meets one pauses them until it ends, and changes from the panel are refused meanwhile. The button profile and the controller type stay held: they are set in InputPlumber and do not reach the controllers. | `an_updater_that_begins_later_pauses_the_controllers_until_it_ends`, `a_module_whose_start_met_an_updater_starts_after_it`, `an_updater_of_someone_else_does_not_hold_the_pad_and_the_buttons_back` |
 | The fwupd service writing a controller for Discover was not noticed. | It counts while it works on a device. | `the_fwupd_service_counts_while_it_writes_a_device` |
 | Every network failure of a firmware check or download had one common text. | Each has its own, and the reason is in the log. | `each_failure_has_its_own_text_and_its_reason_in_the_log`, `a_download_fails_with_its_reason_and_can_begin_again` |
 | A stop between two components of a firmware install began the next one. | The running write ends, no further one begins. | `a_stop_does_not_touch_the_running_write_and_begins_no_other` |
@@ -114,10 +114,12 @@ Differences that are intended:
 - Errors in the log have no traceback locations; the runtime record has no `python` field.
 - Module choices that cannot be read (not only damaged ones) keep every module off until the next start.
 - The button remapping status has no `inputplumber_version`: no interface read it. The device report still names the version.
-- The button remapping status also has `m1_action` and `m2_action`, its file has `extras`, and two actions are new; its texts name no number of buttons.
+- The button remapping status also has `m1_action` and `m2_action`, its file has `extras`, and three actions are new (`tab`, `middle_click`, `macro`); its texts name no number of buttons.
+- The button remapping status also has a `*_macro` for each button (`null` without one) and `macro_keys`, the keys a macro can use.
 - The button remapping status also has `waiting`: a profile is not loaded while a mapped button is pressed, and its reason says so.
 - The button remapping status also has `app_id` and `per_game`; `remap_set_active_app` and `remap_set_per_game` are new.
 - The controller status also has `mouse`, its file `mouse_dpi` once a sensitivity was chosen, and its `resume` has `dpi`; `controller_set_mouse_dpi` is new.
+- The controller status also has `type`, the controller Steam sees (`null` on a console without that choice); `controller_set_type` and `controller_keep_type` are new.
 - "Unexpected error (TypeError)" and the like are "Unexpected error" now, also for a call with the wrong arguments.
 - An error's text names no Python class any more: the event log's `type` of a fan error is `Fault` or `FanTimeout`
   (2.5.0: `RuntimeError`, `TimeoutError`), and a plain error of the plugin has none. The device report shows only the text

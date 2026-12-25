@@ -86,6 +86,7 @@ Not checked yet: updating the controllers to a newer firmware (I only reinstalle
 | Power-button light | ✅ | ✅ | ✅ |
 | Button mapping | ✅ | ➖ | ➖ |
 | Controller | ✅ | ✅ ³ | ➖ |
+| Controller type Steam sees | ✅ | ➖ | ➖ |
 | Controller sleep | ✅ | ✅ ³ | ➖ |
 | Mouse sensitivity | ✅ | ✅ ³ | ➖ |
 | Battery protection | ✅ | ✅ ¹ | ✅ ¹ |
