@@ -13,13 +13,15 @@ const snapshot = (token = 'test-token', overrides = {}) => ({
   physical: emptyStream(), virtual: emptyStream(), ...overrides,
 });
 
-function harness(initiallyVisible = true) {
-  let visible = initiallyVisible;
+function harness(initiallyVisible = true, initialProps = {}) {
+  let visible = initiallyVisible, props = { firmware: false, page: null, onPage: page => { opened.push(page); }, ...initialProps };
+  const opened = [];
   const h = mount('controller.tsx', { component: 'ControllerPage', deferAll: true,
-    modules: { './firmware': { FirmwarePanel: 'FirmwarePanel' } } });
-  const render = () => h.render({ visible });
+    modules: { './firmware': { getFirmwareStatus: () => h.callable('firmware_get_status')() } } });
+  const render = () => h.render({ visible, ...props });
   return {
-    calls: h.calls, timers: h.timers, render, exports: h.exports,
+    calls: h.calls, timers: h.timers, render, exports: h.exports, opened, toasts: h.toasts,
+    page(page, left = null) { props = { ...props, page, left }; return render(); },
     respond: (name, value, rejected = false) => rejected ? h.reject(name, value) : h.respond(name, value),
     get writes() { return h.writes; }, count: h.count,
     visible(value) { visible = value; return render(); },
@@ -34,6 +36,7 @@ function harness(initiallyVisible = true) {
     unmount: h.unmount,
   };
 }
+const onTest = { page: 'test' };
 const startButton = h => find(h.render(), node => node.type === 'ButtonItem' && node.props.children === 'Start controller test');
 async function ready(h) {
   h.render(); h.respond('controller_get_status', status); await settle(); h.render();
@@ -45,7 +48,7 @@ async function start(h, token = 'test-token') {
 
 run(async () => {
   // A mounted but hidden page performs no work. Reads and lease renewals do not overlap.
-  const h = harness(false);
+  const h = harness(false, onTest);
   h.render(); assert.equal(h.calls.length, 0); assert.equal(h.timers.size, 0);
   h.visible(true); h.respond('controller_get_status', status); await settle();
   await start(h);
@@ -63,7 +66,7 @@ run(async () => {
   h.unmount();
 
   // A start reply arriving after unmount must close its newly created token.
-  const late = harness(); await ready(late);
+  const late = harness(true, onTest); await ready(late);
   startButton(late).props.onClick(); await settle();
   late.unmount(); const writesAfterUnmount = late.writes;
   late.respond('controller_start_diagnostics', snapshot('late-token')); await settle();
@@ -74,7 +77,7 @@ run(async () => {
   assert.equal(late.writes, writesAfterUnmount, 'late start does not update an unmounted page');
 
   // Backend expiration ends polling; unknown samples stay distinct from legitimate zeros.
-  const expired = harness(); await ready(expired); await start(expired, 'bounded-token');
+  const expired = harness(true, onTest); await ready(expired); await start(expired, 'bounded-token');
   assert.match(text(expired.render()), /Left gyro — · No reports yet\./, 'an empty stream is not shown as zero');
   assert.match(text(expired.render()), /Stop test · 30 s left/);
   expired.fire('timeout');
@@ -133,12 +136,11 @@ run(async () => {
   const sleepRow = h => find(h.render(), node => node.type === 'DropdownItem' && node.props.label === 'Turn off after');
   const noTimer = harness(); noTimer.render();
   noTimer.respond('controller_get_status', { ...status, sleep: { available: false, minutes: null, error: '' } }); await settle();
-  assert.equal(sleepRow(noTimer), undefined, 'no timer on these pads: no section');
-  assert.doesNotMatch(text(noTimer.render()), /Controller sleep/);
+  assert.equal(sleepRow(noTimer), undefined, 'no timer on these pads: no row');
+  assert.doesNotMatch(text(noTimer.render()), /Turn off after/);
   noTimer.unmount();
   const sleep = harness(); sleep.render();
   sleep.respond('controller_get_status', { ...status, sleep: { available: true, minutes: null, error: '' } }); await settle();
-  assert.match(text(sleep.render()), /Controller sleep/);
   assert.equal(sleepRow(sleep).props.selectedOption, 'default', 'a stale driver value is never shown as the choice');
   assert.equal(sleepRow(sleep).props.description, 'Turns the detached controllers off after this long without use.');
   assert.equal(sleepRow(sleep).props.rgOptions.map(option => option.label).join(','),
@@ -159,11 +161,10 @@ run(async () => {
   const mouseRow = h => find(h.render(), node => node.type === 'DropdownItem' && node.props.label === 'Mouse sensitivity');
   const mouse = harness(); mouse.render();
   mouse.respond('controller_get_status', { ...status, mouse: { available: false, dpi: null, switch: null, error: '' } }); await settle();
-  assert.doesNotMatch(text(mouse.render()), /Mouse mode|FPS switch/);
+  assert.doesNotMatch(text(mouse.render()), /Mouse sensitivity|FPS switch/);
   mouse.unmount();
   const desk = harness(); desk.render();
   desk.respond('controller_get_status', { ...status, mouse: { available: true, dpi: null, switch: 'gamepad', error: '' } }); await settle();
-  assert.match(text(desk.render()), /Mouse mode/);
   assert.match(text(desk.render()), /FPS switch\s+Off · gamepad\./);
   assert.doesNotMatch(text(desk.render()), /act as a keyboard and mouse/);
   assert.equal(mouseRow(desk).props.selectedOption, 'default');
@@ -191,8 +192,118 @@ run(async () => {
   refused.respond('controller_set_gyro_source', { ok: false, error: 'No answer.' }); await settle();
   assert.deepEqual([gyro().selectedOption, gyro().description], ['system', 'No answer.'], 'a refused source leaves the list');
   refused.unmount();
+  {
+    // The controller Steam sees: shown only with a choice, on trial until Keep, and read each second meanwhile.
+    const DECK = { id: 'deck-uhid', label: 'Steam Deck' }, EDGE = { id: 'ds5-edge', label: 'DualSense Edge' };
+    const type = (change = {}) => ({ ...status, type: { options: [DECK, EDGE], chosen: DECK.id, active: null, trial: null, error: '', ...change } });
+    const trial = left => type({ active: EDGE.id, trial: { id: EDGE.id, seconds_left: left } });
+    const row = h => find(h.render(), node => node.type === 'DropdownItem' && node.props.label === 'Steam sees')?.props;
+    const keep = h => find(h.render(), node => node.type === 'ButtonItem' && node.props.children === 'Keep')?.props;
+    for (const none of [status, { ...status, type: null }, type({ options: [DECK] })]) {
+      const one = harness(); one.render(); one.respond('controller_get_status', none); await settle();
+      assert.equal(row(one), undefined, 'no choice');
+      one.unmount();
+    }
+    const pad = harness(); pad.render(); pad.respond('controller_get_status', type()); await settle();
+    assert.deepEqual([row(pad).selectedOption, row(pad).rgOptions.length, row(pad).disabled], [DECK.id, 2, false]);
+    assert.match(row(pad).description, /^Close your game/);
+    assert.equal(keep(pad), undefined);
+    assert.match(text(pad.render()), /Steam sees.*Gyro source.*/s, 'the first row');
+    row(pad).onChange({ data: DECK.id }); await settle();
+    assert.equal(pad.count('controller_set_type'), 0, 'the one it has');
+    // The saved type does not run: the note says to try again, so the same choice is sent.
+    for (const error of ['Try again.', '']) {
+      const failed = harness(); failed.render();
+      failed.respond('controller_get_status', type({ chosen: EDGE.id, active: DECK.id, error })); await settle();
+      assert.equal(row(failed).selectedOption, EDGE.id);
+      row(failed).onChange({ data: EDGE.id }); await settle();
+      assert.equal(JSON.stringify(failed.calls.at(-1)?.args), '["ds5-edge"]');
+      failed.respond('controller_set_type', type({ chosen: EDGE.id, active: EDGE.id })); await settle();
+      row(failed).onChange({ data: EDGE.id }); await settle();
+      assert.equal(failed.count('controller_set_type'), 1, 'it runs now');
+      failed.unmount();
+    }
+
+    row(pad).onChange({ data: EDGE.id }); await settle();
+    assert.equal(JSON.stringify(pad.calls.at(-1).args), '["ds5-edge"]');
+    pad.respond('controller_set_type', { ok: false, error: 'Turn off the FPS switch.' }); await settle();
+    pad.render(); assert.equal(pad.calls.at(-1).name, 'controller_get_status', 'what is in use now is read again');
+    pad.respond('controller_get_status', type()); await settle();
+    assert.deepEqual([row(pad).selectedOption, row(pad).description], [DECK.id, 'Turn off the FPS switch.'], 'a refusal goes back and stays');
+    const gyro = find(pad.render(), node => node.props?.label === 'Gyro source').props;
+    assert.doesNotMatch(gyro.description, /FPS/, 'at its own control');
+
+    row(pad).onChange({ data: EDGE.id }); await settle();
+    pad.respond('controller_set_type', trial(15)); await settle();
+    assert.equal(row(pad).selectedOption, EDGE.id);
+    assert.equal(keep(pad).label, 'Keep this controller? · 15 s left');
+    await settle();
+    if (pad.calls.at(-1).name === 'controller_get_status') { pad.respond('controller_get_status', trial(15)); await settle(); }
+    pad.render();
+    assert.deepEqual([...pad.timers.values()].map(timer => timer.delay), [1000]);
+    pad.unmount();
+
+    // Quick Access was closed by the new pad: the page takes the trial up again.
+    const back = harness(); back.render(); back.respond('controller_get_status', trial(9)); await settle();
+    back.render(); if (back.calls.at(-1).name === 'controller_get_status') { back.respond('controller_get_status', trial(9)); await settle(); }
+    assert.equal(keep(back).label, 'Keep this controller? · 9 s left');
+    keep(back).onClick(); await settle();
+    assert.equal(back.count('controller_keep_type'), 1);
+    back.respond('controller_keep_type', type({ chosen: EDGE.id, active: EDGE.id })); await settle();
+    assert.equal(keep(back), undefined);
+    assert.equal(row(back).selectedOption, EDGE.id);
+    const { controllerSummary } = back.exports;
+    back.unmount();
+
+    // The menu names it only when it is not the usual one.
+    assert.equal(controllerSummary(type()), 'Enable gyro · test gyro and touchpad');
+    assert.equal(controllerSummary(type({ chosen: EDGE.id })), 'Steam sees DualSense Edge');
+    assert.equal(controllerSummary({ ...type({ chosen: EDGE.id }), controlled: true, gyro_source: 'left' }), 'Steam sees DualSense Edge · Gyro: Left controller');
+    assert.equal(controllerSummary(type({ error: 'It failed.' })), 'Controller setting needs attention');
+  }
+  {
+    // The test and the firmware are pages of their own, behind the last two rows.
+    const link = (h, title) => find(h.render(), node => node.props?.title === title && node.props?.onOpen)?.props;
+    const pages = harness(true, { firmware: true }); pages.render();
+    pages.respond('controller_get_status', status); pages.respond('firmware_get_status', { phase: 'idle' }); await settle();
+    assert.equal(startButton(pages), undefined);
+    assert.equal(link(pages, 'Controller firmware').description, 'Controller update status and Lenovo firmware updates');
+    for (const [phase, says] of [['available', 'Update available'], ['downloading', 'Downloading update']]) {
+      [...pages.timers.values()].filter(timer => timer.kind === 'interval').at(-1).fn();
+      pages.respond('firmware_get_status', { phase }); await settle();
+      assert.equal(link(pages, 'Controller firmware').description, says);
+    }
+    link(pages, 'Controller test').onOpen(); assert.deepEqual(Array.from(pages.opened), ['test']);
+    const reads = pages.count('firmware_get_status');
+    pages.page('test');
+    assert.equal(link(pages, 'Controller test'), undefined);
+    if (pages.calls.at(-1).name === 'controller_get_status') { pages.respond('controller_get_status', status); await settle(); }
+    await start(pages);
+    pages.page(null, 'test');
+    assert.equal(pages.count('controller_stop_diagnostics'), 1, 'leaving the page ends its test');
+    assert.equal(link(pages, 'Controller test').focus, true, 'the row that was left takes the focus');
+    pages.respond('controller_stop_diagnostics', snapshot('test-token', { active: false })); await settle();
+    pages.page('test'); pages.render();
+    assert.equal(startButton(pages).props.description, 'Move the controllers and touch the touchpad for 30 s to see live readings.', 'a fresh page');
+    // The menu shows the firmware page itself: nothing is read here beside it.
+    assert.equal(pages.page('firmware'), null);
+    assert.equal(pages.timers.size, 0);
+    assert.equal(pages.count('firmware_get_status'), reads + 1, 'read again only on the first page');
+    pages.unmount();
+    // Without a status the way to the firmware stays.
+    const lost = harness(true, { firmware: true }); lost.render();
+    lost.respond('controller_get_status', 'No answer.', true); await settle();
+    assert.ok(link(lost, 'Controller firmware'));
+    lost.unmount();
+  }
   // The rules both UIs share (src/controller.tsx and the Desktop ModulePage.qml import the same module).
   const G = await import(require('node:url').pathToFileURL(require('node:path').join(__dirname, '../desktop/native/controller.mjs')).href);
+  const edge = { options: [{ id: 'deck-uhid' }, { id: 'ds5-edge' }], chosen: 'ds5-edge', active: 'deck-uhid', trial: null, error: '' };
+  assert.match(G.typeNote({ type: edge }), /^Not active/);
+  assert.equal(G.typeNote({ type: { ...edge, error: 'It failed.' } }), 'It failed.');
+  assert.doesNotMatch(G.limitsNote({ type: edge }), /Xbox/);
+  assert.match(G.limitsNote({ type: { options: [{ id: 'xbox-elite' }] } }), /Xbox Elite has no gyro/);
+  assert.equal(G.typeShown({}), false, 'a status without the choice');
   assert.match(G.sourceNote({ gyro_source: 'left', applied_source: 'left', controlled: false }), /Not confirmed yet…$/,
     'matching filters alone are not confirmed routing');
   assert.doesNotMatch(G.sourceNote({ gyro_source: 'left', controlled: true }), /Not confirmed/);

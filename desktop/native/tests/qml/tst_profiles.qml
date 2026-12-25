@@ -350,10 +350,11 @@ TestCase {
             device:{console:"go2",firmware:true,power_led:true}};
         const goS={blocked:false,modules:{fan:{applicable:false},display:{applicable:false},remap:{applicable:false},vibration:{applicable:false},controller:{applicable:false},
             rgb:{ready:true},battery:{ready:true},wifi:{ready:true},tdp:{ready:true}},device:{console:"gos",firmware:false,power_led:false}};
-        const hidden=["Fan Control","Vibration","Button mapping","Gyro & touchpad","Display"],kept=["TDP","Lighting","Battery","Wi-Fi"];
+        const hidden=["Fan Control","Vibration","Button mapping","Controller","Display"],kept=["TDP","Lighting","Battery","Wi-Fi"];
         fake.data=Object.assign({},fake.data,{get_version:all,rgb_get_status:{settings:{control_enabled:true},rgb:{supported:true},power_led:{supported:true,current:true}}});
         panel.page="controller";
-        compare(panel.cards.map(card=>card.owner).join(","),"vibration,remap,remap,controller,controller,controller,firmware");
+        compare(panel.cards.map(card=>card.owner).join(","),"vibration,remap,controller,controller,firmware");
+        compare(panel.cards.map(card=>card.title).join(","),"Vibration,Button mapping,Controller,Controller test,Controller firmware");
         for(const name of hidden.concat(kept))verify(field("modules",name).visible(),name);
         compare(field("modules","Lighting").note(),"Stick lights and power button light. Off: the previous lighting returns.");
         verify(field("rgb","Power button light").visible());
@@ -410,11 +411,10 @@ TestCase {
         fake.data=Object.assign({},fake.data,{get_version:{blocked:false,modules:{controller:{enabled:true,ready:true}}},
             controller_get_status:{available:true,physical:{path:"/dev/hidraw1"},sleep:{available:false,minutes:null,error:""}}});
         panel.page="controller";
-        const sleepCard=panel.cards.find(card=>card.title==="Controller sleep");verify(sleepCard!==undefined);
-        verify(!sleepCard.visible(),"No timer on these pads: no section");
-        fake.data=Object.assign({},fake.data,{controller_get_status:{available:true,sleep:{available:true,minutes:null,error:""}}});
-        verify(sleepCard.visible());
         const entry=field("controller","Turn off after");
+        verify(!entry.visible(),"No timer on these pads: no row");
+        fake.data=Object.assign({},fake.data,{controller_get_status:{available:true,sleep:{available:true,minutes:null,error:""}}});
+        verify(entry.visible());
         compare(entry.get(),"default");
         compare(entry.choices().map(item=>item.label).join(","),"Controller default,Never,5 min,10 min,15 min,30 min,45 min,60 min");
         compare(entry.note(),"Turns the detached controllers off after this long without use.");
@@ -434,11 +434,10 @@ TestCase {
         const show=mouse=>{ fake.data=Object.assign({},fake.data,{get_version:modules,controller_get_status:{available:true,mouse:mouse}}); };
         show({available:false,dpi:null,switch:null,error:""});
         panel.page="controller";
-        const card=panel.cards.find(card=>card.title==="Mouse mode");verify(card!==undefined);
-        verify(!card.visible());
-        show({available:true,dpi:null,switch:"gamepad",error:""});
-        verify(card.visible());
         const entry=field("controller","Mouse sensitivity"),position=field("controller","FPS switch");
+        verify(!entry.visible());verify(!position.visible());
+        show({available:true,dpi:null,switch:"gamepad",error:""});
+        verify(entry.visible());verify(position.visible());
         compare(position.get(),"Off · gamepad");compare(position.note(),"");
         compare(entry.get(),"default");
         compare(entry.choices().map(item=>item.label).join(","),"Controller default,500 DPI,800 DPI,1200 DPI,1800 DPI");
@@ -450,7 +449,7 @@ TestCase {
         compare(entry.get(),1200);compare(position.get(),"On · mouse");
         compare(position.note(),"The controllers now act as a keyboard and mouse, so A, B, X, Y and the right stick do nothing. Button mapping and the gyro source do not work either.");
         show({available:false,dpi:1200,switch:null,error:""});
-        verify(card.visible());verify(!position.visible());
+        verify(entry.visible());verify(!position.visible());
         verify(!panel.fieldEnabled("controller",entry));
         compare(entry.note(),"Pointer speed while the right controller is used as a mouse. Not available right now.");
     }
@@ -575,7 +574,7 @@ TestCase {
             vibe_is_ready:{ready:true},vibe_get_settings:{settings:{},app_id:"0",profile_id:"0"},
             rgb_get_status:{settings:{control_enabled:true},rgb:{supported:true}},remap_get_status:{supported:true}});
         panel.page="controller";
-        compare(panel.cards.map(card=>card.owner).join(","),"vibration,remap,remap,controller,controller,controller,firmware","Firmware stays last");
+        compare(panel.cards.map(card=>card.owner).join(","),"vibration,remap,controller,controller,firmware","Firmware stays last");
         const firmware=panel.cards.find(c=>c.owner==="firmware");
         verify(firmware!==undefined);
         panel.page="rgb";compare(panel.cards.map(card=>card.owner).join(","),"rgb,rgb");panel.page="controller";
@@ -602,7 +601,7 @@ TestCase {
     }
     function test_aGyroChangeThatWaitsForASleepingControllerIsNotToBeUndone() {
         const waits={available:true,gyro_source:"left",controlled:false,recovery_pending:true,conflict:false,error:""};
-        const says=()=>panel.forms().controller[0].fields[0].get(),restore=()=>field("controller","Restore previous controller settings").visible();
+        const says=()=>{ const fields=panel.forms().controller[0].fields;return fields[fields.findIndex(entry=>entry.label==="Gyro source")-1].get(); },restore=()=>field("controller","Restore previous controller settings").visible();
         fake.data=Object.assign({},fake.data,{controller_get_status:waits});
         compare(says(),"Your choice is saved. The rest finishes when the sleeping controller wakes.");verify(!restore());
         fake.data=Object.assign({},fake.data,{controller_get_status:Object.assign({},waits,{error:"No answer."})});
@@ -681,20 +680,22 @@ TestCase {
         verify(!field("vibration","Touchpad strength").available(),"touchpad strength waits for touchpad vibration");
     }
     function test_controllerTypeIsOfferedOnlyWithAChoiceAndKeptOnTrial() {
-        const status=extra=>Object.assign({supported:true,enabled:false,actions:[],controller:"deck-uhid",controller_active:null,controller_trial:null,controller_error:"",
-            controllers:[{id:"deck-uhid",label:"Steam Deck"},{id:"ds5-edge",label:"DualSense Edge"}]},extra);
-        const show=extra=>{ fake.data=Object.assign({},fake.data,{remap_get_status:status(extra)}); };
-        const card=()=>panel.forms().remap.find(item=>item.title==="Controller type");
-        show({controllers:[{id:"deck-uhid",label:"Steam Deck"}]});verify(!card().visible());
-        show({});verify(card().visible());
-        const list=field("remap","Steam sees"),keep=field("remap","Keep this controller?");
-        compare(list.get(),"deck-uhid");verify(!keep.visible());verify(list.available(),"button mapping is off");
+        const show=extra=>{ fake.data=Object.assign({},fake.data,{controller_get_status:{available:true,type:Object.assign(
+            {options:[{id:"deck-uhid",label:"Steam Deck"},{id:"ds5-edge",label:"DualSense Edge"}],chosen:"deck-uhid",active:null,trial:null,error:""},extra)}}); };
+        const list=field("controller","Steam sees"),keep=field("controller","Keep this controller?"),limits=allFields("controller").find(entry=>entry.name==="Controller limits");
+        show({options:[{id:"deck-uhid",label:"Steam Deck"}]});verify(!list.visible());verify(!limits.visible());
+        fake.data=Object.assign({},fake.data,{controller_get_status:{available:true,type:null}});verify(!list.visible());verify(!keep.visible());
+        show({});verify(list.visible());verify(limits.visible());
+        compare(list.get(),"deck-uhid");verify(!keep.visible());
         list.set("deck-uhid");compare(fake.calls.length,0);
-        list.set("ds5-edge");compare(fake.calls[0].method,"remap_set_controller");compare(fake.calls[0].args[0],"ds5-edge");
-        show({controller_active:"ds5-edge",controller_trial:{id:"ds5-edge",seconds_left:12}});
+        list.set("ds5-edge");compare(fake.calls[0].method,"controller_set_type");compare(fake.calls[0].args[0],"ds5-edge");
+        show({active:"ds5-edge",trial:{id:"ds5-edge",seconds_left:12}});
         compare(list.get(),"ds5-edge");verify(keep.visible());compare(keep.note(),"12 s left");
-        keep.set();compare(fake.calls[1].method,"remap_keep_controller");
-        show({controller_error:"It failed."});compare(list.note(),"It failed.");verify(!keep.visible());
+        keep.set();compare(fake.calls[1].method,"controller_keep_type");
+        show({error:"It failed."});compare(list.note(),"It failed.");verify(!keep.visible());
+        show({chosen:"ds5-edge",active:"ds5-edge"});list.set("ds5-edge");compare(fake.calls.length,2);
+        show({chosen:"ds5-edge",active:"deck-uhid",error:"Try again."});list.set("ds5-edge");compare(fake.calls.length,3);
+        compare(fake.calls[2].method,"controller_set_type");compare(fake.calls[2].args[0],"ds5-edge");
     }
     function test_remapChoicesWaitForMapping() {
         fake.data=Object.assign({},fake.data,{remap_get_status:{supported:true,enabled:false,active:false,actions:[{id:"default",label:"Default"}]}});

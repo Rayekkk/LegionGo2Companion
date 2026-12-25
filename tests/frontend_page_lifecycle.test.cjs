@@ -8,8 +8,8 @@ run(async () => {
   ]) {
     // Controller visibility is a prop; the other pages follow QAM visibility.
     const controller=file==='controller.tsx',h=harness(file,component,controller);
-    const show=value=>controller?h.render({visible:value}):h.visible(value);
-    h.render(controller?{visible:false}:{});assert.equal(h.calls.length,0,`${component} does no work while hidden`);
+    const show=value=>controller?h.render({visible:value,firmware:false}):h.visible(value);
+    h.render(controller?{visible:false,firmware:false}:{});assert.equal(h.calls.length,0,`${component} does no work while hidden`);
     show(true);h.fire();h.fire();
     assert.equal(h.calls.filter(c=>c.name===read).length,1,`${component} has at most one unresolved read`);
     for(let i=0;i<3;i++){show(false);show(true);}

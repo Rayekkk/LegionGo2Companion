@@ -27,7 +27,7 @@
 <tr>
 <td align="center" width="25%"><a href="docs/screenshots/fan-control.png"><img src="docs/screenshots/fan-control.png" alt="Fan Control page with live readings and the curve"></a><br><a href="docs/GUIDE.md#fan-control">Fan Control</a></td>
 <td align="center" width="25%"><a href="docs/screenshots/button-remapper.png"><img src="docs/screenshots/button-remapper.png" alt="Button mapping page for the Desktop and Page buttons"></a><br><a href="docs/GUIDE.md#button-mapping">Button mapping</a></td>
-<td align="center" width="25%"><a href="docs/screenshots/gyro-touchpad.png"><img src="docs/screenshots/gyro-touchpad.png" alt="Gyro source, controller test and controller sleep"></a><br><a href="docs/GUIDE.md#gyro--touchpad">Gyro and touchpad</a></td>
+<td align="center" width="25%"><a href="docs/screenshots/gyro-touchpad.png"><img src="docs/screenshots/gyro-touchpad.png" alt="Gyro source, controller test and controller sleep"></a><br><a href="docs/GUIDE.md#controller">Controller</a></td>
 <td align="center" width="25%"><a href="docs/screenshots/wifi.png"><img src="docs/screenshots/wifi.png" alt="Wi-Fi page with the band policy"></a><br><a href="docs/GUIDE.md#wi-fi">Wi-Fi</a></td>
 </tr>
 </table>
@@ -49,8 +49,8 @@ The same controls in the Desktop Mode app:
 | **[Fan Control](docs/GUIDE.md#fan-control)** | Draw your own 8-point fan curve with touch or controller, and see the measured fan speed and temperature |
 | **[Vibration](docs/GUIDE.md#vibration)** | Set handle vibration and touchpad feedback, also per game |
 | **[Lighting](docs/GUIDE.md#lighting)** | Set the stick-light effect, colour, brightness and speed, and switch the power-button light |
-| **[Button mapping](docs/GUIDE.md#button-mapping)** | Give the Desktop, Page, M1 and M2 buttons your own actions or macros, also for a single game, and choose whether Steam sees a Steam Deck, DualSense Edge or Xbox Elite controller |
-| **[Gyro & touchpad](docs/GUIDE.md#gyro--touchpad)** | Choose which controller's gyro Steam uses, test the gyro and touchpad, and set when detached controllers turn off and the mouse sensitivity |
+| **[Button mapping](docs/GUIDE.md#button-mapping)** | Give the Desktop, Page, M1 and M2 buttons your own actions or macros, also for a single game |
+| **[Controller](docs/GUIDE.md#controller)** | Choose whether Steam sees a Steam Deck, DualSense Edge or Xbox Elite controller and whose gyro it uses, set when detached controllers turn off and the mouse sensitivity, and test the gyro and touchpad |
 | **[Battery](docs/GUIDE.md#battery)** | Stop charging at about 80%, and see the console and both controller batteries |
 | **[Display](docs/GUIDE.md#display)** | Fix the HDR brightness that games read |
 | **[Wi-Fi](docs/GUIDE.md#wi-fi)** | Prefer or require the faster 5 and 6 GHz bands |
@@ -85,7 +85,7 @@ Not checked yet: updating the controllers to a newer firmware (I only reinstalle
 | Lighting (stick lights) | ✅ | ✅ ³ | ✅ ¹ |
 | Power-button light | ✅ | ✅ | ✅ |
 | Button mapping | ✅ | ➖ | ➖ |
-| Gyro & touchpad | ✅ | ✅ ³ | ➖ |
+| Controller | ✅ | ✅ ³ | ➖ |
 | Controller sleep | ✅ | ✅ ³ | ➖ |
 | Mouse sensitivity | ✅ | ✅ ³ | ➖ |
 | Battery protection | ✅ | ✅ ¹ | ✅ ¹ |

@@ -54,23 +54,3 @@ export const macroPreview = (status, macro) => {
   const keys = Array.from(macro.keys, id => Array.from(status.macro_keys || []).find(key => key.id === id)?.label ?? id);
   return macro.together ? keys.join(" + ") : `${keys.join(" → ")} · ${macro.gap_ms} ms`;
 };
-
-export const CONTROLLER_TITLE = "Controller type";
-export const CONTROLLER_LABEL = "Steam sees";
-export const KEEP_TITLE = "Keep this controller?";
-export const LIMITS_TITLE = "Other than Steam Deck";
-const kinds = status => Array.from(status?.controllers || []);
-
-/** Only a real choice is shown. */
-export const controllerShown = status => kinds(status).length > 1;
-/** The kind on trial, or the saved one. */
-export const controllerValue = status => status?.controller_trial?.id || status?.controller;
-export const controllerLabel = (status, id) => kinds(status).find(kind => kind.id === id)?.label || "Unknown";
-
-/** Why the choice does not run now, else what to know before a change. */
-export const controllerNote = status => status?.controller_error
-  || (status?.controller_active && status.controller_active !== controllerValue(status) ? "Not active: Steam sees another controller type now."
-    : "Close your game before you change this. Steam keeps a separate layout for each type.");
-export const limitsNote = status => `M1 and M2 work only with an action set above, and Zoom and Screenshot work differently.${
-  kinds(status).some(kind => kind.id === "xbox-elite") ? " Xbox Elite has no gyro or touchpad." : ""}`;
-export const trialLeft = status => `${status?.controller_trial?.seconds_left ?? 0} s left`;

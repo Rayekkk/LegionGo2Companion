@@ -263,17 +263,14 @@ fn a_change_of_the_game_waits_with_its_macros_ready() {
 fn a_pressed_button_holds_no_controller_type_back() {
     run(async {
         let rig = Rig::holding_page().await;
-        let kind = vec![json!("ds5-edge")];
-        assert_eq!(
-            rig.call("remap_set_controller", kind.clone()).await["ok"],
-            true
-        );
+        rig.controller_on().await;
+        assert_eq!(rig.choose("ds5-edge").await["ok"], true);
         rig.set("page", "f9").await;
         rig.seconds(17).await;
         assert_eq!(rig.state().pad, Pad::Kind("deck-uhid".to_owned()));
         assert_eq!(rig.status().await["waiting"], true);
-        rig.call("remap_set_controller", kind).await;
-        rig.call("remap_keep_controller", vec![]).await;
+        rig.choose("ds5-edge").await;
+        rig.keep().await;
         rig.seconds(40).await;
         let loaded = rig.loads();
         rig.state().pad = Pad::Kind("deck-uhid".to_owned());
@@ -284,6 +281,6 @@ fn a_pressed_button_holds_no_controller_type_back() {
             rig.state().sets.last(),
             Some(&("ds5-edge".to_owned(), loaded + 1))
         );
-        rig.unload().await;
+        rig.unload_both().await;
     });
 }

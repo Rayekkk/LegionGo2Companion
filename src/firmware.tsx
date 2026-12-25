@@ -7,9 +7,9 @@ import { colors, confirmAction, infoRow, notify as toast } from "@rayek/deckykit
 import { BUSY_LABELS as busyPhases, installConfirm, PHASE_LABELS as phaseLabel, RISK_NOTICE } from "../desktop/native/firmware.mjs";
 
 type FirmwareComponent = { id: string; label: string; installed: string; available: string; newer: boolean; downloaded: boolean };
-type FirmwareStatus = { phase: string; message: string; error: string; component: string; install_enabled: boolean;
+export type FirmwareStatus = { phase: string; message: string; error: string; component: string; install_enabled: boolean;
   install_reason: string; checked_at: string; token: string; components: FirmwareComponent[] };
-const getStatus = rpc<[], FirmwareStatus>("firmware_get_status");
+export const getFirmwareStatus = rpc<[], FirmwareStatus>("firmware_get_status");
 const checkUpdates = rpc<[], FirmwareStatus>("firmware_check");
 const downloadUpdate = rpc<[], FirmwareStatus>("firmware_download");
 const installUpdate = rpc<[string], FirmwareStatus>("firmware_install");
@@ -69,7 +69,7 @@ export const FirmwarePanel: FC<{ visible: boolean; allowUpdates?: boolean }> = (
       const generation = revision.current;
       try {
         const sampledAt = performance.now(); readStarted.current = sampledAt;
-        const request = getStatus(); currentRead.current = request;
+        const request = getFirmwareStatus(); currentRead.current = request;
         const result = await request;
         if (alive && mounted.current && generation === revision.current) { adopt(result, sampledAt); setError(""); }
       } catch (failure) {

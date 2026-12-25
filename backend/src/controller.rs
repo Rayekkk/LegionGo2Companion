@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 
-//! The gyro source, the sleep time and the mouse mode of the controllers, and their diagnostics.
+//! The gyro source, the sleep time and the mouse mode of the controllers, and their diagnostics. The controller Steam
+//! sees belongs to this module too; the work is in `remap/target.rs`.
 
 mod hw;
 mod packets;
@@ -29,6 +30,7 @@ use crate::core::work::{Monitor, Op, PAUSED};
 use crate::core::{Env, Fut, Module};
 use crate::diag::{Key, shown};
 use crate::inputplumber::{INTERFACE, ProcessWatch, SERVICE, is_composite_device_path};
+use crate::remap::PadType;
 use hw::{ControllerHw, HidRecord, PacketReader, RealHw};
 use packets::{
     IMU_KEYS, ImuPair, MOUSE_DPI, SIDES, SLEEP_MINUTES, SOURCES, choice_pending_err, ctl_err,
@@ -1743,12 +1745,18 @@ pub struct Controller {
     hw: Arc<dyn ControllerHw>,
     monitor: RefCell<Option<Monitor>>,
     wake: Arc<Notify>,
+    /// The controller Steam sees; `None` only in tests.
+    pad: Option<PadType>,
+    pad_monitor: RefCell<Option<Monitor>>,
 }
 
 impl Controller {
     /// Create the module.
-    pub fn new(_env: &Env) -> Self {
-        Self::with_hw(Arc::new(RealHw))
+    pub fn new(_env: &Env, pad: PadType) -> Self {
+        Self {
+            pad: Some(pad),
+            ..Self::with_hw(Arc::new(RealHw))
+        }
     }
 
     fn with_hw(hw: Arc<dyn ControllerHw>) -> Self {
@@ -1762,6 +1770,8 @@ impl Controller {
             hw,
             monitor: RefCell::new(None),
             wake: Arc::new(Notify::new()),
+            pad: None,
+            pad_monitor: RefCell::new(None),
         }
     }
 
@@ -1775,6 +1785,16 @@ impl Controller {
             capture_thread: self.capture_thread.clone(),
             hw: self.hw.clone(),
         }
+    }
+
+    async fn status(&self, op: &Op, fresh: bool) -> Result<Value, Error> {
+        let (worker, pad) = (self.worker(), self.pad.clone());
+        op.blocking(move |op| {
+            let mut status = worker.status(op, fresh)?;
+            status["type"] = json!(pad.map(|pad| pad.status(&op.env)));
+            Ok(status)
+        })
+        .await
     }
 
     fn ensure_watch(&self, op: &Op) {
@@ -1820,6 +1840,12 @@ impl Module for Controller {
                 g.failed = false;
                 g.status_cache = None;
             }
+            if let Some(pad) = &self.pad
+                && self.pad_monitor.borrow().is_none()
+            {
+                let watch = pad.start(&op).await;
+                *self.pad_monitor.borrow_mut() = watch;
+            }
             if state.ownership.is_some() {
                 let w = worker.clone();
                 let checked = op.blocking(move |op| w.select(op, None)).await;
@@ -1838,7 +1864,20 @@ impl Module for Controller {
                     op.blocking(move |op| Ok(worker.controller_batteries(&op.env, BATTERY_CACHE)))
                         .await
                 }
-                "controller_get_status" => op.blocking(move |op| worker.status(op, false)).await,
+                "controller_get_status" => self.status(&op, false).await,
+                "controller_set_type" | "controller_keep_type" => {
+                    let Some(pad) = &self.pad else {
+                        return Err(Error::refusal("Unsupported controller type."));
+                    };
+                    match rpc {
+                        "controller_keep_type" => pad.keep(&op).await?,
+                        _ => {
+                            let kind = args.into_iter().next().unwrap_or_default();
+                            pad.choose(&op, kind).await?
+                        }
+                    }
+                    self.status(&op, false).await
+                }
                 "controller_set_gyro_source" | "controller_release_control" => {
                     let source = match rpc {
                         "controller_release_control" => Some("system"),
@@ -1865,7 +1904,7 @@ impl Module for Controller {
                         Ok(()) => {}
                     }
                     self.ensure_watch(&op);
-                    op.blocking(move |op| worker.status(op, true)).await
+                    self.status(&op, true).await
                 }
                 "controller_set_sleep_time" | "controller_set_mouse_dpi" => {
                     let choice = match rpc {
@@ -1879,7 +1918,7 @@ impl Module for Controller {
                     let w = worker.clone();
                     op.blocking(move |op| w.set_choice(op, choice, wanted))
                         .await?;
-                    op.blocking(move |op| worker.status(op, true)).await
+                    self.status(&op, true).await
                 }
                 "controller_start_diagnostics" => {
                     op.blocking(move |op| worker.start_capture(&op.env)).await
@@ -1919,6 +1958,10 @@ impl Module for Controller {
             if let Some(m) = monitor {
                 m.stop().await;
             }
+            let monitor = self.pad_monitor.borrow_mut().take();
+            if let Some(m) = monitor {
+                m.stop().await;
+            }
             let w = worker.clone();
             let _ = op
                 .blocking(move |_| {
@@ -1927,7 +1970,13 @@ impl Module for Controller {
                 })
                 .await;
             let w = worker.clone();
-            let res = op.blocking(move |op| w.release(op, false)).await;
+            let steam_deck = async {
+                if let Some(pad) = &self.pad {
+                    pad.unload(&op).await;
+                }
+            };
+            let release = op.blocking(move |op| w.release(op, false));
+            let (res, ()) = tokio::join!(release, steam_deck);
             worker.lock().service_watch.clear();
             if let Err(exc) = res {
                 worker.lock().error = shown(&exc);
@@ -1950,13 +1999,14 @@ impl Module for Controller {
     }
 
     fn withdraw(&self, op: Op) -> Fut<'_, ()> {
-        let worker = self.worker();
+        let (worker, pad) = (self.worker(), self.pad.clone());
         Box::pin(async move {
-            let w = worker.clone();
             op.blocking(move |op| {
-                let released = w.release(op, true);
-                w.release_choices(&op.env)?;
-                released
+                // all of it, also when one part fails
+                let released = worker.release(op, true);
+                let choices = worker.release_choices(&op.env);
+                let steam_deck = pad.map_or(Ok(()), |pad| pad.withdraw(&op.env));
+                choices.and(released).and(steam_deck)
             })
             .await
         })
@@ -2031,6 +2081,15 @@ impl Module for Controller {
             g.status_cache = None; // the switch may have moved
         }
         self.wake.notify_one();
+        if let Some(pad) = &self.pad {
+            pad.fresh();
+        }
+    }
+
+    fn virtual_pad(&self) {
+        if let Some(pad) = &self.pad {
+            pad.look();
+        }
     }
 
     fn resumed(&self) {

@@ -27,8 +27,9 @@ QtObject {
     property real overviewDetailsAt:-1000
     property real networkDetailsAt:-1000
     property real controllerDetailsAt:-1000
-    // 15 s to keep a controller type, or a change that waits for a button's release
-    readonly property bool remapSoon:!!state("remap_get_status").controller_trial || !!state("remap_get_status").waiting
+    // A change that waits for a button's release, and 15 s to keep a controller type
+    readonly property bool remapSoon:!!state("remap_get_status").waiting
+    readonly property bool controllerSoon:remapSoon || !!state("controller_get_status").type?.trial
     property bool reportSaving:false // save_device_report runs beside the rest of the app, not as a blocking change
     property string reportText:""
     property real panelLeaseAt:-1000 // backend lease TTL is 90 s; renew every 30 s, not every poll
@@ -238,7 +239,7 @@ QtObject {
         }
     }
     property Timer polling: Timer {
-        interval: !backend.windowActive ? 10000 : !backend.connected ? 3000 : backend.page === "fan" || backend.page === "overview" || (backend.page === "controller" && (backend.diagnosticToken || backend.remapSoon)) ? 1000 : 3000
+        interval: !backend.windowActive ? 10000 : !backend.connected ? 3000 : backend.page === "fan" || backend.page === "overview" || (backend.page === "controller" && (backend.diagnosticToken || backend.controllerSoon)) ? 1000 : 3000
         repeat: true
         running: backend.windowActive || !!(backend.host && backend.host.trayVisible)
         onTriggered: backend.refresh()

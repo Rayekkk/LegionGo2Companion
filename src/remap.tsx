@@ -16,9 +16,8 @@ import type { Result } from "@rayek/deckykit/frontend/result";
 import { CALL_LIMIT_MS, mutationQueue, rpc, runningApp, watchRunningApp } from "./shared";
 import { colors, infoRow, notify as toast, SectionLink, statusPlaceholder, Switch } from "@rayek/deckykit/frontend/ui";
 import {
-  BUTTONS, CONTROLLER_LABEL, CONTROLLER_TITLE, GAP, GAP_LABEL, KEEP_TITLE, LIMITS_TITLE, MACRO_NOTE, RELEASE_NOTE, TOGETHER_LABEL,
-  TOGETHER_NOTE, controllerLabel, controllerNote, controllerShown, controllerValue, enableNote, gameUse, keyLabel, keyOptions,
-  limitsNote, macroKey, macroOf, macroPreview, macroRows, mappingEditable, scope, trialLeft, USES, withGap, withKey, withTogether,
+  BUTTONS, GAP, GAP_LABEL, MACRO_NOTE, RELEASE_NOTE, TOGETHER_LABEL, TOGETHER_NOTE, enableNote, gameUse, keyLabel, keyOptions,
+  macroKey, macroOf, macroPreview, macroRows, mappingEditable, scope, USES, withGap, withKey, withTogether,
   type ButtonId, type Macro,
 } from "../desktop/native/remap.mjs";
 import { scopeNote } from "../desktop/native/tdp.mjs";
@@ -49,12 +48,6 @@ export interface RemapStatus {
   app_id: string;
   per_game: boolean;
   actions: ActionOption[];
-  /** The kinds of virtual controller on offer. */
-  controllers: ActionOption[];
-  controller: string;
-  controller_active: string | null;
-  controller_trial: { id: string; seconds_left: number } | null;
-  controller_error: string;
   reason?: string;
   error?: string;
 }
@@ -74,8 +67,6 @@ const setRemapEnabled = callable<[boolean], RemapResult>("remap_set_enabled");
 const setRemapAction = callable<[string, string | Macro, string], RemapResult>("remap_set_action");
 const setPerGame = callable<[string, boolean], RemapResult>("remap_set_per_game");
 const setActiveApp = rpc<[string], void>("remap_set_active_app");
-const setController = callable<[string], RemapResult>("remap_set_controller");
-const keepController = callable<[], RemapResult>("remap_keep_controller");
 const restoreRemapDefaults = callable<[string], RemapResult>("remap_restore_defaults");
 
 // The backend trusts a report for 12 seconds and looks at the processes after that.
@@ -179,7 +170,7 @@ export const RemapPage: FC<RemapPageProps> = ({ visible: tabShown = true, macro:
     }
   }, []);
 
-  const soon = !!status?.controller_trial || !!status?.waiting; // it changes within seconds
+  const soon = !!status?.waiting; // it changes within seconds
   useEffect(() => {
     if (!visible) return;
     if (readInFlight.current) refreshAfterRead.current = true;
@@ -346,8 +337,7 @@ export const RemapPage: FC<RemapPageProps> = ({ visible: tabShown = true, macro:
   const shown = BUTTONS.find(({ id }) => id === open?.button);
   if (shown && edited) return macroEditor(shown, edited);
 
-  return <>
-  <PanelSection title="Button mapping">
+  return <PanelSection title="Button mapping">
     {!status.supported ? infoRow("Button mapping unavailable", status.reason || "A compatible controller was not detected.")
       : error && infoRow("Button mapping status not updated", error)}
     <PanelSectionRow>
@@ -393,31 +383,5 @@ export const RemapPage: FC<RemapPageProps> = ({ visible: tabShown = true, macro:
         </ButtonItem>
       </PanelSectionRow>
     </>}
-  </PanelSection>
-  {controllerShown(status) && <PanelSection title={CONTROLLER_TITLE}>
-    <PanelSectionRow>
-      <DropdownItem
-        label={CONTROLLER_LABEL}
-        description={failure("controller") ?? controllerNote(status)}
-        strDefaultLabel={controllerLabel(status, controllerValue(status) ?? "")}
-        selectedOption={controllerValue(status)}
-        rgOptions={status.controllers.map(({ id, label }) => ({ data: id, label }))}
-        disabled={busy}
-        onChange={(option) => {
-          if (!mounted.current) return;
-          const kind = String(option.data);
-          setStatus((current) => current ? { ...current, controller: kind, controller_trial: null } : current);
-          void enqueue(() => setController(kind), `${CONTROLLER_LABEL}: ${controllerLabel(status, kind)}.`, "controller");
-        }}
-      />
-    </PanelSectionRow>
-    {status.controller_trial && <PanelSectionRow>
-      <ButtonItem layout="below" label={`${KEEP_TITLE} · ${trialLeft(status)}`}
-        onClick={() => void enqueue(() => keepController(), "Controller type saved.", "controller")}>
-        Keep
-      </ButtonItem>
-    </PanelSectionRow>}
-    {infoRow(LIMITS_TITLE, limitsNote(status))}
-  </PanelSection>}
-  </>;
+  </PanelSection>;
 };

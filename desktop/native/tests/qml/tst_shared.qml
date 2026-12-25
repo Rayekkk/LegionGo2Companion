@@ -574,14 +574,14 @@ TestCase {
     }
     function test_aTrialOrAWaitingChangePollsEachSecond_data() {
         return [
-            {tag:"trial",remap:{controller_trial:{id:"ds5-edge",seconds_left:9}},interval:1000},
-            {tag:"waiting",remap:{waiting:true},interval:1000},
-            {tag:"neither",remap:{},interval:3000}
+            {tag:"trial",remap:{},type:{trial:{id:"ds5-edge",seconds_left:9}},interval:1000},
+            {tag:"waiting",remap:{waiting:true},type:null,interval:1000},
+            {tag:"neither",remap:{},type:{trial:null},interval:3000}
         ];
     }
     function test_aTrialOrAWaitingChangePollsEachSecond(data) {
         model.page="controller";model.windowActive=true;
-        model.snapshots=Object.assign({},model.snapshots,{remap_get_status:data.remap});
+        model.snapshots=Object.assign({},model.snapshots,{remap_get_status:data.remap,controller_get_status:{type:data.type}});
         compare(model.polling.interval,data.interval);
     }
     function test_combinedControllerBoundsReadsDuringDiagnosticsAndStopsOnLeave() {
@@ -593,10 +593,8 @@ TestCase {
         fake.clock=11;compare(model.panelMethods().slice().sort(),["controller_get_status","firmware_get_status"].sort());
         fake.clock=13;verify(model.panelMethods().indexOf("remap_get_status")>=0);
         fake.clock=14;verify(model.panelMethods().indexOf("remap_get_status")<0);
-        model.snapshots=Object.assign({},model.snapshots,{remap_get_status:{controller_trial:{id:"ds5-edge",seconds_left:9}}});
-        verify(model.panelMethods().indexOf("remap_get_status")>=0,"each second while a controller type is on trial");
         model.snapshots=Object.assign({},model.snapshots,{remap_get_status:{waiting:true}});
-        verify(model.panelMethods().indexOf("remap_get_status")>=0,"and while a change waits for the release");
+        verify(model.panelMethods().indexOf("remap_get_status")>=0,"each second while a change waits for the release");
         model.snapshots=Object.assign({},model.snapshots,{remap_get_status:{}});
         model.page="rgb";compare(model.panelMethods().join(","),"rgb_get_status");model.page="controller";
         model.diagnosticToken="test-token";model.page="battery";

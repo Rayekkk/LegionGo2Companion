@@ -31,6 +31,8 @@ import { configureOverviewModules, currentOverview, displaySummary, EMPTY_MODULE
   moduleEnabled, type ModuleKey, type ModuleStates, type Overview, overviewDescription, overviewNote, pauseOverview,
   PLUGIN_VERSION, pollOverview, resetOverview, tdpSummary, vibrationSummary, watchOverview } from "./overview";
 import { strengthOnly } from "../desktop/native/vibration.mjs";
+import { SUBPAGES, type Subpage } from "../desktop/native/controller.mjs";
+import { firmwareNote } from "../desktop/native/firmware.mjs";
 import { macroTitle, type ButtonId } from "../desktop/native/remap.mjs";
 import { betaNoticeText, betaNoticeTitle, cleanupRetryShown, consoleDetecting, MODULE_LABELS, moduleChecked, moduleLocked, moduleNote, moduleShown, MODULES_NOTE, moduleStartingText, startRetryShown } from "../desktop/native/modules.mjs";
 
@@ -198,9 +200,15 @@ const Controls: FC<{modules?: ModuleStates; device?: Device; home?: string}> = (
   const [leftMacro, setLeftMacro] = useState<ButtonId | null>(null);
   // Only for the row that mounts now: one mounting later (mapping turned off and on) must not take the focus.
   useEffect(() => { setLeftMacro(null); }, [leftMacro]);
+  // The same for the pages inside Controller. Without the module its menu row leads straight to the firmware.
+  const controllerOn = moduleEnabled(modules, "controller");
+  const [subpage, setSubpage] = useState<Subpage | null>(null);
+  const [leftSubpage, setLeftSubpage] = useState<Subpage | null>(null);
+  useEffect(() => { setLeftSubpage(null); }, [leftSubpage]);
   const openSection = (section: SectionKey) => {
     lastOpenedSection.current = section;
     setMacro(null);
+    setSubpage(section === "controller" && !controllerOn ? "firmware" : null);
     setActiveSection(section);
   };
   const focusSection = lastOpenedSection.current && lastOpenedSection.current in moduleLabels
@@ -228,7 +236,7 @@ const Controls: FC<{modules?: ModuleStates; device?: Device; home?: string}> = (
     return pollOverview(setOverview, panelOnScreen, moduleEnabled(modules, "fan"));
   }, [activeSection, enabledModules, visible, onScreen]);
 
-  // Controller battery levels come from the Gyro & touchpad controllers (not the Go S or a Go 1 on older firmware).
+  // Controller battery levels come from the detachable controllers (not the Go S or a Go 1 on older firmware).
   const controllerBatteries = moduleShown(modules.controller);
   // A module still starting keeps its place, without controls, until its start has finished.
   const startingRow = (module: ModuleKey) => {
@@ -254,10 +262,9 @@ const Controls: FC<{modules?: ModuleStates; device?: Device; home?: string}> = (
       {moduleEnabled(modules, "rgb") && link("rgb", moduleLabels.rgb, summary("rgb", rgbSummary(overview.rgb, device.power_led !== false)))}{startingRow("rgb")}
       {moduleEnabled(modules, "remap") && link("remap", moduleLabels.remap, summary("remap", remapSummary(overview.remap)))}{startingRow("remap")}
       {startingRow("controller")}
-      {(moduleEnabled(modules, "controller") || device.firmware !== false) && link("controller",
-        moduleEnabled(modules, "controller") ? moduleLabels.controller : "Controller firmware",
-        moduleEnabled(modules, "controller") ? summary("controller", controllerSummary(overview.controller))
-          : { description: "Controller update status and Lenovo firmware updates" })}
+      {(controllerOn || device.firmware !== false) && link("controller",
+        controllerOn ? moduleLabels.controller : SUBPAGES.firmware,
+        controllerOn ? summary("controller", controllerSummary(overview.controller)) : { description: firmwareNote() })}
       {moduleEnabled(modules, "battery") && link("battery", moduleLabels.battery, summary("battery", batterySummary(overview.battery, controllerBatteries ? overview.controller_batteries : undefined)))}{startingRow("battery")}
       {moduleEnabled(modules, "display") && link("display", moduleLabels.display, summary("display", displaySummary(overview.display)))}{startingRow("display")}
       {moduleEnabled(modules, "wifi") && link("wifi", moduleLabels.wifi, summary("wifi", wifiSummary(overview.wifi)))}{startingRow("wifi")}
@@ -270,7 +277,7 @@ const Controls: FC<{modules?: ModuleStates; device?: Device; home?: string}> = (
 
   const pageTitle = (section: SectionKey) => section === "modules" ? "Manage modules"
     : section === "about" ? "About"
-    : section === "controller" && !moduleEnabled(modules, "controller") ? "Controller firmware"
+    : section === "controller" && !controllerOn ? SUBPAGES.firmware
     : moduleLabels[section];
   // L1/R1 walk the module pages the menu links to, in its order.
   const ring = (Object.keys(moduleLabels) as ModuleKey[])
@@ -285,14 +292,17 @@ const Controls: FC<{modules?: ModuleStates; device?: Device; home?: string}> = (
     if (!lost) { go(); return; }
     confirmAction("Discard changes?", lost, "Discard", go, { destructive: true });
   };
+  const inner = activeSection === "controller" && controllerOn ? subpage : null;
   const back = () => {
-    if (!macro) { leave(null); return; }
-    setLeftMacro(macro.button);
-    setMacro(null);
+    if (macro) { setLeftMacro(macro.button); setMacro(null); }
+    else if (inner) { setLeftSubpage(inner); setSubpage(null); }
+    else leave(null);
   };
   return <PageShell rootRef={panelRef} onBack={back}><BumperTabs tabs={ring} active={activeSection} onSelect={id => leave(id)}>
-    <PageHeader key={macro ? "macro" : activeSection} title={macro ? macroTitle(macro.button) : named ? undefined : pageTitle(activeSection)}
-      back={macro ? moduleLabels.remap : "All Controls"} onBack={back} focus={visible && !leftMacro} />
+    <PageHeader key={macro ? "macro" : subpage ?? activeSection}
+      title={macro ? macroTitle(macro.button) : inner ? SUBPAGES[inner] : named ? undefined : pageTitle(activeSection)}
+      back={macro ? moduleLabels.remap : inner ? moduleLabels.controller : "All Controls"} onBack={back}
+      focus={visible && !leftMacro && !leftSubpage} />
     {activeSection === "modules" && <ModulesPage modules={modules} device={device} />}
     {activeSection === "tdp" && <TdpPage visible={onScreen} guardLeave={guardLeave} />}
     {activeSection === "fan" && <FanPage viewVisible={onScreen} isViewVisible={panelOnScreen} guardLeave={guardLeave} />}
@@ -301,8 +311,11 @@ const Controls: FC<{modules?: ModuleStates; device?: Device; home?: string}> = (
     {activeSection === "wifi" && <WifiPage visible={onScreen} />}
     {activeSection === "rgb" && <RgbPage visible={onScreen} powerLight={device.power_led !== false} />}
     {activeSection === "remap" && <RemapPage visible={onScreen} macro={macro} onMacro={setMacro} left={leftMacro} />}
-    {activeSection === "controller" && (moduleEnabled(modules, "controller") ? <ControllerPage visible={pageVisible} firmware={device.firmware !== false} />
-      : <FirmwarePanel visible={pageVisible} allowUpdates={!Object.values(modules).some(state => state?.maintenance)} />)}
+    {activeSection === "controller" && controllerOn && <ControllerPage visible={pageVisible} firmware={device.firmware !== false}
+      page={subpage} onPage={setSubpage} left={leftSubpage} />}
+    {/* In one place with and without the module: an update pauses it, and its steps and result stay. */}
+    {activeSection === "controller" && (!controllerOn || subpage === "firmware")
+      && <FirmwarePanel visible={pageVisible} allowUpdates={!Object.values(modules).some(state => state?.maintenance)} />}
     {activeSection === "battery" && <BatteryPage visible={onScreen} controllers={controllerBatteries} />}
     {activeSection === "about" && <AboutPage name="Legion Go 2 Companion" version={overview.version}
       description="All-in-one hardware controls for Decky Loader." license="GPL-3.0-or-later" source="github.com/Rayekkk/LegionGo2Companion"

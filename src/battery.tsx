@@ -85,7 +85,7 @@ export const batterySummary = (status?: BatteryStatus, controllers?: ControllerB
   return `Protection ${status.enabled ? "on" : "off"}${pending ? " · saved choice pending" : ""}${levels}`;
 };
 
-/** controllers: the console's controllers report their batteries (the Gyro & touchpad module applies). */
+/** controllers: the console's controllers report their batteries (the Controller module applies). */
 export const BatteryPage: FC<{ visible?: boolean; controllers?: boolean }> = ({ visible: tabShown = true, controllers: controllersShown = true }) => {
   const visible = useQuickAccessVisible() && tabShown;
   const [status, setStatus] = useState<BatteryStatus | null>(null);

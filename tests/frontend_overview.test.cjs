@@ -200,7 +200,7 @@ run(async () => {
       state: { error: 'unexpected', message: 'Wireless settings could not be verified' } });
     answerOverview(h); await settle();
     assert.equal(section(h, 'Battery').description, 'Battery firmware unavailable');
-    assert.equal(section(h, 'Gyro & touchpad').description, 'Restore the interrupted controller change');
+    assert.equal(section(h, 'Controller').description, 'Restore the interrupted controller change');
     assert.equal(section(h, 'Wi-Fi').description, 'Wireless settings could not be verified');
     for (let i = 0; i < 2; i++) {
       h.advance(10000); h.fire(); h.reject('battery_get_status'); answerOverview(h); await settle();

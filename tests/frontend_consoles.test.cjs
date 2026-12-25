@@ -5,7 +5,7 @@ const { assert, run, settle, mount, find, nodes, text, label, button } = require
 
 const NAMES = ['tdp', 'fan', 'vibration', 'rgb', 'remap', 'controller', 'battery', 'display', 'wifi'];
 const TITLES = { tdp: 'TDP', fan: 'Fan Control', vibration: 'Vibration', rgb: 'Lighting', remap: 'Button mapping',
-  controller: 'Gyro & touchpad', battery: 'Battery', display: 'Display', wifi: 'Wi-Fi' };
+  controller: 'Controller', battery: 'Battery', display: 'Display', wifi: 'Wi-Fi' };
 const status = hidden => Object.fromEntries(NAMES.map(name => [name, { enabled: true, ready: true, applicable: !hidden.includes(name) }]));
 const GO2 = { modules: status([]), device: { console: 'go2', model: '83N0', firmware: true, power_led: true } };
 const GO_S = { modules: status(['fan', 'vibration', 'remap', 'controller', 'display']),
@@ -120,9 +120,9 @@ run(async () => {
   }
   {
     for (const firmware of [true, false]) {
-      const h = mount('controller.tsx', { component: 'ControllerPage', modules: name => name === './firmware' ? { FirmwarePanel: 'FirmwarePanel' } : undefined });
+      const h = mount('controller.tsx', { component: 'ControllerPage', modules: name => name === './firmware' ? { getFirmwareStatus: () => new Promise(() => {}) } : undefined });
       const tree = h.render({ visible: false, firmware });
-      assert.equal(!!find(tree, n => n.type === 'FirmwarePanel'), firmware, 'controller firmware only where it applies');
+      assert.equal(!!find(tree, n => n.props?.title === 'Controller firmware' && n.props?.onOpen), firmware, 'controller firmware only where it applies');
       h.unmount();
     }
   }

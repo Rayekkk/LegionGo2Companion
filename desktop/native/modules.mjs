@@ -4,14 +4,14 @@
 
 // Key order is the menu and Manage Modules order.
 export const MODULE_LABELS = { tdp: "TDP", fan: "Fan Control", vibration: "Vibration", rgb: "Lighting",
-  remap: "Button mapping", controller: "Gyro & touchpad", battery: "Battery", display: "Display", wifi: "Wi-Fi" };
+  remap: "Button mapping", controller: "Controller", battery: "Battery", display: "Display", wifi: "Wi-Fi" };
 const MODULE_DESCRIPTIONS = {
   tdp: "Power limits and CPU settings. Off: Lenovo's default limits return.",
   fan: "Your own fan curve. Off: the fan returns to automatic.",
   vibration: "Controller and touchpad vibration. Off: the previous vibration settings return.",
   rgb: "Stick lights and power button light. Off: the previous lighting returns.",
   remap: "The Desktop, Page, M1 and M2 buttons. Off: their previous functions return.",
-  controller: "Gyro source and controller test. Off: the previous gyro source returns.",
+  controller: "The controller Steam sees, gyro, sleep and mouse sensitivity. Off: Steam Deck and the previous gyro source return.",
   battery: "Charge limit of about 80%. Off: the previous charging mode returns.",
   display: "Games see the screen's real HDR brightness. Off: they see the original values.",
   wifi: "Wi-Fi band preference. Off: the previous band setting returns.",
@@ -31,12 +31,15 @@ const MODULE_OFF_AFTER_START_TEXT = "Turns off when it has finished starting.";
 export const moduleStartingText = entry => !entry?.starting || entry.maintenance ? ""
   : entry.enabled === false ? MODULE_OFF_AFTER_START_TEXT : MODULE_STARTING_TEXT;
 /** What a module does on this console (get_version.device): the power button light only where it applies, the Legion Go S
- *  cannot give its vibration values back, and controller firmware has its own menu entry without the module. */
+ *  cannot give its vibration values back, only the Legion Go 2 has the choice of what Steam sees, and controller firmware has
+ *  its own menu entry without the module. */
 const moduleDescription = (name, device) => {
   const text = MODULE_DESCRIPTIONS[name] || "";
   if (name === "rgb" && device?.power_led === false) return text.replace(" and power button light", "");
   if (name === "vibration" && device?.console === "gos") return text.replace(/Off: .*/, "Off: the values you set stay.");
-  return name === "controller" && device && device.firmware !== false ? text + " Controller firmware updates stay in the menu." : text;
+  if (name !== "controller") return text;
+  const own = device?.console === "go1" ? text.replace("The controller Steam sees, gyro", "Gyro").replace("Steam Deck and the previous gyro source return", "the previous gyro source returns") : text;
+  return device && device.firmware !== false ? own + " Controller firmware updates stay in the menu." : own;
 };
 export const moduleNote = (name, entry, device) => moduleStartingText(entry) || entry?.error || entry?.note || moduleDescription(name, device);
 /** A module that does not apply to this console is not shown anywhere, Manage Modules included.

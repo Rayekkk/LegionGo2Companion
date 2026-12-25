@@ -233,14 +233,14 @@ pub fn table(core: &Rc<Core>) -> Table {
             &[],
             &[("scope", json!(null))],
         )
-        .rpc(&rpc, "remap_set_controller", &["kind"], &[])
-        .rpc(&rpc, "remap_keep_controller", &[], &[])
         .rpc(&rpc, "battery_get_status", &[], &[])
         .rpc(&rpc, "battery_get_controller_levels", &[], &[])
         .rpc(&rpc, "battery_set_enabled", &["enabled"], &[])
         .rpc(&rpc, "battery_release_control", &[], &[])
         .rpc(&rpc, "battery_reset_charging_mode", &[], &[])
         .rpc(&rpc, "controller_get_status", &[], &[])
+        .rpc(&rpc, "controller_set_type", &["kind"], &[])
+        .rpc(&rpc, "controller_keep_type", &[], &[])
         .rpc(&rpc, "controller_set_gyro_source", &["source"], &[])
         .rpc(&rpc, "controller_release_control", &[], &[])
         .rpc(&rpc, "controller_set_sleep_time", &["minutes"], &[])

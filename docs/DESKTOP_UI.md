@@ -30,7 +30,8 @@ and remember that Qt list values are not JavaScript arrays.
 The sidebar has Overview, TDP, Fan Control, Controllers, Lighting, Battery,
 Display, Wi-Fi, Modules and About. Overview shows battery, performance/cooling,
 Wi-Fi and controller readbacks. **Controllers** combines vibration, button
-mapping, gyro/touchpad and controller firmware in independently gated sections.
+mapping, the Controller settings, the controller test and controller firmware in
+independently gated sections; in Decky the last two are pages of their own.
 **About → View logs** opens the log browser ([Diagnostic logging](LOGGING.md)).
 Wide windows use two columns; narrower windows stack the sections. Diagnostic
 details are collapsed initially. The app renders native Qt controls and a Qt

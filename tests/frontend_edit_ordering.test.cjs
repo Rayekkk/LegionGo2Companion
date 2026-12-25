@@ -28,7 +28,7 @@ run(async () => {
     {file:'battery.tsx',component:'BatteryPage',read:'battery_get_status',getter:'getBatteryStatus',props:{},
       initial:{supported:true,enabled:false,managed:false},
       final:{supported:true,enabled:true,managed:true},method:'battery_set_enabled',label:'Battery protection',selection:true},
-    {file:'controller.tsx',component:'ControllerPage',read:'controller_get_status',getter:'getControllerStatus',props:{visible:true},
+    {file:'controller.tsx',component:'ControllerPage',read:'controller_get_status',getter:'getControllerStatus',props:{visible:true,firmware:false},
       initial:{available:true,gyro_source:'system',controlled:false},final:{available:true,gyro_source:'left',controlled:true},
       method:'controller_set_gyro_source',label:'Gyro source',selection:{data:'left'}},
     {file:'remap.tsx',component:'RemapPage',read:'remap_get_status',getter:'getRemapStatus',props:{},initial:remap,
@@ -50,7 +50,7 @@ run(async () => {
       initial:{supported:true,enabled:false,managed:false},
       final:{supported:true,enabled:true,managed:true,requested_enabled:true},
       method:'battery_set_enabled',label:'Battery protection',selection:true,key:'checked',expected:true},
-    {file:'controller.tsx',component:'ControllerPage',read:'controller_get_status',props:{visible:true},
+    {file:'controller.tsx',component:'ControllerPage',read:'controller_get_status',props:{visible:true,firmware:false},
       initial:{available:true,gyro_source:'system',controlled:false},
       final:{available:true,gyro_source:'left',applied_source:'left',controlled:true},
       method:'controller_set_gyro_source',label:'Gyro source',selection:{data:'left'},key:'selectedOption',expected:'left'},
@@ -65,14 +65,14 @@ run(async () => {
     assert.equal(h.calls.filter(c=>c.name===spec.method).length,1);
     assert.equal(h.calls.filter(c=>c.name===spec.read).length,2,'The new status read also waits for the actual mutation.');
     if(failed) {
-      if(spec.component==='ControllerPage')h.render({visible:false});else h.visible(false);
+      if(spec.component==='ControllerPage')h.render({visible:false,firmware:false});else h.visible(false);
       h.reject(spec.method);
     }
     else h.respond(spec.method,spec.component==='BatteryPage'?{ok:true,state:spec.final}:spec.final);
     await settle();
     if(failed) {
       assert.equal(h.calls.filter(c=>c.name===spec.read).length,2,'A hidden reopened page must not read after the old mutation ends.');
-      if(spec.component==='ControllerPage')h.render({visible:true});else h.visible(true);
+      if(spec.component==='ControllerPage')h.render({visible:true,firmware:false});else h.visible(true);
       await settle();
     }
     assert.equal(h.calls.filter(c=>c.name===spec.read).length,3,'Completion or rejection immediately releases the reopened status read.');

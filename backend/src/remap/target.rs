@@ -15,13 +15,13 @@
 use std::time::Duration;
 
 use dk::Error;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use super::profile::remap_err;
-use super::{BUSCTL_DEFAULT_TIMEOUT, Worker, saved_extras};
+use super::{BUSCTL_DEFAULT_TIMEOUT, Worker, saved_extras, watch};
 use crate::core::Env;
-use crate::core::work::Op;
+use crate::core::work::{Monitor, Op};
 use crate::diag::{Key, shown};
 use crate::inputplumber::{self, INTERFACE, Pad, SERVICE};
 
@@ -173,7 +173,7 @@ impl Worker {
             }
             env.clock.wait(POLL);
         };
-        let event = env.diag.event("remap", "controller_type");
+        let event = env.diag.event("controller", "controller_type");
         let error = match pad {
             Ok(pad) if pad.is(kind) => {
                 event
@@ -262,10 +262,14 @@ impl Worker {
         }
     }
 
-    /// Steam Deck again, when the kind we set is still there. The choice stays saved.
+    /// From now on no kind is held, and Steam Deck is back when the one we set is still there. The choice stays saved.
     pub(super) fn restore_target(&self, env: &Env) -> Result<(), Error> {
         let _guard = self.op_lock.lock().unwrap_or_else(|e| e.into_inner());
-        self.lock().trial = None;
+        {
+            let mut inner = self.lock();
+            inner.trial = None;
+            inner.pad = false;
+        }
         let Some(applied) = self.saved_target(env)?.applied else {
             return Ok(());
         };
@@ -287,22 +291,19 @@ impl Worker {
     }
 
     /// Steam Deck and the saved kind apply at once; any other one is on trial.
-    pub(super) fn choose_target(&self, op: &Op, id: &str) -> Result<Value, Error> {
+    pub(super) fn choose_target(&self, op: &Op, id: &str) -> Result<(), Error> {
         let kind = known(id).filter(|kind| *kind == DECK || (self.offered)(kind));
         let kind = kind.ok_or_else(|| Error::refusal("Unsupported controller type."))?;
         let env = &op.env;
-        {
-            let _guard = self.op_lock.lock().unwrap_or_else(|e| e.into_inner());
-            let saved = self.saved_target(env)?;
-            if kind == DECK || kind == saved.want {
-                self.forget_target();
-                self.save_target(env, CHOICE, Some(kind).filter(|kind| *kind != DECK))?;
-                self.keep_target(env)?;
-            } else {
-                self.try_target(op, kind, saved.applied)?;
-            }
+        let _guard = self.op_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let saved = self.saved_target(env)?;
+        if kind == DECK || kind == saved.want {
+            self.forget_target();
+            self.save_target(env, CHOICE, Some(kind).filter(|kind| *kind != DECK))?;
+            self.keep_target(env)
+        } else {
+            self.try_target(op, kind, saved.applied)
         }
-        self.status(env)
     }
 
     fn try_target(
@@ -343,30 +344,28 @@ impl Worker {
     }
 
     /// The user keeps the kind on trial.
-    pub(super) fn confirm_target(&self, env: &Env) -> Result<Value, Error> {
-        {
-            let _guard = self.op_lock.lock().unwrap_or_else(|e| e.into_inner());
-            let trial = self.lock().trial;
-            let trial = trial.filter(|trial| Instant::now() < trial.until);
-            let kept = match trial {
-                Some(trial) => {
-                    let (device, _) = self.find_device()?;
-                    self.settled_pad(env, &device)?
-                        .is(trial.kind)
-                        .then_some(trial.kind)
-                }
-                None => None,
-            };
-            let Some(kind) = kept else {
-                self.lock().trial = None;
-                return Err(Error::refusal(
-                    "The previous controller type is back. Choose again to change it.",
-                ));
-            };
-            self.save_target(env, CHOICE, Some(kind))?;
+    pub(super) fn confirm_target(&self, env: &Env) -> Result<(), Error> {
+        let _guard = self.op_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let trial = self.lock().trial;
+        let trial = trial.filter(|trial| Instant::now() < trial.until);
+        let kept = match trial {
+            Some(trial) => {
+                let (device, _) = self.find_device()?;
+                self.settled_pad(env, &device)?
+                    .is(trial.kind)
+                    .then_some(trial.kind)
+            }
+            None => None,
+        };
+        let Some(kind) = kept else {
             self.lock().trial = None;
-        }
-        self.status(env)
+            return Err(Error::refusal(
+                "The previous controller type is back. Choose again to change it.",
+            ));
+        };
+        self.save_target(env, CHOICE, Some(kind))?;
+        self.lock().trial = None;
+        Ok(())
     }
 
     /// A new choice or a wake: no trial goes on, and what failed or died is tried again.
@@ -388,42 +387,52 @@ impl Worker {
         trial.map(|trial| trial.until.saturating_duration_since(Instant::now()))
     }
 
-    /// Its part of the status; the pad is read only when it may be another than Steam Deck.
-    pub(super) fn target_status(
-        &self,
-        env: &Env,
-        device: Option<&str>,
-        out: &mut Map<String, Value>,
-    ) -> Result<(), Error> {
-        let saved = self.saved_target(env)?;
-        let trial = self.lock().trial;
+    /// The pad is read only when it may be another than Steam Deck.
+    fn target_status(&self, env: &Env) -> Value {
+        let (trial, mut error) = {
+            let inner = self.lock();
+            (inner.trial, inner.target_error.clone())
+        };
         let trial = trial.filter(|trial| Instant::now() < trial.until);
-        let device = device.filter(|_| trial.is_some() || saved.want != DECK);
-        let active = match device.map(|device| self.pad(device)) {
+        let chosen = self.saved_target(env).map_or_else(
+            |failure| {
+                error = shown(&failure);
+                DECK
+            },
+            |saved| saved.want,
+        );
+        let device = match trial.is_some() || chosen != DECK {
+            true => self.find_device().ok(),
+            false => None,
+        };
+        let active = match device.map(|(device, _)| self.pad(&device)) {
             Some(Ok(Pad::Kind(kind))) => Some(kind),
             _ => None,
         };
-        let kinds = KINDS.iter().filter(|kind| (self.offered)(kind.0));
-        let kinds: Vec<Value> = kinds
+        let options = KINDS.iter().filter(|kind| (self.offered)(kind.0));
+        let options: Vec<Value> = options
             .map(|(id, label, _)| json!({"id": id, "label": label}))
             .collect();
         let trial = trial.map(|trial| {
             let left = trial.until.saturating_duration_since(Instant::now());
             json!({"id": trial.kind, "seconds_left": left.as_millis().div_ceil(1000) as u64})
         });
-        out.insert("controllers".into(), json!(kinds));
-        out.insert("controller".into(), json!(saved.want));
-        out.insert("controller_active".into(), json!(active));
-        out.insert("controller_trial".into(), json!(trial));
-        let error = self.lock().target_error.clone();
-        out.insert("controller_error".into(), json!(error));
-        Ok(())
+        json!({
+            "options": options,
+            "chosen": chosen,
+            "active": active,
+            "trial": trial,
+            "error": error,
+        })
     }
 
     /// [`Worker::keep_target`] for the watch: false when it is to be tried again.
     pub(super) fn repair_target(&self, env: &Env) -> bool {
         let kept = self.keep_target(env);
-        let event = |state| env.diag.transition("remap", "controller_type_kept", state);
+        let event = |state| {
+            env.diag
+                .transition("controller", "controller_type_kept", state)
+        };
         match &kept {
             Ok(()) => event("ok").baseline().log(),
             Err(error) => {
@@ -432,5 +441,80 @@ impl Worker {
             }
         }
         kept.is_ok()
+    }
+}
+
+/// The kind of virtual pad as the Controller module holds it, with Button mapping on or off. The two may run at the same
+/// time: `op_lock` keeps their work apart, and only one watch is at work.
+#[derive(Clone)]
+pub struct PadType(pub(super) Worker);
+
+impl PadType {
+    /// Hold the choice from now on; without the console for it there is nothing to watch.
+    pub async fn start(&self, op: &Op) -> Option<Monitor> {
+        if !self.0.lock().is_go2 {
+            return None;
+        }
+        self.0.forget_target();
+        self.0.lock().pad = true;
+        let w = self.0.clone();
+        let hold = move |op: &Op| {
+            let _guard = w.op_lock.lock().unwrap_or_else(|e| e.into_inner());
+            Ok(w.repair_target(&op.env))
+        };
+        let _ = op.blocking(hold).await; // a stop, or a pause that came in between: its end checks again
+        let w = self.0.clone();
+        Some(op.monitor(move |op| watch(op, w, true)))
+    }
+
+    /// `null` on a console without a choice.
+    pub fn status(&self, env: &Env) -> Value {
+        let there = self.0.lock().is_go2;
+        if there {
+            self.0.target_status(env)
+        } else {
+            Value::Null
+        }
+    }
+
+    /// Steam Deck and the saved kind apply at once; any other one is on trial.
+    pub async fn choose(&self, op: &Op, kind: Value) -> Result<(), Error> {
+        let w = self.0.clone();
+        let choose = move |op: &Op| w.choose_target(op, kind.as_str().unwrap_or_default());
+        self.changed(op.blocking(choose).await)
+    }
+
+    /// Keep the kind on trial.
+    pub async fn keep(&self, op: &Op) -> Result<(), Error> {
+        let w = self.0.clone();
+        self.changed(op.blocking(move |op| w.confirm_target(&op.env)).await)
+    }
+
+    /// The watch learns of the trial, or brings the saved kind back after a failure.
+    fn changed(&self, result: Result<(), Error>) -> Result<(), Error> {
+        self.look();
+        result
+    }
+
+    /// Steam Deck again at a stop.
+    pub async fn unload(&self, op: &Op) {
+        let restore = Worker::restore_target;
+        self.0.restore_at_unload(op, "controller", restore).await;
+    }
+
+    /// Steam Deck again for a module that is turned off.
+    pub fn withdraw(&self, env: &Env) -> Result<(), Error> {
+        self.0.withdraw_target(env)
+    }
+
+    /// The virtual pad may be another one now.
+    pub fn look(&self) {
+        self.0.wake.notify.notify_one();
+        self.0.pad_wake.notify.notify_one();
+    }
+
+    /// After a wake, a controller event or the end of a maintenance.
+    pub fn fresh(&self) {
+        self.0.pad_wake.fresh();
     }
 }

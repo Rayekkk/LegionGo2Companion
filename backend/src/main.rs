@@ -63,6 +63,8 @@ fn main() {
 
 /// The modules, in the order of [`core::Name::ALL`].
 fn modules(env: &Env) -> Vec<Rc<dyn Module>> {
+    let remap = remap::Remap::new(env);
+    let controller = controller::Controller::new(env, remap.pad_type());
     vec![
         Rc::new(tdp::Tdp::new(env)),
         Rc::new(fan::Fan::new(env)),
@@ -70,9 +72,9 @@ fn modules(env: &Env) -> Vec<Rc<dyn Module>> {
         Rc::new(display::Display::new(env)),
         Rc::new(wifi::Wifi::new(env)),
         Rc::new(rgb::Rgb::new(env)),
-        Rc::new(remap::Remap::new(env)),
+        Rc::new(remap),
         Rc::new(battery::Battery::new(env)),
-        Rc::new(controller::Controller::new(env)),
+        Rc::new(controller),
     ]
 }
 

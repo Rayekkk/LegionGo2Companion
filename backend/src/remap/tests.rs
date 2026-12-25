@@ -23,10 +23,12 @@ use super::profile::{
     valid_profile,
 };
 use super::{RealHw, Remap, RemapHw, remap_err};
+use crate::controller::Controller;
 use crate::core::root::Root;
 use crate::core::testing::{Scratch, env, op, run, vectors};
 use crate::core::work::{Kind, Op};
 use crate::core::{Env, Module, Name};
+use crate::diag::shown;
 use crate::inputplumber::Pad;
 
 const BASELINE_YAML: &str = "\
@@ -326,6 +328,8 @@ struct Rig {
     scratch: Scratch,
     env: Env,
     module: Rc<Remap>,
+    /// The module of the kind of pad; it runs only in the tests that start it.
+    controller: Rc<Controller>,
     state: Arc<Mutex<FakeState>>,
 }
 
@@ -334,14 +338,24 @@ impl Rig {
         Self::over(Scratch::go2(), FakeHw::new())
     }
 
-    fn over(scratch: Scratch, (hw, state): (Arc<FakeHw>, Arc<Mutex<FakeState>>)) -> Self {
+    fn over(scratch: Scratch, hw: (Arc<FakeHw>, Arc<Mutex<FakeState>>)) -> Self {
+        Self::offering(|_| true, scratch, hw)
+    }
+
+    fn offering(
+        offered: fn(&str) -> bool,
+        scratch: Scratch,
+        (hw, state): (Arc<FakeHw>, Arc<Mutex<FakeState>>),
+    ) -> Self {
         let env = env(&scratch);
-        let module = Rc::new(Remap::with_hw(hw, |_| true));
+        let module = Rc::new(Remap::with_hw(hw, offered));
         module.worker().lock().is_go2 = true;
+        let controller = Rc::new(Controller::new(&env, module.pad_type()));
         Self {
             scratch,
             env,
             module,
+            controller,
             state,
         }
     }
@@ -412,7 +426,9 @@ impl Rig {
     async fn seconds(&self, seconds: u64) {
         for _ in 0..seconds {
             tokio::time::sleep(Duration::from_secs(1)).await;
-            self.env.shared.drain(Name::Remap).await;
+            for name in [Name::Remap, Name::Controller] {
+                self.env.shared.drain(name).await;
+            }
             tokio::task::yield_now().await;
         }
     }

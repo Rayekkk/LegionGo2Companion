@@ -17,3 +17,9 @@ export function installConfirm(status) {
   return { title: "Install controller firmware?", ok: "Install",
     text: `${changes}\n\nThe update takes about 5 minutes. Keep AC power connected and do not detach the controllers. Controller input may be unavailable until it finishes.` };
 }
+
+/** The way into the updater: what runs, waits for the user or ended, when that is known. */
+export const firmwareNote = status => {
+  const label = ["idle", "up_to_date"].includes(status?.phase) ? "" : PHASE_LABELS[status?.phase];
+  return label || "Controller update status and Lenovo firmware updates";
+};

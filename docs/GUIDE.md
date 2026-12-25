@@ -18,8 +18,8 @@ same controls are also available as a native [Desktop app](#desktop-app).
 | [Fan Control](#fan-control) | Draw your own fan curve with touch or controller and see the measured fan speed and temperature |
 | [Vibration](#vibration) | Set handle vibration and touchpad feedback, also per game |
 | [Lighting](#lighting) | Set the stick-light effect, colour, brightness and speed, and switch the power-button light |
-| [Button mapping](#button-mapping) | Give the Desktop, Page, M1 and M2 buttons your own actions or macros, also for a single game, and choose the controller type Steam sees |
-| [Gyro & touchpad](#gyro--touchpad) | Choose which controller's gyro Steam uses, test the gyro and touchpad, and set when the detached controllers turn off and the mouse sensitivity |
+| [Button mapping](#button-mapping) | Give the Desktop, Page, M1 and M2 buttons your own actions or macros, also for a single game |
+| [Controller](#controller) | Choose which controller Steam sees and whose gyro it uses, set when the detached controllers turn off and the mouse sensitivity, and test the gyro and touchpad |
 | [Controller firmware](#controller-firmware) | Update the controllers and their receiver with Lenovo's firmware (experimental) |
 | [Battery](#battery) | Limit charging to about 80% and see the console and both controller batteries |
 | [Display](#display) | Fix the HDR brightness games read |
@@ -35,7 +35,7 @@ fresh status could not be confirmed yet. Dropdown selections keep you on the cur
 Click a screenshot in this guide to open it at full size.
 
 Results appear as short notifications. If something fails, the reason stays under that control.
-**Show details** at the end of the TDP, Vibration, Gyro & touchpad, Battery, Display and Wi-Fi pages
+**Show details** at the end of the TDP, Vibration, Controller test, Battery, Display and Wi-Fi pages
 has the technical facts. Your settings stay saved across reboots and come back after sleep.
 Fan Control resumes your curve after startup and sleep, but stays off after a detected fault until
 you turn it on again. Each page explains when a control is unavailable on your console.
@@ -44,7 +44,7 @@ you turn it on again. Each page explains when a control is unavailable on your c
 
 Turn a module off to stop its work, give its hardware back to the system and hide its page. The console's previous
 settings usually return: with **Battery** off, for example, the previous charging mode returns. Your choices are kept for
-when you turn the module on again. Controller firmware updates stay in the menu with **Gyro & touchpad** off.
+when you turn the module on again. Controller firmware updates stay in the menu with **Controller** off.
 
 <a href="screenshots/manage-modules.png"><img src="screenshots/manage-modules.png" alt="Manage modules switches in the Steam overlay" width="360"></a>
 
@@ -59,7 +59,8 @@ while lighting control stays active to keep them off after wake.
 | TDP | Restores the platform profile, CPU Boost and EPP found before Companion first changed them; without them, Balanced, Boost on and `balance_performance` |
 | Fan Control | Returns the fan to firmware automatic. Curves, assignments and units are kept; turned on again, the module resumes Fan Control if it was on, but not after an error turned it off |
 | Vibration | Restores the vibration settings found before Companion first changed them, otherwise the driver defaults; on the Legion Go S the values Companion set stay, as they cannot be read |
-| Lighting, Button mapping, Gyro & touchpad, Battery | Restores the previous state for controls Companion still manages |
+| Lighting, Button mapping, Battery | Restores the previous state for controls Companion still manages |
+| Controller | Steam sees a Steam Deck controller again and the previous gyro source returns; sleep time and mouse sensitivity stay at their current values |
 | Wi-Fi | Restores the configuration Companion changed; Wi-Fi may briefly reconnect |
 | Display | Restores the original EDID copy, so games read the panel's own values again |
 
@@ -313,25 +314,6 @@ A macro plays once for each press, also when you keep the button pressed, and pr
 Leaving the game, changing the macro or putting the console to sleep ends it and releases its keys. Macros do not work
 in FPS mode, like all of button mapping. Choosing another action for the button deletes its macro.
 
-#### Controller type
-
-**Steam sees** chooses which controller Steam and games get: **Steam Deck** (the SteamOS default), **DualSense Edge** or
-**Xbox Elite**. It works also with button mapping off and is the same for all games.
-
-- Close your game first: the change disconnects the old controller and connects a new one.
-- A new type is on trial for 15 seconds. Press **Keep** to save it; otherwise the previous one comes back. Going back
-  to **Steam Deck** needs no confirmation.
-- Steam keeps a separate controller layout for each type.
-- With DualSense Edge and Xbox Elite, **M1** and **M2** do not appear in Steam Input: they work only with an action set in
-  **Button mapping**. **Zoom** and **Screenshot** work differently than with Steam Deck.
-- Xbox Elite has no gyro or touchpad.
-- DualSense Edge gyro works through Steam Input. Games and emulators that read the controller directly may get wrong
-  motion: InputPlumber 0.78 in SteamOS sends a wrong tilt and sensor clock.
-- After sleep or detaching a controller, SteamOS starts with Steam Deck. Your type comes back within a few seconds.
-- With the FPS switch on you cannot try a new type.
-
-Turning the module off or uninstalling Companion brings Steam Deck back.
-
 <details>
 <summary><b>How mappings are applied</b></summary>
 
@@ -353,32 +335,56 @@ Steam does not say which game is in front, for example in Desktop Mode, the last
 
 </details>
 
-### Gyro & touchpad
+### Controller
+
+The controller Steam sees, its gyro, sleep and mouse sensitivity. The last rows open the [controller test](#controller-test)
+and [Controller firmware](#controller-firmware).
+
+<a href="screenshots/gyro-touchpad.png"><img src="screenshots/gyro-touchpad.png" alt="Gyro source, controller test and Controller sleep setting" width="360"></a>
+
+#### Steam sees
+
+**Steam sees** chooses which controller Steam and games get: **Steam Deck** (the SteamOS default), **DualSense Edge** or
+**Xbox Elite**. It is the same for all games and does not depend on **Button mapping**.
+
+- Close your game first: the change disconnects the old controller and connects a new one.
+- A new type is on trial for 15 seconds. Press **Keep** to save it; otherwise the previous one comes back. Going back
+  to **Steam Deck** needs no confirmation.
+- Steam keeps a separate controller layout for each type.
+- With DualSense Edge and Xbox Elite, **M1** and **M2** do not appear in Steam Input: they work only with an action set in
+  **Button mapping**. **Zoom** and **Screenshot** work differently than with Steam Deck.
+- Xbox Elite has no gyro or touchpad.
+- DualSense Edge gyro works through Steam Input. Games and emulators that read the controller directly may get wrong
+  motion: InputPlumber 0.78 in SteamOS sends a wrong tilt and sensor clock.
+- After sleep or detaching a controller, SteamOS starts with Steam Deck. Your type comes back within a few seconds.
+- With the FPS switch on you cannot try a new type.
+
+Turning the **Controller** module off or uninstalling Companion brings Steam Deck back.
+
+#### Gyro source
 
 Choose the **Gyro source**: **Left controller**, **Right controller**, **Both controllers** or
 **System default**. The gyros are in the removable handles; Both averages them.
 
-<a href="screenshots/gyro-touchpad.png"><img src="screenshots/gyro-touchpad.png" alt="Gyro source, controller test and Controller sleep setting" width="360"></a>
+#### Turn off after
 
-**Start controller test** shows live gyro and touchpad readings for 30 seconds, from the
-controllers and as Steam receives them, so you can see whether input reaches Steam. A game
-still needs gyro or touchpad assignments in its Steam Input layout.
-
-**Controller sleep → Turn off after** sets how long the detached controllers wait without use
+**Turn off after** sets how long the detached controllers wait without use
 before they turn themselves off: **Never**, 5, 10, 15, 30, 45 or 60 minutes, the same for both
 (the choices Legion Space offers). Until you pick one, Companion changes nothing and shows
 **Controller default**. Every two minutes, and after a wake or a reconnect, it sets the time
 again only on a controller that reports another one, so a controller that was asleep when you
-chose gets it after it wakes. The section appears only when both controllers have the timer.
+chose gets it after it wakes. The setting appears only when both controllers have the timer.
 Turning the module off leaves the controllers at their current time.
 
-**Mouse mode** belongs to the FPS switch on the right controller. It turns that controller into a mouse
+#### Mouse sensitivity
+
+The FPS switch on the right controller turns on a mouse mode. It turns that controller into a mouse
 and the left one into a keyboard:
 
-- **FPS switch** shows where the switch stands. Only your hand can move it; no app can.
 - **Mouse sensitivity** sets the pointer speed: 500, 800, 1200 or 1800 DPI. Until you pick one,
   Companion changes nothing and shows **Controller default**. It then checks your choice every
   two minutes and after a wake or a reconnect. Turning the module off leaves the current value.
+- **FPS switch** shows where the switch stands. Only your hand can move it; no app can.
 
 In this mode the controllers themselves send the keys below, as measured on a Legion Go 2. Steam and games
 do not see a gamepad then, so use it in games that support a keyboard and mouse.
@@ -392,8 +398,15 @@ do not see a gamepad then, so use it in games that support a keyboard and mouse.
 | Desktop, Page | Win+D, Ctrl+Alt+Tab | A, B, X, Y, View, Menu, right stick | Nothing |
 
 [Button mapping](#button-mapping) and the gyro source do not work while the switch is on, and these keys cannot
-be changed in Companion. The section appears only when the
+be changed in Companion. Both rows appear only when the
 controller driver of your SteamOS has these settings.
+
+#### Controller test
+
+**Controller test** at the end of the page opens a page of its own; in the Desktop app it is a section.
+**Start controller test** shows live gyro and touchpad readings for 30 seconds, from the
+controllers and as Steam receives them, so you can see whether input reaches Steam. A game
+still needs gyro or touchpad assignments in its Steam Input layout.
 
 <details>
 <summary><b>Gyro and test details</b></summary>
@@ -415,7 +428,7 @@ degrees per second.
 
 ### Controller firmware
 
-At the end of the **Gyro & touchpad** page (its own menu entry when that module is off), one
+Open it at the end of the **Controller** page (from the menu when that module is off). One
 button walks you through **Check for updates**, **Download** and **Install**. Companion asks
 Lenovo's update service for the newest left controller, right controller and receiver
 firmware and installs every newer part in one go.
@@ -715,7 +728,8 @@ left out on purpose.
 | Lighting (stick lights) | ✅ | ✅ ² | ✅ ⁵ |
 | Power-button light | ✅ | ✅ | ✅ |
 | Button mapping | ✅ | ➖ | ➖ |
-| Gyro & touchpad | ✅ | ✅ ² | ➖ |
+| Controller | ✅ | ✅ ² | ➖ |
+| Controller type Steam sees | ✅ | ➖ | ➖ |
 | Controller sleep | ✅ | ✅ ² | ➖ |
 | Mouse sensitivity | ✅ | ✅ ² | ➖ |
 | Battery protection | ✅ | ✅ ¹ | ✅ ¹ |

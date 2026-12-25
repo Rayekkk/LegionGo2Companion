@@ -469,20 +469,26 @@ RowLayout {
                     {note:b.note,visible:()=>s("remap_get_status").supported===true,available:()=>Remap.mappingEditable(s("remap_get_status"))}),
                     ...macroFields(b)]).reduce((all,own)=>all.concat(own),[]),
                 action("Restore defaults","remap_restore_defaults",()=>[Remap.scope(s("remap_get_status"))],{button:"Restore",visible:()=>s("remap_get_status").supported===true})
-            ]},{title:Remap.CONTROLLER_TITLE,icon:"controller",visible:()=>Remap.controllerShown(s("remap_get_status")),fields:[
-                choices(Remap.CONTROLLER_LABEL,()=>Remap.controllerValue(s("remap_get_status")),v=>{ if(v!==Remap.controllerValue(s("remap_get_status")))change("remap_set_controller",[v]); },
-                    ()=>s("remap_get_status").controllers || [],{note:()=>Remap.controllerNote(s("remap_get_status"))}),
-                action(Remap.KEEP_TITLE,"remap_keep_controller",null,{button:"Keep",note:()=>Remap.trialLeft(s("remap_get_status")),visible:()=>!!s("remap_get_status").controller_trial}),
-                field("","paragraph",()=>Remap.LIMITS_TITLE+": "+Remap.limitsNote(s("remap_get_status")),()=>{},{name:"Controller limits"})
             ]}],
-            controller:[{title:"Gyro & touchpad",column:1,barTitle:"Troubleshooting",fields:[
+            controller:[{title:Modules.MODULE_LABELS.controller,column:1,barTitle:"Troubleshooting",fields:[
+                choices(Gyro.TYPE_LABEL,()=>Gyro.typeValue(gyro()),v=>{ if(Gyro.typeChange(gyro(),v))change("controller_set_type",[v]); },()=>Gyro.typeOptions(gyro()),
+                    {visible:()=>Gyro.typeShown(gyro()),note:()=>Gyro.typeNote(gyro())}),
+                action(Gyro.KEEP_TITLE,"controller_keep_type",null,{button:"Keep",note:()=>Gyro.trialLeft(gyro()),visible:()=>!!gyro().type?.trial}),
+                field("","paragraph",()=>Gyro.LIMITS_TITLE+": "+Gyro.limitsNote(gyro()),()=>{},{name:"Controller limits",visible:()=>Gyro.typeShown(gyro())}),
                 notice("",()=>Gyro.gyroFinishing(gyro())?Gyro.FINISHING_TEXT:gyro().recovery_pending && gyro().error && !gyro().conflict?"A controller change didn't finish. Restore the previous settings first.":gyro().error || (gyro().available===false || gyro().conflict?gyro().reason || "":"")),
                 choices("Gyro source",()=>gyro().gyro_source,v=>change("controller_set_gyro_source",[v]),()=>Object.keys(Gyro.SOURCE_LABELS).map(id=>({id:id,label:Gyro.SOURCE_LABELS[id]})),
                     {kind:"options",available:()=>!Gyro.sourceLocked(gyro(),testRunning()),note:()=>Gyro.sourceNote(gyro())}),
-                field("Controller test","button",()=>backend.diagnosticToken?"Stop test · "+Math.max(0,Math.ceil(Number(s("controller_get_diagnostics").remaining_s ?? 30)))+" s left":"Start controller test",
+                choices(Gyro.SLEEP_LABEL,()=>Gyro.sleepValue(gyro()),v=>{ if(Gyro.sleepChange(gyro(),v))change("controller_set_sleep_time",[v]); },()=>Gyro.sleepOptions(gyro()),
+                    {visible:()=>Gyro.sleepShown(gyro()),note:()=>Gyro.sleepNote(gyro())}),
+                choices(Gyro.MOUSE_LABEL,()=>Gyro.mouseValue(gyro()),v=>{ if(Gyro.mouseChange(gyro(),v))change("controller_set_mouse_dpi",[v]); },()=>Gyro.mouseOptions(gyro()),
+                    {visible:()=>Gyro.mouseShown(gyro()),note:()=>Gyro.mouseNote(gyro()),available:()=>!Gyro.mouseLocked(gyro())}),
+                text(Gyro.SWITCH_LABEL,()=>Gyro.switchText(gyro()),{visible:()=>Gyro.switchShown(gyro()),note:()=>Gyro.switchNote(gyro())}),
+                action("Restore previous controller settings","controller_release_control",null,{bar:true,visible:()=>Gyro.restoreShown(gyro())})
+            ]},{title:Gyro.SUBPAGES.test,column:0,fields:[
+                field(Gyro.SUBPAGES.test,"button",()=>backend.diagnosticToken?"Stop test · "+Math.max(0,Math.ceil(Number(s("controller_get_diagnostics").remaining_s ?? 30)))+" s left":"Start controller test",
                     ()=>backend.diagnosticToken?change("controller_stop_diagnostics",[backend.diagnosticToken]):change("controller_start_diagnostics"),
                     // The test only reads the physical controller, so it does not need InputPlumber (gyro().available).
-                    {note:"Move the controllers and touch the touchpad for 30 s to see live readings.",available:()=>!!backend.diagnosticToken || !!gyro().physical}),
+                    {note:Gyro.TEST_NOTE,available:()=>!!backend.diagnosticToken || !!gyro().physical}),
                 text("Left gyro",()=>Gyro.vectorText(testSample("physical").gyro_left),{visible:testRunning,note:()=>streamText("physical")}),
                 text("Right gyro",()=>Gyro.vectorText(testSample("physical").gyro_right),{visible:testRunning}),
                 text("Steam gyro",()=>Gyro.vectorText(testSample("virtual").gyro),{visible:testRunning,note:()=>streamText("virtual")}),
@@ -490,16 +496,8 @@ RowLayout {
                 field("Controller details","button",()=>controllerDetails?"Hide":"Show",()=>{ controllerDetails=!controllerDetails; },{name:"Details"}),
                 text("Physical controller",()=>gyro().physical?.path || "—",{visible:()=>controllerDetails}),
                 text("Steam controller",()=>gyro().virtual?.path || "—",{visible:()=>controllerDetails}),
-                text("Gyro reporting",()=>Gyro.reportingText(gyro()),{visible:()=>controllerDetails}),
-                action("Restore previous controller settings","controller_release_control",null,{bar:true,visible:()=>Gyro.restoreShown(gyro())})
-            ]},{title:Gyro.SLEEP_TITLE,column:1,visible:()=>Gyro.sleepShown(gyro()),fields:[
-                choices(Gyro.SLEEP_LABEL,()=>Gyro.sleepValue(gyro()),v=>{ if(Gyro.sleepChange(gyro(),v))change("controller_set_sleep_time",[v]); },()=>Gyro.sleepOptions(gyro()),
-                    {note:()=>Gyro.sleepNote(gyro())})
-            ]},{title:Gyro.MOUSE_TITLE,column:1,visible:()=>Gyro.mouseShown(gyro()),fields:[
-                text(Gyro.SWITCH_LABEL,()=>Gyro.switchText(gyro()),{visible:()=>Gyro.switchShown(gyro()),note:()=>Gyro.switchNote(gyro())}),
-                choices(Gyro.MOUSE_LABEL,()=>Gyro.mouseValue(gyro()),v=>{ if(Gyro.mouseChange(gyro(),v))change("controller_set_mouse_dpi",[v]); },()=>Gyro.mouseOptions(gyro()),
-                    {note:()=>Gyro.mouseNote(gyro()),available:()=>!Gyro.mouseLocked(gyro())})
-            ]},{title:"Controller firmware",owner:"firmware",column:0,fields:[
+                text("Gyro reporting",()=>Gyro.reportingText(gyro()),{visible:()=>controllerDetails})
+            ]},{title:Gyro.SUBPAGES.firmware,owner:"firmware",column:0,fields:[
                 notice("",firmwareMessage),
                 text("Status",()=>firmwarePhase()),
                 text("Left controller",()=>firmwareRow("left"),{visible:()=>firmwareRowVisible("left")}),

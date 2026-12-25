@@ -33,7 +33,7 @@ run(async () => {
 plugin = h.exports.default();
 // Controls consume the compatibility snapshot already read by the parent.
 for (let i = 0; i < 16; i++) await Promise.resolve();
-for (const title of ['TDP', 'Fan Control', 'Vibration', 'Lighting', 'Button mapping', 'Gyro & touchpad', 'Battery', 'Display', 'Wi-Fi', 'About', 'Manage modules']) {
+for (const title of ['TDP', 'Fan Control', 'Vibration', 'Lighting', 'Button mapping', 'Controller', 'Battery', 'Display', 'Wi-Fi', 'About', 'Manage modules']) {
   const link = find(render(), n => n.props?.title === title && n.props?.onOpen);
   assert.ok(link, `section link: ${title}`); link.props.onOpen();
   for (let cycle = 0; cycle < 3; cycle++) {
@@ -66,7 +66,7 @@ rpcCalls.length = 0;
 const disabled = render();
 assert.deepEqual(rpcCalls, [], 'disabled modules are not polled and Controls does not duplicate the guard read');
 assert.ok(!find(disabled, n => n.props?.onBack), 'disabling an open module returns to the overview');
-for (const title of ['TDP','Fan Control','Vibration','Lighting','Button mapping','Gyro & touchpad','Battery','Display','Wi-Fi']) {
+for (const title of ['TDP','Fan Control','Vibration','Lighting','Button mapping','Controller','Battery','Display','Wi-Fi']) {
   assert.ok(!find(disabled, n => n.props?.title === title && n.props?.onOpen), `${title} hidden when disabled`);
 }
 for (const title of ['About','Manage modules']) assert.ok(find(disabled, n => n.props?.title === title && n.props?.onOpen));
@@ -78,8 +78,10 @@ firmwareLink.props.onOpen();
 let firmwareOnly=render();
 assert.ok(!find(firmwareOnly,n=>n.type==='ControllerPage'),'disabled gyro does not mount hardware polling');
 assert.equal(find(firmwareOnly,n=>n.type==='FirmwarePanel').props.allowUpdates,true);
+// The module runs again: the page stays, now behind Controller.
 modules=Object.assign({},modules,{controller:{enabled:true,ready:true}});
-assert.ok(find(render(),n=>n.type==='ControllerPage'));
+assert.ok(find(render(),n=>n.type==='FirmwarePanel'));
+assert.equal(find(render(),n=>n.type==='ControllerPage').props.page,'firmware');
 modules=Object.assign({},modules,{controller:{enabled:true,ready:false,maintenance:true}});
 firmwareOnly=render();
 assert.ok(shows(firmwareOnly,'Controller firmware'),
@@ -135,7 +137,7 @@ assert.equal(focusCalls, 2, 'reopening QAM does not overwrite a page or dropdown
     return [visibleWhen(true), visibleWhen(false)];
   };
   const on = { controller: { enabled: true }, rgb: { enabled: true }, remap: { enabled: true }, tdp: { enabled: true }, display: { enabled: true }, wifi: { enabled: true }, battery: { enabled: true } };
-  assert.deepEqual(open(on, 'Gyro & touchpad', 'ControllerPage'), [true, false], 'gyro page stops polling when its tab is hidden');
+  assert.deepEqual(open(on, 'Controller', 'ControllerPage'), [true, false], 'gyro page stops polling when its tab is hidden');
   assert.deepEqual(open({ controller: { enabled: false } }, 'Controller firmware', 'FirmwarePanel'), [true, false], 'firmware panel stops polling when its tab is hidden');
   assert.deepEqual(open(on, 'Lighting', 'RgbPage'), [true, false], 'RGB page stops polling when its tab is hidden');
   assert.deepEqual(open(on, 'Button mapping', 'RemapPage'), [true, false], 'remap page stops polling when its tab is hidden');
@@ -229,6 +231,40 @@ assert.equal(focusCalls, 2, 'reopening QAM does not overwrite a page or dropdown
   open(); draw(); const on = props; props = { ...on, modules: { ...on.modules, remap: { enabled: false } } };
   draw(); assert.ok(row('Battery'), 'turning the module off leaves the page');
   props = on; row('Button mapping').props.onOpen(); assert.equal(page().macro, null);
+}
+// The pages inside Controller: B and ‹ go back to their row, and a firmware update that pauses the module keeps its page.
+{
+  const nested = mount('index.tsx', { component: 'C', append: 'export { Controls as C };', deferAll: true, ui: { staticClasses: {} },
+    modules: name => name.startsWith('./') ? new Proxy({}, { get: (_, k) => /^(start|stop)/.test(k) ? () => {} : k.endsWith('Summary') ? () => '' : k.startsWith('get') ? () => new Promise(() => {}) : k }) : undefined });
+  nested.exports.default();
+  const off = Object.fromEntries(['tdp','fan','vibration','rgb','remap','display','wifi'].map(k => [k, { enabled: false }]));
+  let controller = { enabled: true, ready: true };
+  const draw = () => nested.render({ modules: { ...off, battery: { enabled: true }, controller }, device: { firmware: true } });
+  const row = title => find(draw(), n => n.props?.title === title && n.props?.onOpen);
+  const header = () => find(draw(), n => n.type?.name === 'PageHeader');
+  const head = () => { const { title, back, focus } = header().props; return [title, back, focus]; };
+  const page = () => find(draw(), n => n.type === 'ControllerPage')?.props;
+  const firmware = () => find(draw(), n => n.type === 'FirmwarePanel');
+  const list = [undefined, 'All Controls', true];
+  row('Controller').props.onOpen(); assert.deepEqual(head(), list); assert.equal(firmware(), undefined);
+  for (const [id, title] of [['test', 'Controller test'], ['firmware', 'Controller firmware']]) for (const leave of ['PageShell', 'PageHeader']) {
+    page().onPage(id); assert.deepEqual([...head(), page().page], [title, 'Controller', true, id]);
+    assert.equal(!!firmware(), id === 'firmware');
+    find(draw(), n => n.type?.name === leave).props.onBack();
+    const back = draw();
+    assert.equal(find(back, n => n.type?.name === 'PageHeader').props.focus, false, 'the row takes the focus');
+    assert.deepEqual([find(back, n => n.type === 'ControllerPage').props.left, find(back, n => n.type === 'ControllerPage').props.page], [id, null]);
+    assert.equal(page().left, null, 'only once');
+  }
+  page().onPage('firmware'); const key = header().key;
+  controller = { enabled: true, ready: false, maintenance: true };
+  assert.ok(firmware()); assert.equal(page(), undefined); assert.equal(firmware().props.allowUpdates, false);
+  assert.equal(header().key, key, 'the header does not take the focus again');
+  controller = { enabled: true, ready: true };
+  assert.deepEqual(head(), ['Controller firmware', 'Controller', true], 'the result is on the same page');
+  find(draw(), n => n.type?.name === 'BumperTabs').props.onSelect('battery'); draw();
+  find(draw(), n => n.type?.name === 'BumperTabs').props.onSelect('controller');
+  assert.deepEqual([page().page, ...head()], [null, ...list], 'the module opens on its first page');
 }
 console.log('Ten sections retain navigation; disabled modules are hidden; explicit Back restores native focus.');
 });

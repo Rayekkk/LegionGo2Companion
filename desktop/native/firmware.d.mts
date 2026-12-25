@@ -6,3 +6,4 @@ export const PHASE_LABELS: Record<string, string>;
 export const BUSY_LABELS: Record<string, string>;
 export const RISK_NOTICE: { title: string; text: string };
 export function installConfirm(status?: { components?: Component[] } | null): { title: string; ok: string; text: string };
+export function firmwareNote(status?: { phase?: string } | null): string;

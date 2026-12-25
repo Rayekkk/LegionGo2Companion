@@ -67,7 +67,10 @@ run(async () => {
   assert.equal(M.moduleNote('battery', { enabled: false }), 'Charge limit of about 80%. Off: the previous charging mode returns.',
     'an Off module still says what it does');
   assert.match(M.moduleNote('controller', {}, { firmware: true }), /Controller firmware updates stay in the menu\.$/);
-  assert.equal(M.moduleNote('controller', {}, { firmware: false }), 'Gyro source and controller test. Off: the previous gyro source returns.');
+  assert.equal(M.moduleNote('controller', {}, { console: 'go2', firmware: false }),
+    'The controller Steam sees, gyro, sleep and mouse sensitivity. Off: Steam Deck and the previous gyro source return.');
+  assert.equal(M.moduleNote('controller', {}, { console: 'go1', firmware: false }),
+    'Gyro, sleep and mouse sensitivity. Off: the previous gyro source returns.', 'only the Go 2 has a choice of what Steam sees');
   assert.match(M.moduleNote('vibration', {}, { console: 'gos' }), /vibration\. Off: the values you set stay\.$/, 'they cannot be read, so not given back');
   assert.match(M.moduleNote('vibration', {}, { console: 'go2' }), /Off: the previous vibration settings return\.$/);
   assert.equal(M.moduleNote('battery', { enabled: false, pending: true, error: 'Restore failed' }), 'Restore failed');

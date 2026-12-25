@@ -4,13 +4,16 @@
 
 import { ButtonItem, DropdownItem, DropdownOption, PanelSection, PanelSectionRow } from "@decky/ui";
 import { FC, useCallback, useEffect, useRef, useState } from "react";
-import { FirmwarePanel } from "./firmware";
+import { type FirmwareStatus, getFirmwareStatus } from "./firmware";
 import { errorText, mutationQueue, rpc } from "./shared";
-import { detailsRows, infoRow, notify as toast, statusPlaceholder } from "@rayek/deckykit/frontend/ui";
-import { FINISHING_TEXT, FINISHING_TITLE, gyroFinishing, MOUSE_LABEL, MOUSE_TITLE, mouseChange, mouseLocked, mouseNote, mouseOptions, mouseShown,
-  mouseText, mouseValue, reportingText, restoreShown, SLEEP_DEFAULT, SLEEP_LABEL, SLEEP_TITLE, sleepChange, sleepNote, sleepOptions, sleepShown, sleepText,
-  sleepValue, SOURCE_LABELS as sourceLabels, sourceLabel, sourceLocked, sourceNote, streamText, SWITCH_LABEL, switchNote, switchShown, switchText, touchText,
-  vectorText } from "../desktop/native/controller.mjs";
+import { detailsRows, infoRow, notify as toast, SectionLink, statusPlaceholder } from "@rayek/deckykit/frontend/ui";
+import { FINISHING_TEXT, FINISHING_TITLE, gyroFinishing, KEEP_TITLE, LIMITS_TITLE, limitsNote, MOUSE_LABEL, mouseChange, mouseLocked, mouseNote,
+  mouseOptions, mouseShown, mouseText, mouseValue, reportingText, restoreShown, SLEEP_DEFAULT, SLEEP_LABEL, sleepChange, sleepNote, sleepOptions,
+  sleepShown, sleepText, sleepValue, SOURCE_LABELS as sourceLabels, sourceLabel, sourceLocked, sourceNote, streamText, SWITCH_LABEL, switchNote,
+  switchShown, switchText, SUBPAGES, type Subpage, TEST_NOTE, touchText, trialLeft, TYPE_LABEL, typeLabel, typeNote, typeOptions, typeShown, typeSummary,
+  typeChange, typeValue, vectorText } from "../desktop/native/controller.mjs";
+import { firmwareNote } from "../desktop/native/firmware.mjs";
+import { MODULE_LABELS } from "../desktop/native/modules.mjs";
 
 type GyroSource = "system" | "combined" | "left" | "right";
 type Vector = { x: number | null; y: number | null; z: number | null };
@@ -27,6 +30,9 @@ export interface ControllerStatus {
   physical: { path: string; pid: string; driver: string } | null;
   virtual: { path: string; pid: string } | null;
   recovery_pending?: boolean;
+  /** The controller Steam sees; null where there is no choice. */
+  type?: { options: { id: string; label: string }[]; chosen: string; active: string | null;
+    trial: { id: string; seconds_left: number } | null; error: string } | null;
   imu?: { available: boolean; actual: { left: boolean; right: boolean } | null; reason?: string };
   sleep?: { available: boolean; minutes: number | null; error: string };
   mouse?: { available: boolean; dpi: number | null; switch: "gamepad" | "fps" | "unknown" | null; error: string };
@@ -64,6 +70,8 @@ export const getControllerStatus = async () => {
 const startDiagnostics = rpc<[], ControllerDiagnostics>("controller_start_diagnostics");
 const getDiagnostics = rpc<[string], ControllerDiagnostics>("controller_get_diagnostics");
 const stopDiagnostics = rpc<[string], ControllerDiagnostics>("controller_stop_diagnostics");
+const setType = rpc<[string], ControllerStatus>("controller_set_type");
+const keepType = rpc<[], ControllerStatus>("controller_keep_type");
 const setGyroSource = rpc<[GyroSource], ControllerStatus>("controller_set_gyro_source");
 const releaseControl = rpc<[], ControllerStatus>("controller_release_control");
 const setSleepTime = rpc<[number], ControllerStatus>("controller_set_sleep_time");
@@ -72,26 +80,42 @@ const setMouseDpi = rpc<[number], ControllerStatus>("controller_set_mouse_dpi");
 const sourceOptions: DropdownOption[] = Object.entries(sourceLabels).map(([data, label]) => ({ data, label }));
 
 export const controllerSummary = (status?: ControllerStatus) => {
-  if (!status) return "Gyro source and controller diagnostics";
+  if (!status) return "Gyro source, sleep and controller test";
   if (gyroFinishing(status)) return `Gyro: ${sourceLabel(status.gyro_source)} · finishes when a controller wakes`;
   if (!status.available) return status.reason || "Controller unavailable";
   if (status.recovery_pending && status.error && !status.conflict) return "An interrupted gyro change needs recovery";
   if (status.conflict) return "Controller control is in use elsewhere";
-  if (status.error) return "Controller setting needs attention";
-  return status.controlled ? `Gyro: ${sourceLabel(status.gyro_source)}` : "Enable gyro · test gyro and touchpad";
+  if (status.error || status.type?.error) return "Controller setting needs attention";
+  return [typeSummary(status), status.controlled && `Gyro: ${sourceLabel(status.gyro_source)}`].filter(Boolean).join(" · ")
+    || "Enable gyro · test gyro and touchpad";
 };
 
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
-const notify = (body: string) => toast("Gyro & touchpad", body);
+const notify = (body: string) => toast(MODULE_LABELS.controller, body);
 
-/** firmware: controller firmware updates apply to this console (get_version.device.firmware). */
-export const ControllerPage: FC<{ visible: boolean; firmware?: boolean }> = ({ visible, firmware = true }) => {
+interface ControllerPageProps {
+  visible: boolean;
+  /** Controller firmware updates apply to this console (get_version.device.firmware). */
+  firmware?: boolean;
+  /** The menu (index.tsx) holds the open page, for its header and B, and shows the firmware one itself: an update
+   *  pauses this module, and its page must stay. This one is hidden then, and reads nothing. */
+  page?: Subpage | null;
+  onPage(page: Subpage): void;
+  /** The page just left: its row takes the focus. */
+  left?: Subpage | null;
+}
+
+export const ControllerPage: FC<ControllerPageProps> = ({ visible: tabShown, firmware = true, page = null, onPage, left = null }) => {
+  const visible = tabShown && page !== "firmware";
   const [status, setStatus] = useState<ControllerStatus | null>(null);
   const [diagnostics, setDiagnostics] = useState<ControllerDiagnostics | null>(null);
   const [starting, setStarting] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // The control whose last change failed shows that error until the next change.
+  const [failed, setFailed] = useState<{ control: string; text: string } | null>(null);
+  const [update, setUpdate] = useState<FirmwareStatus | null>(null);
   // Steam's dropdown shows what was picked, also when that was refused: a new key draws it as it is.
   const [redraw, setRedraw] = useState(0);
   const [testError, setTestError] = useState("");
@@ -169,20 +193,35 @@ export const ControllerPage: FC<{ visible: boolean; firmware?: boolean }> = ({ v
     }
   }, []);
 
+  const soon = !!status?.type?.trial; // it ends within seconds
   useEffect(() => {
-    if (!visible) {
-      stop("Test stopped when this page was hidden.");
-      return;
-    }
+    if (!visible) return;
     if (statusRead.current) refreshAfterRead.current = true;
     void refresh();
-    const timer = setInterval(() => void refresh(), 10000);
+    const timer = setInterval(() => void refresh(), soon ? 1000 : 10000);
     return () => {
       clearInterval(timer);
       statusRevision.current += 1;
-      stop("Test stopped when this page was hidden.");
     };
-  }, [refresh, stop, visible]);
+  }, [refresh, visible, soon]);
+
+  // Also when only the test's page is left: a new test starts without the readings of the last one.
+  useEffect(() => {
+    if (!visible || page !== "test") return;
+    setTestError("");
+    setDiagnostics(null);
+    return () => stop("Test stopped when this page was hidden.");
+  }, [page, stop, visible]);
+
+  // Only what the way into the updater says; the updater reads for itself.
+  useEffect(() => {
+    if (!visible || page || !firmware) return;
+    let alive = true;
+    const read = () => void getFirmwareStatus().then((next) => { if (alive) setUpdate(next); }, () => { if (alive) setUpdate(null); });
+    read();
+    const timer = setInterval(read, 10000);
+    return () => { alive = false; clearInterval(timer); };
+  }, [firmware, page, visible]);
 
   const beginPolling = useCallback((sessionToken: string, revision: number) => {
     const valid = () => mounted.current && isVisible.current
@@ -241,7 +280,7 @@ export const ControllerPage: FC<{ visible: boolean; firmware?: boolean }> = ({ v
     }
   }, [beginPolling]);
 
-  const apply = useCallback(async (operation: () => Promise<ControllerStatus>, message: string,
+  const apply = useCallback(async (control: string, operation: () => Promise<ControllerStatus>, message: string,
     problem = (next: ControllerStatus) => next.error || (next.conflict ? next.reason || "Another controller configuration is active." : "")) => {
     // A native dropdown invokes its selection while QAM can still be hidden.
     // Visibility gates polling, not the user's explicit selection callback.
@@ -251,9 +290,10 @@ export const ControllerPage: FC<{ visible: boolean; firmware?: boolean }> = ({ v
     const activeGeneration = generation.current;
     statusRevision.current += 1;
     setBusy(true);
-    setError("");
-    const fail = (text: string) => { setError(text); setRedraw(count => count + 1); notify(text); };
+    setError(""); setFailed(null);
+    const fail = (text: string) => { setFailed({ control, text }); setRedraw(count => count + 1); notify(text); };
     const run = async () => {
+      let again = false;
       try {
         await previousRead?.catch(() => undefined);
         const next = await operation();
@@ -264,29 +304,90 @@ export const ControllerPage: FC<{ visible: boolean; firmware?: boolean }> = ({ v
         else notify(message);
       } catch (failure) {
         if (mounted.current && generation.current === activeGeneration) {
+          again = true; // a refusal does not say what is in use now
           fail(errorText(failure, "") || "The change could not be confirmed.");
         }
       } finally {
         mutations.done();
         saving.current = false;
-        if (mounted.current && generation.current === activeGeneration) setBusy(false);
+        if (mounted.current && generation.current === activeGeneration) {
+          setBusy(false);
+          if (again) void refresh();
+        }
       }
     };
     await mutations.push(run);
-  }, []);
+  }, [refresh]);
 
+  if (page === "firmware") return null;
+  // A page of its own, reachable also while the status is not.
+  const link = (target: Subpage, description: string) =>
+    <SectionLink title={SUBPAGES[target]} description={description} focus={tabShown && left === target} onOpen={() => onPage(target)} />;
+  const updates = firmware && link("firmware", firmwareNote(update));
   if (!status) return <>
     {statusPlaceholder({ title: "Controller", label: "Status unavailable", error, onRetry: () => void refresh()})}
-    {firmware && <FirmwarePanel visible={visible} />}
+    {!page && updates && <PanelSection>{updates}</PanelSection>}
   </>;
 
   const testing = starting || stopping || !!diagnostics?.active;
   const blocked = busy || testing;
+  const failure = (control: string) => failed?.control === control ? failed.text : undefined;
   const remaining = diagnostics?.active && finite(diagnostics.remaining_s) ? Math.ceil(diagnostics.remaining_s) : null;
   const physical = diagnostics?.physical.sample, steam = diagnostics?.virtual.sample;
 
+  if (page === "test") return <PanelSection>
+    <PanelSectionRow>
+      <ButtonItem
+        layout="below"
+        description={testError || (diagnostics && !diagnostics.active && diagnostics.reason) || TEST_NOTE}
+        disabled={busy || starting || stopping || (!diagnostics?.active && !status.physical)}
+        onClick={() => diagnostics?.active ? stop() : void start()}
+      >
+        {starting ? "Starting test…" : stopping ? "Stopping test…"
+          : diagnostics?.active ? `Stop test${remaining !== null ? ` · ${remaining} s left` : ""}` : "Start controller test"}
+      </ButtonItem>
+    </PanelSectionRow>
+    {diagnostics && <>
+      {infoRow("Left gyro", `${vectorText(physical?.gyro_left)} · ${streamText(diagnostics.physical)}`)}
+      {infoRow("Right gyro", vectorText(physical?.gyro_right))}
+      {infoRow("Steam gyro", `${vectorText(steam?.gyro)} · ${streamText(diagnostics.virtual)}`)}
+      {infoRow("Touchpad", `Physical: ${touchText(physical?.touchpad)} · Steam: ${touchText(steam?.touchpad)}`)}
+    </>}
+    {detailsRows(details, () => setDetails(value => !value), [
+      ["Motion route", sourceLabel(status.applied_source)],
+      ["Gyro reporting", reportingText(status)],
+      ["Physical controller", status.physical ? status.physical.path : "—"],
+      ["Steam controller", status.virtual ? status.virtual.path : "—"],
+    ])}
+  </PanelSection>;
+
   return <>
-    <PanelSection title="Gyro & touchpad">
+    <PanelSection title={MODULE_LABELS.controller}>
+      {typeShown(status) && <>
+        <PanelSectionRow>
+          <DropdownItem
+            key={redraw}
+            label={TYPE_LABEL}
+            description={failure("type") ?? typeNote(status)}
+            strDefaultLabel={typeLabel(status, typeValue(status))}
+            selectedOption={typeValue(status)}
+            rgOptions={typeOptions(status).map(({ id, label }) => ({ data: id, label }))}
+            disabled={blocked}
+            onChange={(option) => {
+              const type = String(option.data);
+              if (!typeChange(status, type)) return;
+              void apply("type", () => setType(type), `${TYPE_LABEL} ${typeLabel(status, type)}.`, (next) => next.type?.error || "");
+            }}
+          />
+        </PanelSectionRow>
+        {status.type?.trial && <PanelSectionRow>
+          <ButtonItem layout="below" label={`${KEEP_TITLE} · ${trialLeft(status)}`} disabled={blocked}
+            onClick={() => void apply("type", keepType, "Controller type saved.", (next) => next.type?.error || "")}>
+            Keep
+          </ButtonItem>
+        </PanelSectionRow>}
+        {infoRow(LIMITS_TITLE, limitsNote(status))}
+      </>}
       {gyroFinishing(status) ? infoRow(FINISHING_TITLE, FINISHING_TEXT)
         : status.recovery_pending && status.error && !status.conflict ? infoRow("A controller change didn't finish", "Restore the previous settings first.")
         : status.conflict ? infoRow("Another app changed the controller settings", status.reason || "Restore the previous settings to take them back.")
@@ -295,8 +396,7 @@ export const ControllerPage: FC<{ visible: boolean; firmware?: boolean }> = ({ v
         <DropdownItem
           key={redraw}
           label="Gyro source"
-          description={busy ? "Applying…" : (error || status.error) ? (error || status.error)
-            : sourceNote(status)}
+          description={busy ? "Applying…" : failure("gyro") || error || status.error || sourceNote(status)}
           strDefaultLabel={sourceLabel(status.gyro_source)}
           selectedOption={status.gyro_source}
           rgOptions={sourceOptions}
@@ -304,46 +404,20 @@ export const ControllerPage: FC<{ visible: boolean; firmware?: boolean }> = ({ v
           onChange={(option) => {
             const source = String(option.data);
             if (!(source in sourceLabels)) return;
-            void apply(() => setGyroSource(source as GyroSource), `Gyro source: ${sourceLabels[source as GyroSource]}.`);
+            void apply("gyro", () => setGyroSource(source as GyroSource), `Gyro source: ${sourceLabels[source as GyroSource]}.`);
           }}
         />
       </PanelSectionRow>
       {restoreShown(status) && <PanelSectionRow>
-        <ButtonItem layout="below" disabled={blocked} onClick={() => void apply(releaseControl, "Previous controller settings restored.")}>
+        <ButtonItem layout="below" disabled={blocked} onClick={() => void apply("gyro", releaseControl, "Previous controller settings restored.")}>
           Restore previous controller settings
         </ButtonItem>
       </PanelSectionRow>}
-      <PanelSectionRow>
-        <ButtonItem
-          layout="below"
-          description={testError || (diagnostics && !diagnostics.active && diagnostics.reason)
-            || "Move the controllers and touch the touchpad for 30 s to see live readings."}
-          disabled={busy || starting || stopping || (!diagnostics?.active && !status.physical)}
-          onClick={() => diagnostics?.active ? stop() : void start()}
-        >
-          {starting ? "Starting test…" : stopping ? "Stopping test…"
-            : diagnostics?.active ? `Stop test${remaining !== null ? ` · ${remaining} s left` : ""}` : "Start controller test"}
-        </ButtonItem>
-      </PanelSectionRow>
-      {diagnostics && <>
-        {infoRow("Left gyro", `${vectorText(physical?.gyro_left)} · ${streamText(diagnostics.physical)}`)}
-        {infoRow("Right gyro", vectorText(physical?.gyro_right))}
-        {infoRow("Steam gyro", `${vectorText(steam?.gyro)} · ${streamText(diagnostics.virtual)}`)}
-        {infoRow("Touchpad", `Physical: ${touchText(physical?.touchpad)} · Steam: ${touchText(steam?.touchpad)}`)}
-      </>}
-      {detailsRows(details, () => setDetails(value => !value), [
-        ["Motion route", sourceLabel(status.applied_source)],
-        ["Gyro reporting", reportingText(status)],
-        ["Physical controller", status.physical ? status.physical.path : "—"],
-        ["Steam controller", status.virtual ? status.virtual.path : "—"],
-      ])}
-    </PanelSection>
-    {sleepShown(status) && <PanelSection title={SLEEP_TITLE}>
-      <PanelSectionRow>
+      {sleepShown(status) && <PanelSectionRow>
         <DropdownItem
           key={redraw}
           label={SLEEP_LABEL}
-          description={busy ? "Applying…" : sleepNote(status)}
+          description={busy ? "Applying…" : failure("sleep") ?? sleepNote(status)}
           strDefaultLabel={SLEEP_DEFAULT}
           selectedOption={sleepValue(status)}
           rgOptions={sleepOptions(status).map(({ id, label }) => ({ data: id, label }))}
@@ -351,18 +425,15 @@ export const ControllerPage: FC<{ visible: boolean; firmware?: boolean }> = ({ v
           onChange={(option) => {
             const minutes = option.data;
             if (!sleepChange(status, minutes)) return;
-            void apply(() => setSleepTime(minutes), `Controller sleep: ${sleepText(minutes)}.`, (next) => next.sleep?.error || "");
+            void apply("sleep", () => setSleepTime(minutes), `Controller sleep: ${sleepText(minutes)}.`, (next) => next.sleep?.error || "");
           }}
         />
-      </PanelSectionRow>
-    </PanelSection>}
-    {mouseShown(status) && <PanelSection title={MOUSE_TITLE}>
-      {switchShown(status) && infoRow(SWITCH_LABEL, `${switchText(status)}. ${switchNote(status)}`.trim())}
-      <PanelSectionRow>
+      </PanelSectionRow>}
+      {mouseShown(status) && <PanelSectionRow>
         <DropdownItem
           key={redraw}
           label={MOUSE_LABEL}
-          description={busy ? "Applying…" : mouseNote(status)}
+          description={busy ? "Applying…" : failure("mouse") ?? mouseNote(status)}
           strDefaultLabel={SLEEP_DEFAULT}
           selectedOption={mouseValue(status)}
           rgOptions={mouseOptions(status).map(({ id, label }) => ({ data: id, label }))}
@@ -370,11 +441,15 @@ export const ControllerPage: FC<{ visible: boolean; firmware?: boolean }> = ({ v
           onChange={(option) => {
             const dpi = option.data;
             if (!mouseChange(status, dpi)) return;
-            void apply(() => setMouseDpi(dpi), `${MOUSE_LABEL}: ${mouseText(dpi)}.`, (next) => next.mouse?.error || "");
+            void apply("mouse", () => setMouseDpi(dpi), `${MOUSE_LABEL}: ${mouseText(dpi)}.`, (next) => next.mouse?.error || "");
           }}
         />
-      </PanelSectionRow>
-    </PanelSection>}
-    {firmware && <FirmwarePanel visible={visible} />}
+      </PanelSectionRow>}
+      {switchShown(status) && infoRow(SWITCH_LABEL, `${switchText(status)}. ${switchNote(status)}`.trim())}
+    </PanelSection>
+    <PanelSection>
+      {link("test", status.physical ? "Live gyro and touchpad readings" : "The controller was not detected.")}
+      {updates}
+    </PanelSection>
   </>;
 };

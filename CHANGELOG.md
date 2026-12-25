@@ -10,14 +10,14 @@ All notable changes to Legion Go 2 Companion, newest first.
 - Actions for the **M1** and **M2** buttons, unchanged until you choose one.
 - **Settings for &lt;game&gt;** gives a game its own Desktop, Page, M1 and M2 buttons while it runs.
 - The action **Macro**: one press types 2 to 5 keys, one after another or together. Some online games ban macros.
-- **Controller type** lets Steam and games see a **DualSense Edge** or an **Xbox Elite** instead of a Steam Deck controller.
+- The actions **Tab** and **Middle mouse click**. Version 3.0.0 reads them, and macros, as **Default**.
+
+**Controller**
+- **Steam sees** lets Steam and games see a **DualSense Edge** or an **Xbox Elite** instead of a Steam Deck controller.
   A new type goes back after 15 seconds unless you press **Keep**. DualSense gyro needs Steam Input for now: emulators
   that read it directly may get wrong motion. Thanks for the idea to [Adrián (@adrigm)](https://github.com/adrigm)
   ([PR #12](https://github.com/Rayekkk/LegionGo2Companion/pull/12)) and [@Fing3rSalad](https://github.com/Fing3rSalad)
   ([issue #14](https://github.com/Rayekkk/LegionGo2Companion/issues/14)).
-- The actions **Tab** and **Middle mouse click**. Version 3.0.0 reads them, and macros, as **Default**.
-
-**Gyro & touchpad**
 - **Mouse sensitivity** (500, 800, 1200 or 1800 DPI) for the controller's mouse mode, unchanged until you choose one.
 - Shows where the FPS switch stands and what does not work while it is on.
 
@@ -25,11 +25,16 @@ All notable changes to Legion Go 2 Companion, newest first.
 - **Same speed at every temperature** sets the whole curve to the selected point's speed, from 1500 RPM; the 100°C point
   keeps its minimum of 2000 RPM.
 
+### 🔧 Changed
+
+- **Controller:** the **Gyro & touchpad** page has a new name, and the controller test and the controller firmware have
+  pages of their own, opened from it.
+
 ### 🐛 Fixed
 
 - **Button mapping:** a change waits until Desktop, Page, M1 and M2 are released, so no key stays pressed; the page says so.
 - **Battery:** turning the module off while the disk is full no longer loses your protection choice.
-- **Gyro & touchpad:** a setting that a controller took but answered too late no longer counts as failed.
+- **Controller:** a setting that a controller took but answered too late no longer counts as failed.
 - **Vibration:** Decky's log no longer warns that `vibe_reapply` was refused when SteamOS looks for updates after a wake.
 
 ## [3.0.0] - 2026-12-24

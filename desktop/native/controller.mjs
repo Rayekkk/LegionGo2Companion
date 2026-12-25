@@ -1,6 +1,35 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
-// Gyro & touchpad rules and texts, shared by the Desktop app and the Decky panel (src/controller.tsx imports this file).
+// Controller rules and texts, shared by the Desktop app and the Decky panel (src/controller.tsx imports this file).
+
+// The controller Steam sees: status.type, null on a console without that choice.
+export const TYPE_LABEL = "Steam sees";
+export const KEEP_TITLE = "Keep this controller?";
+export const LIMITS_TITLE = "Other than Steam Deck";
+const STEAM_DECK = "deck-uhid";
+export const typeOptions = status => Array.from(status?.type?.options || []);
+/** Only a real choice is shown. */
+export const typeShown = status => typeOptions(status).length > 1;
+/** The type on trial, or the saved one. */
+export const typeValue = status => status?.type?.trial?.id || status?.type?.chosen;
+export const typeLabel = (status, id) => typeOptions(status).find(type => type.id === id)?.label || "Unknown";
+/** For a summary: "" while Steam sees the usual Steam Deck controller. */
+export const typeSummary = status => typeShown(status) && typeValue(status) !== STEAM_DECK
+  ? `${TYPE_LABEL} ${typeLabel(status, typeValue(status))}` : "";
+/** Why the choice does not run now, else what to know before a change. */
+export const typeNote = status => status?.type?.error
+  || (status?.type?.active && status.type.active !== typeValue(status) ? "Not active: Steam sees another controller type now."
+    : "Close your game before you change this. Steam keeps a separate layout for each type.");
+/** The type already shown is sent again only when it does not run. */
+export const typeChange = (status, id) => id !== typeValue(status) || !!status?.type?.error
+  || (!!status?.type?.active && status.type.active !== id);
+export const limitsNote = status => `M1 and M2 work only with an action set in Button mapping, and Zoom and Screenshot work differently.${
+  typeOptions(status).some(type => type.id === "xbox-elite") ? " Xbox Elite has no gyro or touchpad." : ""}`;
+export const trialLeft = status => `${status?.type?.trial?.seconds_left ?? 0} s left`;
+
+/** The parts of the page that are pages of their own in Decky and cards on the Desktop. */
+export const SUBPAGES = { test: "Controller test", firmware: "Controller firmware" };
+export const TEST_NOTE = "Move the controllers and touch the touchpad for 30 s to see live readings.";
 
 export const SOURCE_LABELS = { system: "System default", combined: "Both controllers", left: "Left controller", right: "Right controller" };
 export const sourceLabel = source => source ? SOURCE_LABELS[source] || "Unknown" : "Not confirmed";
@@ -34,7 +63,6 @@ export function streamText(stream) {
     : `${stream.reports} reports · ${finite(stream.rate_hz) ? `${stream.rate_hz.toFixed(1)} Hz` : "rate unknown"}`;
   return stream?.error ? `${stream.error} ${rate}` : rate;
 }
-export const SLEEP_TITLE = "Controller sleep";
 export const SLEEP_LABEL = "Turn off after";
 const SLEEP_NOTE = "Turns the detached controllers off after this long without use.";
 export const SLEEP_DEFAULT = "Controller default";
@@ -52,7 +80,6 @@ export const sleepOptions = status => [
 export const sleepChange = (status, value) => typeof value === "number" && SLEEP_MINUTES.includes(value) && value !== sleepValue(status);
 export const sleepNote = status => status?.sleep?.error ? `${SLEEP_NOTE} ${status.sleep.error}` : SLEEP_NOTE;
 
-export const MOUSE_TITLE = "Mouse mode";
 export const MOUSE_LABEL = "Mouse sensitivity";
 const MOUSE_NOTE = "Pointer speed while the right controller is used as a mouse.";
 const MOUSE_DPI = [500, 800, 1200, 1800];
