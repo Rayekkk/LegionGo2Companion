@@ -51,7 +51,7 @@ TestCase {
     property var main
     function gate(fan) {
         const on={enabled:true,ready:true};
-        return {blocked:false,version:"3.0.0",modules:{tdp:on,fan:Object.assign({applicable:fan},on),battery:on}};
+        return {blocked:false,version:"3.1.0",modules:{tdp:on,fan:Object.assign({applicable:fan},on),battery:on}};
     }
     function init() {
         appHost.installed=true;appHost.closeToTray=false;appHost.trayVisible=false;appHost.ending=false;appHost.shown=0;

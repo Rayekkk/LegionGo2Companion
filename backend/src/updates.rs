@@ -122,7 +122,7 @@ mod tests {
         );
         assert_eq!(
             answer(
-                json!({"ok": false, "error": "GitHub is unavailable.", "current_version": "3.0.0"})
+                json!({"ok": false, "error": "GitHub is unavailable.", "current_version": "3.1.0"})
             ),
             json!({"ok": false, "error": "GitHub is unavailable."})
         );

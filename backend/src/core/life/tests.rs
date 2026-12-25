@@ -110,7 +110,7 @@ mod startup {
             let release = "NAME=\"SteamOS\"\nVERSION_ID=\"3.9.5\"\nBUILD_ID=\n";
             root.write("etc/os-release", release);
             fakes.core.start().await;
-            assert_eq!(event(&fakes, "startup")["context"]["version"], "3.0.0");
+            assert_eq!(event(&fakes, "startup")["context"]["version"], "3.1.0");
             let context = &event(&fakes, "runtime")["context"];
             assert_eq!(context["kernel"], "6.16.12-valve");
             assert_eq!(context["model"], "83N0");
@@ -174,7 +174,7 @@ mod startup {
                 timed("get_version")
             );
             assert_eq!((state.1, version.1), (3, 0));
-            assert_eq!(version.0["version"], "3.0.0");
+            assert_eq!(version.0["version"], "3.1.0");
         });
     }
 

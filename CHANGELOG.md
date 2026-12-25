@@ -2,7 +2,7 @@
 
 All notable changes to Legion Go 2 Companion, newest first.
 
-## [Unreleased]
+## [3.1.0] - Unreleased
 
 ### ✨ Added
 

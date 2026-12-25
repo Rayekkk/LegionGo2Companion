@@ -22,7 +22,7 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "backend"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "deckykit",
  "flate2",
@@ -373,7 +373,7 @@ dependencies = [
 
 [[package]]
 name = "legion-sys"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "libc",
 ]

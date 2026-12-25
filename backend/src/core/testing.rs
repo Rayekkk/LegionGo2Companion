@@ -116,7 +116,7 @@ pub fn env(root: &Scratch) -> Env {
         clock,
         settings: root.0.join("settings"),
         plugin: root.0.join("plugins/LegionGo2Companion"),
-        version: "3.0.0".into(),
+        version: "3.1.0".into(),
         account: Some(Account {
             name: "deck".into(),
             home,

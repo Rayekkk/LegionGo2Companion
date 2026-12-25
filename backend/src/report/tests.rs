@@ -122,7 +122,7 @@ impl Tools for Fake {
 fn facts() -> Facts {
     let module = |ready: bool, error: String| json!({"applicable": true, "enabled": true, "ready": ready, "error": error});
     Facts {
-        version: "3.0.0".into(),
+        version: "3.1.0".into(),
         device: json!({"console": "go2", "model": "83N0", "firmware": true, "power_led": true,
             "controller_driver": true}),
         modules: json!({
@@ -350,7 +350,7 @@ fn the_finished_report_has_every_section_and_nothing_private() {
     }
     let text = report(&root, facts());
     for expected in [
-        "Legion Go Companion device report\nCompanion version: 3.0.0\nCreated: 20",
+        "Legion Go Companion device report\nCompanion version: 3.1.0\nCreated: 20",
         collect::PRIVACY_NOTE,
         "product_name: 83N0\nproduct_family: unavailable: not present\n",
         "bios_version: RRCN16WW",
