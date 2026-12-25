@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later AND MIT
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
-// Portions copyright (c) 2026 piyush-tyagi-13 and M4ttiA, MIT - see LICENSE.MIT
+// Portions copyright (c) 2026 piyush-tyagi-13 and M4ttiA, MIT - see NOTICE
 // https://github.com/Rayekkk/LeGo-Vibe-Control
 // Vibration page: backend calls, their types, toasts and the foreground game watcher.
 

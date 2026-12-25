@@ -8,8 +8,8 @@ were released with. The source of every release, including that of the programs 
 bin/ and dist/desktop/, is at its tag in https://github.com/Rayekkk/LegionGo2Companion.
 
 Parts of the vibration module are inherited from an earlier MIT-licensed project
-and remain under those terms; see LICENSE.MIT. Parts by others that came to the
-project under the BSD 3-Clause License keep it; see LICENSE.BSD.
+and remain under those terms. Parts by others that came to the project under the
+BSD 3-Clause License keep it. Both texts are under "License texts" below.
 
 ================================================================================
 Provenance
@@ -17,22 +17,22 @@ Provenance
 
 This plugin combines code from LeGoTDP, LeGo Vibe Control,
 LeGo2BrightnessFix and WiFi Optimizer Go 2 by Rayek. The WiFi module is based
-on Arcada Labs' WiFi Optimizer under the BSD-3-Clause terms in LICENSE.BSD. LeGo Vibe
-Control began as Ally Vibe Control by
+on Arcada Labs' WiFi Optimizer (https://github.com/ArcadaLabs-Jason/WifiOptimizer,
+BSD-3-Clause). LeGo Vibe Control began as Ally Vibe Control by
 piyush-tyagi-13 (https://github.com/piyush-tyagi-13/ally-vibe-control, MIT), and
 M4ttiA contributed its original per-game profiles. Inherited code remains under
-the MIT notice distributed in LICENSE.MIT.
+the MIT notice below.
 
 Andrii Dmytrenko contributed the 8AHP2 / 83N1 joystick RGB support (pull request
 #2) and Cory Albert the left and right mouse click button actions (pull request
-#17), both under the BSD 3-Clause License in LICENSE.BSD.
+#17), both under the BSD 3-Clause License.
 
 The RGB module's interface design and Legion Go 2 sysfs implementation were
 informed by HueSync 3.9.0 by honjow and Steam Deck Homebrew
 (https://github.com/honjow/HueSync, BSD-3-Clause). Its notice and license are
-distributed in LICENSE.HUESYNC. The power-button register mapping itself was
-re-audited against the target Go 2's RRCN16WW ACPI DSDT and is intentionally
-different from HueSync's older Go 2 mapping.
+below. The power-button register mapping itself was re-audited against the target
+Go 2's RRCN16WW ACPI DSDT and is intentionally different from HueSync's older
+Go 2 mapping.
 
 ================================================================================
 Third-party components
@@ -40,7 +40,7 @@ Third-party components
 
 @decky/rollup 1.0.2 configuration
 Copyright (c) 2024 Steam Deck Homebrew
-License: BSD-3-Clause; see LICENSE.DECKY-ROLLUP
+License: BSD-3-Clause; see "License texts" below
 
 rollup.config.js uses the Rollup configuration of DeckyKit-RS, which contains parts
 of that preset. The preset package is not installed or bundled.
@@ -100,6 +100,90 @@ documented by that project. No InputPlumber source is incorporated in the plugin
 Battery and IMU controls use the existing Linux kernel power-supply and
 hid-lenovo-go interfaces. These external kernel drivers are not bundled or
 modified. See SOURCE.md for interface references.
+
+================================================================================
+License texts
+================================================================================
+
+BSD 3-Clause License
+--------------------
+
+It applies to the parts below, each with its own copyright notice.
+
+Legion Go 2 Companion up to version 2.5.0; pull requests #2 and #17 came in under
+the same license:
+
+Copyright (c) 2026, Rayek
+
+WiFi Optimizer (https://github.com/ArcadaLabs-Jason/WifiOptimizer):
+
+Copyright (c) 2026, Arcada Labs
+
+HueSync:
+
+Copyright (c) 2024, honjow
+Original Copyright (c) 2022-2024, Steam Deck Homebrew
+
+All rights reserved.
+
+@decky/rollup:
+
+Copyright (c) 2024, Steam Deck Homebrew
+
+All rights reserved.
+
+The license:
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+MIT License
+-----------
+
+It applies to the inherited parts of the vibration module:
+
+Copyright (c) 2026 piyush-tyagi-13
+Copyright (c) 2026 M4ttiA
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ================================================================================
 Artwork

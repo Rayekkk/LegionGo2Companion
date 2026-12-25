@@ -1007,5 +1007,4 @@ uninstalling. See
 Component licenses are recorded in [NOTICE](../NOTICE); implementation and hardware-reference
 provenance are described in [SOURCE.md](../SOURCE.md).
 
-Inherited vibration code retains its [MIT notice](../LICENSE.MIT), and HueSync attribution is preserved
-in [LICENSE.HUESYNC](../LICENSE.HUESYNC).
+Inherited vibration code retains its MIT notice, and HueSync its attribution and license, both in [NOTICE](../NOTICE).

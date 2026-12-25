@@ -16,7 +16,7 @@ required = {'main.py', 'bin/backend-x86_64', 'desktop/launch.py', 'src/firmware.
             'dist/index.js', 'dist/desktop/legiongo2companion', 'dist/desktop/native-manifest.json',
             'dist/desktop/rpc-methods.json',
             'desktop/native/CMakeLists.txt', 'desktop/native/Main.qml',
-            'plugin.json', 'LICENSE', 'ADDITIONAL-TERMS.md', 'LICENSE.BSD', 'NOTICE', 'SOURCE.md',
+            'plugin.json', 'LICENSE', 'ADDITIONAL-TERMS.md', 'NOTICE', 'SOURCE.md',
             'third_party/decky-api/LICENSE', 'third_party/rust/THIRD-PARTY-LICENSES.txt'}
 forbidden = {'.git', '.github', 'node_modules', '__pycache__', 'tests', 'artifacts',
              'build', '.venv', 'venv', '.local-validation'}

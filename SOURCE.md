@@ -16,7 +16,7 @@ npx rollup -c
 
 This permits replacing or modifying `@decky/api` and relinking the frontend.
 The Rollup configuration (`rollup.config.js`, shared through `@rayek/deckykit`) is adapted from `@decky/rollup` 1.0.2 under
-BSD-3-Clause (`LICENSE.DECKY-ROLLUP`). It preserves Decky's Steam globals while
+BSD-3-Clause (see `NOTICE`). It preserves Decky's Steam globals while
 using Node's filesystem API for output cleanup. The old preset and its vulnerable
 deletion dependency chain are no longer installed. `npm run build` in the Git checkout also checks the
 generated JavaScript, external globals, plugin export and embedded source map.
@@ -31,7 +31,7 @@ Rayek's unpublished WiFi Optimizer Go 2 work; its source is included here.
 The RGB page and Go 2 lighting interface were developed with reference to
 HueSync 3.9.0 at commit `575fba4acd054f00629e5998eafef30169ee2005`:
 https://github.com/honjow/HueSync. HueSync is BSD-3-Clause; see
-`LICENSE.HUESYNC`. The joystick-ring ABI is provided by Linux's
+`NOTICE`. The joystick-ring ABI is provided by Linux's
 `hid-lenovo-go` driver and is not redistributed by this archive.
 
 The Button Remapper communicates with the InputPlumber D-Bus interface shipped
@@ -108,8 +108,8 @@ same lock. A secondary selector outside 0x10-0x12 (the EC after a full power
 loss; no ACPI code uses these ports) is restored as the data selector 0x12 and logged. A conflicting owner causes withdrawal.
 
 The custom curve holds its first speed below its first editable temperature and
-interpolates across the ordered 0–100°C domain. Only its last point is fixed:
-100°C at full speed. At >=100°C the worker bypasses its ramp; the independent
+interpolates across the ordered 0–100°C domain. Only its last point's
+temperature is fixed: 100°C. At >=100°C the worker bypasses its ramp; the independent
 backup can enforce the same maximum under the shared EC lock, with verified
 ownership metadata and a marker adopted by the worker. At 85°C no software
 handover occurs. High-temperature behavior is tested with injected/model samples;
@@ -121,7 +121,7 @@ After a fault (a stalled fan, a foreign override, a failed readback) or more tra
 errors than that, custom control stays off until the user turns it on.
 
 Rise is up to 2000 RPM per 250ms sample; descent requires a 2°C temperature fall
-and five seconds of dwell, then steps down by 300 RPM at most once per two
+and five seconds of dwell (after a curve change only the dwell), then steps down by 300 RPM at most once per two
 seconds. Startup requests the curve speed directly; there is no artificial
 4000 RPM impulse or subsequent descent from it. These asymmetric parameters suppress cooling oscillation
 while allowing a full-range rise within two samples. They are tested policy,

@@ -59,10 +59,6 @@
       "docs/LOGGING.md",
       "LICENSE",
       "ADDITIONAL-TERMS.md",
-      "LICENSE.BSD",
-      "LICENSE.MIT",
-      "LICENSE.HUESYNC",
-      "LICENSE.DECKY-ROLLUP",
       "NOTICE"
     ],
     "forbidden": [
