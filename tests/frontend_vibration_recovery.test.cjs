@@ -36,6 +36,8 @@ function find(node, label, type) {
   for (const child of Array.isArray(node) ? node : [node.props?.children]) { const match = find(child, label, type); if (match) return match; }
 }
 const button = (tree, label) => find(tree, label, 'ButtonItem');
+const use = tree => find(tree, 'Settings for Game 111') ?? find(tree, 'Settings for Game 222');
+const useOf = tree => use(tree).props;
 const count = (h, name) => h.calls.filter(call => call.name === name).length;
 async function ready(h) { h.render(); await settle(); return h.render(); }
 run(async () => {
@@ -67,7 +69,7 @@ run(async () => {
     for (const [label, value] of [['Vibration strength', 0], ['Vibration mode', 0], ['Vibration strength', 1], ['Vibration mode', 1], ['Vibration strength', 3]]) {
       find(h.render(), label).props.onChange(value); h.flush(); await settle();
     }
-    const reset = button(h.render(), 'Reset to defaults').props.onClick(); await settle();
+    const reset = button(h.render(), 'Restore defaults').props.onClick(); await settle();
     first.resolve({ ...settings('0', 0) }); await reset; await settle();
     assert.deepEqual(order, [['level', 0], ['mode', 1], ['level', 3], ['reset']], 'Each field keeps its latest value before the reset barrier.');
     find(h.render(), 'Vibration strength').props.onChange(1); h.flush(); await settle();
@@ -133,7 +135,7 @@ run(async () => {
     const saved={...values,level:1,mode:0};
     const h=mount({vibe_reset_to_default:refused('hardware disconnected',{settings:saved,
       ...(metadata?{app_id:'0',profile_id:'0',overwrite:false}:{})})});
-    await button(await ready(h),'Reset to defaults').props.onClick();await settle();
+    await button(await ready(h),'Restore defaults').props.onClick();await settle();
     assert.equal(find(h.render(),'Vibration strength').props.value,1,'Failed hardware apply still displays the settings committed by Reset.');
     assert.equal(find(h.render(),'Vibration mode').props.value,0);
     assert.ok(h.toasts.some(t=>t.title==='Vibration'&&t.body.startsWith('Reset failed: ')),'The hardware failure remains visible.');h.unmount();
@@ -160,9 +162,9 @@ run(async () => {
     h.unmount();
   }
   {
-    const h=mount();const tree=await ready(h);
+    const h=mount({vibe_get_settings:settings('111')},111);const tree=await ready(h);
     const gestures=[()=>find(tree,'Vibration strength').props.onChange(3),
-      ()=>find(tree,'Per-game profile').props.onChange(true),()=>button(tree,'Reset to defaults').props.onClick()];
+      ()=>useOf(tree).onChange({ data: 'game' }),()=>button(tree,'Restore defaults').props.onClick()];
     h.unmount();const writes=h.writes,calls=h.calls.length;
     gestures.forEach(run=>run());h.flush();await settle();
     assert.equal(h.writes,writes,'Closed vibration controls cannot create new state changes.');
@@ -187,7 +189,7 @@ run(async () => {
     const checking=h.heartbeat();await settle();await h.game(222);
     old.resolve({...settings('111'),changed:false});await checking;await settle();
     assert.equal(find(h.render(),'Vibration strength').props.value,3,'new game is delivered immediately after a busy old heartbeat');
-    assert.equal(find(h.render(),'Per-game profile').props.checked,true);
+    assert.equal(useOf(h.render()).selectedOption, 'game');
     find(h.render(),'Vibration strength').props.onChange(1);h.flush();await settle();
     assert.equal(h.calls.find(c=>c.name==='vibe_set_intensity').args[1],'222');h.unmount();
   }
@@ -202,10 +204,10 @@ run(async () => {
     await ready(h); h.startWatcher(); await settle();
     const captured = structuredClone(stored); h.responses.vibe_set_active_app = () => oldHeartbeat.promise;
     const heartbeat = h.heartbeat(); await settle();
-    if (action === 'toggle') await find(h.render(), 'Per-game profile').props.onChange(true);
+    if (action === 'toggle') await useOf(h.render()).onChange({ data: 'game' });
     else { find(h.render(), 'Vibration strength').props.onChange(3); h.flush(); }
     await settle(); oldHeartbeat.resolve({changed:false,...captured}); await heartbeat; await settle();
-    assert.equal(find(h.render(), 'Per-game profile').props.checked, action === 'toggle', 'delayed heartbeat cannot undo committed profile scope');
+    assert.equal(useOf(h.render()).selectedOption, action === 'toggle' ? 'game' : 'global', 'delayed heartbeat cannot undo committed profile scope');
     assert.equal(find(h.render(), 'Vibration strength').props.value, action === 'toggle' ? 2 : 3, 'delayed heartbeat cannot undo a committed slider');
     find(h.render(), 'Vibration strength').props.onChange(0); h.flush(); await settle();
     assert.equal(h.calls.filter(c=>c.name==='vibe_set_intensity').at(-1).args[2], action === 'toggle' ? '111' : '0');
@@ -221,7 +223,7 @@ run(async () => {
   let tree = await ready(reset);
   find(tree, 'Vibration strength').props.onChange(3); find(tree, 'Vibration mode').props.onChange(0); tree = reset.render();
   const alreadyQueued = [...reset.timers.values()].filter(t => t.kind === 'timeout').map(t => t.fn);
-  await button(tree, 'Reset to defaults').props.onClick(); await settle(); tree = reset.render();
+  await button(tree, 'Restore defaults').props.onClick(); await settle(); tree = reset.render();
   assert.equal([...reset.timers.values()].filter(t => t.kind === 'timeout').length, 0);
   assert.deepEqual(reset.calls.filter(call => /^vibe_(set_intensity|set_rumble_mode|reset_to_default)$/.test(call.name)).map(call => call.name),
     ['vibe_set_intensity', 'vibe_set_rumble_mode', 'vibe_reset_to_default']);
@@ -240,7 +242,7 @@ run(async () => {
   const writing = deferred(), order = [];
   const serial = mount({ vibe_set_intensity: () => { order.push('write'); return writing.promise; },
     vibe_reset_to_default: () => { order.push('reset'); return { settings: values }; } });
-  tree = await ready(serial); const resetCallback = button(tree, 'Reset to defaults').props.onClick;
+  tree = await ready(serial); const resetCallback = button(tree, 'Restore defaults').props.onClick;
   find(tree, 'Vibration strength').props.onChange(3); serial.flush(); await settle();
   const one = resetCallback(), two = resetCallback(); await settle(); assert.deepEqual(order, ['write']);
   writing.resolve({ settings: { ...values, level: 3 } }); await one; await two; await settle();
@@ -254,15 +256,15 @@ run(async () => {
       vibe_set_profile_overwrite: () => delayed.promise, vibe_reset_to_default: () => delayed.promise,
     }, 111);
     tree = await ready(h); h.startWatcher(); await settle(); tree = h.render();
-    const pending = action === 'toggle' ? find(tree, 'Per-game profile').props.onChange(true) : button(tree, 'Reset to defaults').props.onClick();
+    const pending = action === 'toggle' ? useOf(tree).onChange({ data: 'game' }) : button(tree, 'Restore defaults').props.onClick();
     await settle(); await h.game(222); tree = h.render();
-    assert.equal(find(tree, 'Vibration strength').props.value, 0); assert.equal(find(tree, 'Per-game profile').props.checked, true);
+    assert.equal(find(tree, 'Vibration strength').props.value, 0); assert.equal(useOf(tree).selectedOption, 'game');
     if (result === 'throw') delayed.reject(Error('old game failed'));
     else if (result === 'success') delayed.resolve({ settings: { ...values, level: 3 }, overwrite: true });
     else delayed.resolve(refused('old game failed', { settings: { ...values, level: 3 }, overwrite: true }));
     await pending; await settle(); tree = h.render();
     assert.equal(find(tree, 'Vibration strength').props.value, 0, `${action}/${result} keeps the new game's values`);
-    assert.equal(find(tree, 'Per-game profile').props.checked, true, `${action}/${result} keeps the new game's profile enabled`);
+    assert.equal(useOf(tree).selectedOption, 'game', `${action}/${result} keeps the new game's profile enabled`);
     assert.equal(h.toasts.length, 0, `${action}/${result} does not report an old result on the new game`);
     if (action === 'reset') assert.deepEqual(Array.from(h.calls.find(call => call.name === 'vibe_reset_to_default').args), ['111', '0']);
     h.unmount();
@@ -317,14 +319,14 @@ run(async () => {
     vibe_set_profile_overwrite: () => switching.promise }, 111);
   tree = await ready(failedSwitch);
   const gesture = find(tree, 'Vibration strength').props.onChange;
-  const toggle = find(tree, 'Per-game profile').props.onChange(true);
+  const toggle = useOf(tree).onChange({ data: 'game' });
   await settle(); tree = failedSwitch.render();
   for (const label of ['Vibration strength', 'Vibration mode', 'Touchpad vibration', 'Touchpad strength'])
     assert.equal(find(tree, label).props.disabled, true);
   gesture(3); failedSwitch.flush(); await settle();
   assert.equal(count(failedSwitch, 'vibe_set_intensity'), 0);
   switching.reject(Error('commit failed')); await toggle; await settle(); tree = failedSwitch.render();
-  assert.equal(find(tree, 'Per-game profile').props.checked, false);
+  assert.equal(useOf(tree).selectedOption, 'global');
   assert.equal(find(tree, 'Vibration strength').props.value, 1);
   assert.equal(find(tree, 'Vibration strength').props.disabled, false);
   find(tree, 'Vibration strength').props.onChange(3); failedSwitch.flush(); await settle();
@@ -333,28 +335,45 @@ run(async () => {
   // A hardware failure after a successful commit must adopt the committed scope.
   const savedSwitch = mount({ vibe_get_settings: settings('111', 1, false),
     vibe_set_profile_overwrite: refused('device unplugged', settings('111', 2, true)) }, 111);
-  tree = await ready(savedSwitch); await find(tree, 'Per-game profile').props.onChange(true); await settle(); tree = savedSwitch.render();
-  assert.equal(find(tree, 'Per-game profile').props.checked, true);
+  tree = await ready(savedSwitch); await useOf(tree).onChange({ data: 'game' }); await settle(); tree = savedSwitch.render();
+  assert.equal(useOf(tree).selectedOption, 'game');
   find(tree, 'Vibration strength').props.onChange(3); savedSwitch.flush(); await settle();
   assert.deepEqual(Array.from(savedSwitch.calls.find(c => c.name === 'vibe_set_intensity').args), [3, '111', '111']);
   savedSwitch.unmount();
   const rejectedField = mount({ vibe_get_settings: settings('111', 1, true),
     vibe_set_intensity: refused('profile changed', settings('111', 2, false)) }, 111);
   tree = await ready(rejectedField); find(tree, 'Vibration strength').props.onChange(3); rejectedField.flush(); await settle();
-  tree = rejectedField.render(); assert.equal(find(tree, 'Per-game profile').props.checked, false);
+  tree = rejectedField.render(); assert.equal(useOf(tree).selectedOption, 'global');
   find(tree, 'Vibration strength').props.onChange(1); rejectedField.flush(); await settle();
   assert.deepEqual(Array.from(rejectedField.calls.filter(c => c.name === 'vibe_set_intensity').at(-1).args), [1, '111', '0']);
   rejectedField.unmount();
+  {
+    // "Settings for <game>" as on TDP and Button mapping: Global keeps the game's own settings in the backend.
+    const h = mount({ vibe_get_settings: settings('111', 1, true),
+      vibe_set_profile_overwrite: (app, own) => settings(app, own ? 1 : 2, own) }, 111);
+    tree = await ready(h);
+    assert.equal(use(tree).type, 'DropdownItem');
+    assert.equal(useOf(tree).rgOptions.map(option => option.label).join(), 'Global,This game');
+    assert.equal(useOf(tree).description, 'Only Game 111 uses these settings.');
+    useOf(tree).onChange({ data: 'game' }); await settle();
+    assert.equal(count(h, 'vibe_set_profile_overwrite'), 0, 'the same choice changes nothing');
+    await useOf(tree).onChange({ data: 'global' }); await settle(); tree = h.render();
+    assert.deepEqual(Array.from(h.calls.find(c => c.name === 'vibe_set_profile_overwrite').args), ['111', false, 'Game 111']);
+    assert.equal(useOf(tree).selectedOption, 'global');
+    assert.equal(useOf(tree).description, 'Game 111 uses Global settings, shared by all games.');
+    assert.equal(find(tree, 'Vibration strength').props.value, 2);
+    h.unmount();
+  }
   // An ambiguous transport failure cannot leave an editor with an unconfirmed scope.
   const unknownSwitch = mount({ vibe_get_settings: settings('111', 1, false),
     vibe_set_profile_overwrite: () => { throw Error('connection lost after commit'); } }, 111);
   tree = await ready(unknownSwitch);
   unknownSwitch.responses.vibe_get_settings = () => { throw Error('resync offline'); };
-  await find(tree, 'Per-game profile').props.onChange(true); await settle(); tree = unknownSwitch.render();
+  await useOf(tree).onChange({ data: 'game' }); await settle(); tree = unknownSwitch.render();
   assert.equal(find(tree, 'Vibration strength'), undefined); assert.ok(button(tree, 'Try again'));
   unknownSwitch.responses.vibe_get_settings = settings('111', 2, true);
   button(tree, 'Try again').props.onClick(); unknownSwitch.render(); await settle(); tree = unknownSwitch.render();
-  assert.equal(find(tree, 'Per-game profile').props.checked, true); unknownSwitch.unmount();
+  assert.equal(useOf(tree).selectedOption, 'game'); unknownSwitch.unmount();
   // Presentation must retain native stepped controls and real driver details
   // without issuing hardware mutations when a diagnostic disclosure is opened.
   const endpointPaths = [
@@ -369,7 +388,7 @@ run(async () => {
     assert.equal(slider.type, 'SliderField'); assert.equal(slider.props.step, 1);
     assert.ok(slider.props.notchLabels.length > 1, `${label} names its steps on the notches`);
   }
-  assert.equal(find(tree, 'Per-game profile').props.description, 'Start a game to give it its own settings.');
+  assert.equal(use(tree), undefined, 'no game runs');
   assert.equal(button(tree, 'Test vibration').props.description, 'A short buzz with the current settings.');
   assert.equal(find(tree, 'Endpoints'), undefined);
   const beforeDetails = presentation.calls.length;

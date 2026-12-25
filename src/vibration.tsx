@@ -6,6 +6,7 @@
 
 import {
   ButtonItem,
+  DropdownItem,
   PanelSection,
   PanelSectionRow,
   SliderField,
@@ -15,7 +16,9 @@ import { addEventListener, removeEventListener, useQuickAccessVisible } from "@d
 import { useState, useEffect, useCallback, useRef } from "react";
 import { errorText, mutationQueue } from "./shared";
 import { detailsRows, infoRow, statusPlaceholder } from "@rayek/deckykit/frontend/ui";
-import { betaText, driverNotice, FALLBACK_MODES, LEVELS_SHORT, modeShort, touchpadStrengthEditable } from "../desktop/native/vibration.mjs";
+import { betaText, driverNotice, FALLBACK_MODES, gameUse, LEVELS_SHORT, modeShort, touchpadStrengthEditable } from "../desktop/native/vibration.mjs";
+import { USES } from "../desktop/native/remap.mjs";
+import { scopeNote } from "../desktop/native/tdp.mjs";
 import {
   AppWatcher, checkResult, DEFAULT_APP, getCapabilities, getDriverStatus, getSettings, isReady, notify, notifyFailure,
   resetToDefault, setIntensity, setProfileOverwrite, setRumbleMode, setTouchpadEnabled, setTouchpadIntensity,
@@ -330,7 +333,7 @@ const LGoVibeControl = ({ strengthOnly = false }: { strengthOnly?: boolean }) =>
     }
   }, [flushPendingWrites]);
 
-  const handlePerGameToggle = useCallback(
+  const handleGameUse = useCallback(
     async (val: boolean) => {
       if (!mounted.current || controlActionPending.current) return;
       controlActionPending.current = true;
@@ -385,7 +388,8 @@ const LGoVibeControl = ({ strengthOnly = false }: { strengthOnly?: boolean }) =>
 
   const driverFound = driver?.found ?? false;
   const missingDriver = driverNotice(driver);
-  const gameRunning = appId !== DEFAULT_APP;
+  const game = appId === DEFAULT_APP ? "" : gameName || `App ${appId}`;
+  const use = gameUse({ overwrite: perGameOn });
   const driverLabel = strengthOnly ? "hid-lenovo-go-s" : "hid-lenovo-go";
 
   return (
@@ -393,16 +397,16 @@ const LGoVibeControl = ({ strengthOnly = false }: { strengthOnly?: boolean }) =>
       <PanelSection title="Vibration">
         {missingDriver && infoRow(missingDriver[0], missingDriver[1])}
         {strengthOnly && infoRow("Beta", betaText({ configured: !unsent }))}
-        <PanelSectionRow>
-          <ToggleField
-            label="Per-game profile"
-            description={!gameRunning ? "Start a game to give it its own settings."
-              : perGameOn ? `${gameName} has its own settings.` : `${gameName} uses the global settings.`}
-            checked={perGameOn && gameRunning}
-            disabled={!gameRunning || applying}
-            onChange={handlePerGameToggle}
+        {game && <PanelSectionRow>
+          <DropdownItem
+            label={`Settings for ${game}`}
+            description={scopeNote(use, game)}
+            selectedOption={use}
+            rgOptions={USES.map(({ id, label }) => ({ data: id, label }))}
+            disabled={applying}
+            onChange={({ data }) => data === use ? undefined : handleGameUse(data === "game")}
           />
-        </PanelSectionRow>
+        </PanelSectionRow>}
         <PanelSectionRow>
           <SliderField
             label="Vibration strength"
@@ -469,7 +473,7 @@ const LGoVibeControl = ({ strengthOnly = false }: { strengthOnly?: boolean }) =>
         </PanelSectionRow>}
         <PanelSectionRow>
           <ButtonItem layout="below" onClick={handleReset} disabled={applying || testing}>
-            Reset to defaults
+            Restore defaults
           </ButtonItem>
         </PanelSectionRow>
         {detailsRows(showDetails, () => setShowDetails(value => !value), [

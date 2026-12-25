@@ -139,7 +139,7 @@ Plugins from the official store stay installed, but get no update offers while t
 1. Open **Manage modules** and keep the modules you want to use.
 2. Open **TDP**, turn on **Enable TDP control** and pick a preset.
 3. Open **Fan Control**, check the curve, save any edits and turn on **Enable fan control**.
-4. For a game's own settings, start the game first. On **TDP** and **Button mapping** choose **This game**; on **Vibration** turn on **Per-game profile**.
+4. For a game's own settings, start the game first. On **TDP**, **Button mapping** and **Vibration** choose **This game**.
 
 ## Common problems
 

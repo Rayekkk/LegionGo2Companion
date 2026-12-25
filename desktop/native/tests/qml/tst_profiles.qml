@@ -760,6 +760,19 @@ TestCase {
         field("remap","M1 button").set("f1");compare(fake.calls[2].args.join(),"m1,f1,620");
         field("remap","Restore defaults").set();compare(fake.calls[3].args.join(),"620");
     }
+    function test_aRunningGameCanHaveItsOwnVibration() {
+        const show=extra=>{ fake.data=Object.assign({},fake.data,{get_version:{blocked:false,modules:{vibration:{ready:true}}},vibe_is_ready:{ready:true},
+            vibe_get_settings:Object.assign({settings:{level:2},app_id:"0",profile_id:"0",overwrite:false},extra)}); };
+        const use=field("vibration","Settings for this game");
+        show({});verify(!use.visible(),"no game runs");
+        show({app_id:"620"});verify(use.visible() && use.available());compare(use.choices().map(c=>c.label).join(),"Global,This game");
+        compare(use.get(),"global");verify(use.note().endsWith(" uses Global settings, shared by all games."));
+        use.set("global");compare(fake.calls.length,0);
+        use.set("game");compare(fake.calls[0].method,"vibe_set_profile_overwrite");compare(fake.calls[0].args.join(),"620,true,");
+        show({app_id:"620",profile_id:"620",overwrite:true});compare(use.get(),"game");verify(use.note().startsWith("Only "));
+        field("vibration","Restore defaults").set();compare(fake.calls[1].method,"vibe_reset_to_default");compare(fake.calls[1].args.join(),"620,620");
+        use.set("global");compare(fake.calls[2].args.join(),"620,false,");
+    }
     function test_gyroSourceIsConfirmedByTheBackendAndWaitsForTheTest() {
         fake.data=Object.assign({},fake.data,{controller_get_status:{available:true,gyro_source:"left",applied_source:"left",controlled:false}});
         const source=field("controller","Gyro source");

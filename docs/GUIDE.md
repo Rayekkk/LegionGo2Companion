@@ -149,7 +149,7 @@ Fan Control starts with the **Balanced** curve and stays off until you turn it o
 
 <a href="screenshots/fan-control.png"><img src="screenshots/fan-control.png" alt="Fan Control readings, enable switch and fan curve" width="360"></a>
 
-1. Check the curve, adjust it if you like and press **Save global curve**.
+1. Check the curve. If you change it, press **Save global curve**; the button shows while there is something to save.
 2. Turn on **Enable fan control**. Turn it off at any time to return to the fan's automatic mode.
 
 The graph has **8 points from 0 to 100°C**. Drag a point, or focus the graph and use the controller:
@@ -163,9 +163,9 @@ The graph has **8 points from 0 to 100°C**. Drag a point, or focus the graph an
 | B | Done (finish editing) |
 
 **Starting curve** offers **Silent**, **Balanced** and **Aggressive** as starting points to edit.
-**Same speed at every temperature** sets every point to the speed of the selected point, at least 1500 RPM. It changes only
-the curve on the screen until you save it, and the 100°C point still can't go below 2000 RPM.
-**Full screen curve editor** gives you more room.
+**Full screen curve editor** gives you more room. There, and on the page of the Desktop app, **Same speed at every
+temperature** sets every point to the speed of the selected point, at least 1500 RPM. It changes only the curve on the
+screen until you save it, and the 100°C point still can't go below 2000 RPM.
 
 <a href="screenshots/fan-curve-editor.png"><img src="screenshots/fan-curve-editor.png" alt="Full-screen fan curve editor with temperature and measured speed" width="760"></a>
 
@@ -180,7 +180,7 @@ skipped; **0 RPM** requests a real stop. A fan that started from a stop keeps it
 it has run for a minute and the temperature is 5 °C below where it started, so it does not keep
 switching on and off.
 
-**Speed edit step** starts at 100 RPM. **Discard changes** returns to the saved curve. Unsaved
+**Speed edit step**, in **Settings** at the bottom of the page, starts at 100 RPM. **Discard changes** returns to the saved curve. Unsaved
 drafts are kept while you switch curves or open the full-screen editor; leaving the
 page asks before it drops them. The Desktop app keeps one draft and asks before you switch curves. Saving while Fan Control is off does not start it; when it is on, saving the
 active curve updates the fan at once. Templates are Companion's starting points, not Lenovo
@@ -237,13 +237,13 @@ you change here, so the values from Legion Space stay for the others.
 
 <a href="screenshots/vibration.png"><img src="screenshots/vibration.png" alt="Vibration mode and touchpad feedback controls" width="360"></a>
 
-Changes save automatically. With a game running, **Per-game profile** gives that game its own
-settings; they apply whenever the game starts.
+Changes save automatically. **Settings for &lt;game&gt;** (while a game runs) chooses **Global** or **This game**. The game's
+own settings apply whenever it starts; **Global** keeps them for later.
 
 <details>
 <summary><b>More vibration options</b></summary>
 
-- **Reset to defaults** sets the selected global or game profile to Medium strength, the FPS mode and the
+- **Restore defaults** sets the selected global or game profile to Medium strength, the FPS mode and the
   touchpad on Medium.
 - **Show details** shows the controller driver and its endpoints.
 - **Try again** reloads the settings after a load failure.

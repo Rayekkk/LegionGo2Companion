@@ -295,6 +295,11 @@ TestCase {
         const next=findChild(fan,"editorNext"),warmer=findChild(fan,"editorWarmer"),faster=findChild(fan,"editorFaster"),previous=findChild(fan,"editorPrevious");
         verify(next!==null && warmer!==null && faster!==null && previous!==null);
         for(const button of [next,warmer,faster,previous])verify(button.implicitHeight>=48,"48 px touch target");
+        const save=findChild(fan,"editorSave"),discard=findChild(fan,"editorDiscard"),editor=findChild(fan,"fanFullscreen");
+        editor.show();tryCompare(editor,"visible",true);
+        waitForRendering(next);verify(!save.visible && !discard.visible);const chart=next.mapToItem(null,0,0).y;
+        fan.dirty=true;verify(save.visible && discard.visible);waitForRendering(next);
+        compare(next.mapToItem(null,0,0).y,chart,"the chart and its buttons stay put");fan.dirty=false;
         verify(!previous.enabled);next.clicked();verify(previous.enabled);
         warmer.clicked();compare(fan.draft[1][0],46);verify(fan.dirty);
         faster.clicked();compare(fan.draft[1][1],1600);
@@ -389,14 +394,19 @@ TestCase {
         model.snapshots=Object.assign({},model.snapshots,{fan_get_state:{supported:true,ownership:{blocked:false},presets:["max"],limits:{min_rpm:1500,max_rpm:4800},
             settings:{revision:1,enabled:false,global_curve:curve,presets:{},assign_tdp_presets:true,display_unit:"rpm"}}});
         model.received={get_version:fake.clock,fan_get_state:fake.clock};
-        const fan=createTemporaryObject(fanFactory,this,{backend:model});verify(fan!==null);
+        const fan=createTemporaryObject(fanFactory,parent,{backend:model});verify(fan!==null);
         const save=findChild(fan,"fanSave"),useGlobal=findChild(fan,"fanUseGlobal");
-        compare(save.text,"Save global curve");verify(!save.enabled,"nothing to save");
+        const discard=findChild(fan,"fanDiscard"),edits=findChild(fan,"fanEdits");
+        compare(save.text,"Save global curve");verify(!save.visible && !discard.visible,"nothing to save");
+        tryVerify(()=>edits.height>=save.implicitHeight,1000,"the row keeps its place");
+        const height=edits.height;fan.dirty=true;verify(save.visible && save.enabled && discard.visible && discard.enabled);
+        waitForRendering(fan);compare(edits.height,height,"nothing jumps when the buttons come");
+        discard.clicked();verify(!fan.dirty && !save.visible && !discard.visible);
         fan.switchScope("max");compare(save.text,"Assign curve to Maximum");
-        verify(save.enabled,"an inheriting preset can take its own copy unchanged");verify(!fan.hasOwnCurve,"no Use global: it already uses the global curve");
+        verify(save.visible && save.enabled && !discard.visible,"an inheriting preset can take its own copy unchanged");verify(!fan.hasOwnCurve,"no Use global: it already uses the global curve");
         model.snapshots=Object.assign({},model.snapshots,{fan_get_state:Object.assign({},model.snapshots.fan_get_state,{needs_curve_review:true,
             settings:Object.assign({},model.snapshots.fan_get_state.settings,{presets:{max:curve}})})});
-        verify(fan.hasOwnCurve && useGlobal.enabled);verify(save.enabled,"an unchanged curve confirms the review");
+        verify(fan.hasOwnCurve && useGlobal.enabled);verify(save.visible && save.enabled,"an unchanged curve confirms the review");
         fan.dirty=true;verify(!useGlobal.enabled,"unsaved changes first");
     }
     function test_fanBetaNoteOnlyWhereTheBackendCallsFanControlABeta() {

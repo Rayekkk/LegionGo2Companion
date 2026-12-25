@@ -90,7 +90,7 @@ run(async () => {
     for (const strengthOnly of [false, true]) {
       const h = mount('vibration.tsx', { component: 'VibrationPage', responses });
       h.render({ strengthOnly }); await settle(); const tree = h.render({ strengthOnly });
-      assert.ok(label(tree, 'Vibration strength') && label(tree, 'Touchpad vibration') && button(tree, 'Reset to defaults'));
+      assert.ok(label(tree, 'Vibration strength') && label(tree, 'Touchpad vibration') && button(tree, 'Restore defaults'));
       for (const name of ['Vibration mode', 'Touchpad strength']) assert.equal(!!label(tree, name), !strengthOnly, name);
       assert.equal(!!button(tree, 'Test vibration'), !strengthOnly, 'the test buzz needs the Go 2 force feedback');
       assert.equal(label(tree, 'Beta')?.props.description, strengthOnly ? 'Beta on this console: Companion sends these settings '

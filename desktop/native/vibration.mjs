@@ -23,6 +23,9 @@ const BETA_TEXT = "Beta on this console: Companion sends these settings to the c
 /** The Go S is sent nothing until its owner changes a setting here (get_settings.configured === false), so Legion Space's values stay. */
 export const betaText = settings => settings?.configured === false ? `${BETA_TEXT} Companion sends nothing until you change a setting here.` : BETA_TEXT;
 
+/** What the running game uses under "Settings for <game>": the global settings or its own (get_settings.overwrite). */
+export const gameUse = settings => settings?.overwrite ? "game" : "global";
+
 /** Touchpad strength only applies while touchpad vibration is on. */
 export const touchpadStrengthEditable = settings => settings?.touchpadEnabled === true;
 

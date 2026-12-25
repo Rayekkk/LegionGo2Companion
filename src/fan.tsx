@@ -147,6 +147,7 @@ export const FanPage: FC<{viewVisible?: boolean; isViewVisible?: () => boolean; 
   const qamVisible = useQuickAccessVisible();
   const [modalOpen, setModalOpen] = useState(false);
   const pageRoot = useRef<HTMLDivElement | null>(null);
+  const edits = useRef<HTMLDivElement | null>(null), aboveEdits = useRef<HTMLDivElement | null>(null);
   const [onScreen, setOnScreen] = useState(true);
   const rootVisible = () => !pageRoot.current || !pageRoot.current.ownerDocument.hidden && pageRoot.current.getClientRects().length > 0;
   const visible = (fullscreen || qamVisible && viewVisible) && !modalOpen && onScreen;
@@ -272,6 +273,10 @@ export const FanPage: FC<{viewVisible?: boolean; isViewVisible?: () => boolean; 
     finally { busyRef.current = false; if (mounted.current) setBusy(false); }
   };
   const failure = (control: string) => failed?.control === control ? failed.text : undefined;
+  // Save and Discard changes leave the page once nothing is unsaved: the D-pad goes on from the button above them.
+  const holdsFocus = () => !!edits.current?.contains(edits.current.ownerDocument.activeElement);
+  const heldFocus = holdsFocus();
+  useEffect(() => { if (heldFocus && !holdsFocus()) aboveEdits.current?.querySelector<HTMLElement>("button, .DialogButton")?.focus(); });
   if (!status || !draft) return <div ref={pageRoot}>{fullscreen ? <DialogBody>{readError || "Reading fan…"}</DialogBody>
     // The page reads again every second by itself: a failed first read shows why, without a button.
     : <PanelSection>{readError ? infoRow("Fan Control unavailable", readError) : <PanelSectionRow><Spinner /></PanelSectionRow>}</PanelSection>}</div>;
@@ -290,7 +295,7 @@ export const FanPage: FC<{viewVisible?: boolean; isViewVisible?: () => boolean; 
     if(changed)startFromDraft(stored);else startFrom(status,next);
     setFailed(null);
   };
-  const discard = () => {delete drafts.current[scope];dirtyRef.current=false;setDirty(false);
+  const discard = () => {if(busyRef.current)return;delete drafts.current[scope];dirtyRef.current=false;setDirty(false);
     show(clone(status.settings.presets[scope] ?? status.settings.global_curve));startFrom(status,scope);};
   const unit = status.settings.display_unit ?? "rpm";
   const assignmentMode = !!status.settings.assign_tdp_presets;
@@ -322,8 +327,9 @@ export const FanPage: FC<{viewVisible?: boolean; isViewVisible?: () => boolean; 
   const stepOptions=(unit === "percent" ? PERCENT_EDIT_STEPS : RPM_EDIT_STEPS).map(step=>({data:step,label:unit === "percent" ? `${step}%` : `${step} RPM`}));
   const graph=<CurveGraph curve={draft} selected={selected} status={status} disabled={busy} fullscreen={fullscreen}
     rpmStep={unit === "percent" ? displayedStep*limits.max_rpm/100 : displayedStep} select={setSelected} edit={edit} />;
-  const saveDisabled=busy || (!dirty && !status.needs_curve_review && (scope==='global' || !!status.settings.presets[scope]));
-  const saveAs=(curve: Curve | null)=>void mutate(()=>saveCurve(scope,curve,baseRevision.current),"save",curve);
+  // An unchanged curve can still be saved to confirm a review or to give an inheriting preset its own curve.
+  const canSave=dirty || !!status.needs_curve_review || scope!=="global" && !status.settings.presets[scope];
+  const saveAs=(curve: Curve | null)=>void mutate(()=>saveCurve(scope,curve,baseRevision.current),curve ? "save" : "useGlobal",curve);
   const save=()=>saveAs(clone(draft));
   const useGlobal=()=>saveAs(null);
   const now=Math.max(readingNow,Date.now());
@@ -351,7 +357,8 @@ export const FanPage: FC<{viewVisible?: boolean; isViewVisible?: () => boolean; 
     </DialogBody>
     <DialogFooter style={{display:"flex",gap:12,margin:0,padding:0,flexShrink:0}}>
       <Focusable flow-children="row" data-fan-footer="true" style={{display:"flex",gap:12,width:"100%"}}>
-      <DialogButton style={{flex:1}} disabled={saveDisabled} onClick={save}>{saveLabel(scope)}</DialogButton>
+      {/* Disabled, not hidden as on the page: a vanishing button would resize the others and lose the D-pad's focus. */}
+      <DialogButton style={{flex:1}} disabled={busy || !canSave} onClick={save}>{saveLabel(scope)}</DialogButton>
       <DialogButton style={{flex:1}} disabled={busy || !dirty} onClick={discard}>Discard changes</DialogButton>
       <DialogButton style={{flex:1}} onClick={onClose}>Back to Fan Control</DialogButton>
       </Focusable>
@@ -377,20 +384,21 @@ export const FanPage: FC<{viewVisible?: boolean; isViewVisible?: () => boolean; 
       <PanelSectionRow><DropdownItem label="Starting curve" selectedOption={matchingTemplate} disabled={busy}
         rgOptions={templateOptions} onChange={option=>applyTemplate(option.data)} /></PanelSectionRow>
       <PanelSectionRow>{graph}</PanelSectionRow>
-      <PanelSectionRow><DropdownItem label="Speed edit step" selectedOption={displayedStep} disabled={busy}
-        rgOptions={stepOptions}
-        onChange={option=>setRpmStep(unit === "percent" ? Math.round(option.data*limits.max_rpm/100) : option.data)} /></PanelSectionRow>
-      <PanelSectionRow><ButtonItem layout="below" disabled={busy} onClick={flatten} description={flattenNote}>{SAME_SPEED}</ButtonItem></PanelSectionRow>
-      <PanelSectionRow><ButtonItem layout="below" disabled={busy} onClick={openFull}>Full screen curve editor</ButtonItem></PanelSectionRow>
-      <PanelSectionRow><ButtonItem layout="below" disabled={saveDisabled} onClick={save} description={failure("save")}>
-        {saveLabel(scope)}</ButtonItem></PanelSectionRow>
-      <PanelSectionRow><ButtonItem layout="below" disabled={busy || !dirty} onClick={discard}>Discard changes</ButtonItem></PanelSectionRow>
+      <PanelSectionRow><div ref={aboveEdits}><ButtonItem layout="below" disabled={busy} onClick={openFull}>Full screen curve editor</ButtonItem></div></PanelSectionRow>
+      {/* Never disabled, so a running save keeps the focus here; mutate() and discard() ignore presses while it runs. */}
+      <div ref={edits}>
+        {canSave && <PanelSectionRow><ButtonItem layout="below" onClick={save} description={failure("save")}>{saveLabel(scope)}</ButtonItem></PanelSectionRow>}
+        {dirty && <PanelSectionRow><ButtonItem layout="below" onClick={discard}>Discard changes</ButtonItem></PanelSectionRow>}
+      </div>
       {scope !== "global" && status.settings.presets[scope] && <PanelSectionRow><ButtonItem layout="below" disabled={busy || dirty}
-        onClick={useGlobal}>Use global curve for {title(scope)}</ButtonItem></PanelSectionRow>}
+        description={failure("useGlobal")} onClick={useGlobal}>Use global curve for {title(scope)}</ButtonItem></PanelSectionRow>}
     </PanelSection>
     <PanelSection title="Settings">
       <PanelSectionRow><Switch label="Assign curves to TDP presets" checked={assignmentMode} disabled={busy || dirty || !!status.needs_curve_review}
         description={failure("assign") ?? <span data-fan-assignment-note="true">{assignmentNote(dirty, status.needs_curve_review)}</span>} onChange={switchAssignments} /></PanelSectionRow>
+      <PanelSectionRow><DropdownItem label="Speed edit step" selectedOption={displayedStep} disabled={busy}
+        rgOptions={stepOptions}
+        onChange={option=>setRpmStep(unit === "percent" ? Math.round(option.data*limits.max_rpm/100) : option.data)} /></PanelSectionRow>
       {/* The page's last row is never disabled; mutate() ignores it while another change runs. */}
       <PanelSectionRow><Switch label="Show fan speed as percentage" checked={unit === "percent"}
         description={failure("unit") ?? "RPM or percent in every fan view."} onChange={switchUnit} /></PanelSectionRow>

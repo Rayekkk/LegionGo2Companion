@@ -309,6 +309,8 @@ RowLayout {
     // As in Decky: four fixed strength levels, and the driver's modes (or the known five) by index.
     function vibeLevels() { return Vibe.LEVELS.map((label,id)=>({id:id,label:label})); }
     function vibeModes() { const modes=items(s("vibe_get_capabilities").mode);return (modes.length?modes:Vibe.FALLBACK_MODES).map((raw,id)=>({id:id,label:Vibe.modeLabel(raw)})); }
+    function vibeGame() { const id=s("vibe_get_settings").app_id;return !id || id==="0"?"":id; } // "0": no game runs
+    function vibeUse() { return Vibe.gameUse(s("vibe_get_settings")); }
     function vibeArgs(value) { const state=s("vibe_get_settings"); return [value,state.app_id,state.profile_id]; }
     function rgbSettings() { return s("rgb_get_status").settings || {}; }
     function rgbUsesColor() { return Rgb.usesColor(rgbSettings()); }
@@ -428,8 +430,8 @@ RowLayout {
                 notice("",()=>s("vibe_is_ready").error || ""),
                 // As in Decky, once the driver status has been read.
                 notice("",()=>{const missing=backend.age("vibe_get_driver_status")<Infinity && Vibe.driverNotice(s("vibe_get_driver_status"));return missing?missing[0]+". "+missing[1]:"";}),
-                switcher("Per-game profile",()=>s("vibe_get_settings").overwrite,"vibe_set_profile_overwrite",v=>[app(),v,""],{available:()=>vibeReady() && !!app(),
-                    note:()=>!app()?"Start a game to give it its own settings.":s("vibe_get_settings").overwrite?"This game has its own settings.":"This game uses the global settings."}),
+                choices("Settings for this game",vibeUse,v=>{ if(v!==vibeUse())change("vibe_set_profile_overwrite",[vibeGame(),v==="game",""]); },
+                    ()=>Remap.USES,{kind:"options",visible:()=>!!vibeGame(),available:vibeReady,note:()=>Tdp.scopeNote(vibeUse(),gameTitle(vibeGame()))}),
                 field("","paragraph",()=>Vibe.betaText(s("vibe_get_settings")),()=>{},{name:"Vibration beta",badge:"Beta",visible:()=>!vibeFull()}),
                 choices("Vibration strength",()=>s("vibe_get_settings").settings?.level,v=>change("vibe_set_intensity",vibeArgs(v)),vibeLevels,{kind:"options",available:vibeReady}),
                 choices("Vibration mode",()=>s("vibe_get_settings").settings?.mode,v=>change("vibe_set_rumble_mode",vibeArgs(v)),vibeModes,{kind:"options",note:"A vibration pattern tuned for a game type.",available:vibeReady,visible:vibeFull}),
@@ -437,7 +439,7 @@ RowLayout {
                 choices("Touchpad strength",()=>s("vibe_get_settings").settings?.touchpadIntensity,v=>change("vibe_set_touchpad_intensity",vibeArgs(v)),vibeLevels,
                     {kind:"options",available:()=>vibeReady() && Vibe.touchpadStrengthEditable(s("vibe_get_settings").settings),visible:vibeFull}),
                 action("Test vibration","vibe_test_vibration",()=>[500],{button:"Test",note:"A short buzz with the current settings.",available:vibeReady,visible:vibeFull}),
-                action("Reset to defaults","vibe_reset_to_default",()=>[s("vibe_get_settings").app_id,s("vibe_get_settings").profile_id],{button:"Reset",available:vibeReady}),
+                action("Restore defaults","vibe_reset_to_default",()=>[s("vibe_get_settings").app_id,s("vibe_get_settings").profile_id],{button:"Restore",available:vibeReady}),
                 action("Reapply settings","vibe_reapply",null,{bar:true,available:vibeReady})
             ]}],
             rgb:[{title:"Color & effect",fields:[

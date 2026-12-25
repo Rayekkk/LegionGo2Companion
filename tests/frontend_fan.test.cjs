@@ -65,7 +65,7 @@ run(async()=>{
   assert.equal(label(st,'Starting curve').props.selectedOption,'aggressive','Template label is derived from exact draft points');
   find(st,n=>n.type===simple.exports.CurveGraph).props.edit(1,4799,0);st=simple.render();
   assert.equal(label(st,'Starting curve').props.selectedOption,'','An edited curve is never labelled as the former template');
-  assert.equal(button(st,'Save global curve').props.disabled,false);
+  assert.ok(button(st,'Save global curve'));
   const globalDraft=json(find(st,n=>n.type===simple.exports.CurveGraph).props.curve);
   label(st,'Assign curves to TDP presets').props.onChange(true);await flush();st=simple.render();
   assert.ok(label(st,'Curve'));label(st,'Curve').props.onChange({data:'silent'});st=simple.render();
@@ -94,31 +94,71 @@ run(async()=>{
   assert.deepEqual(editor.getState().settings.global_curve,editedFull,'Fullscreen template edits save through ordinary curve RPC');
   simple.setRead(async()=>editor.getState());fm.Close();simple.render();await flush();st=simple.render();
   assert.deepEqual(json(find(st,n=>n.type===simple.exports.CurveGraph).props.curve),editedFull,'Saved fullscreen draft synchronizes with parent');
-  assert.equal(button(st,'Save global curve').props.disabled,true);
+  assert.equal(button(st,'Save global curve'),undefined);
   {
-    const one=harness();one.render();await flush();let t=one.render();
-    const graph=()=>find(t,n=>n.type===one.exports.CurveGraph).props;
+    const one=harness();one.render();await flush();
+    assert.equal(button(one.render(),'Same speed at every temperature'),undefined,'only the full screen editor has it');one.unmount();
+    const full=harness(),props={fullscreen:true};full.render(undefined,props);await flush();let t=full.render(undefined,props);
+    const press=name=>{find(t,n=>n.type==='DialogButton'&&n.props.children===name).props.onClick();t=full.render(undefined,props);};
+    const graph=()=>find(t,n=>n.type===full.exports.CurveGraph).props;
     const speeds=()=>graph().curve.map(([,rpm])=>rpm),temperatures=json(curve.map(([c])=>c));
-    const press=()=>{button(t,'Same speed at every temperature').props.onClick();t=one.render();};
-    const before=one.calls.filter(c=>c.name!=='fan_get_state').length;
-    graph().select(2);t=one.render();
-    assert.equal(button(t,'Same speed at every temperature').props.description,
-      "Sets every point to 3540 RPM, from the selected point. The 100°C point can't go below 2000 RPM.");
-    press();
+    const before=full.calls.filter(c=>c.name!=='fan_get_state').length;
+    graph().select(2);t=full.render(undefined,props);
+    assert.ok(find(t,n=>n.type==='div'&&n.props.children==="Sets every point to 3540 RPM, from the selected point. The 100°C point can't go below 2000 RPM."));
+    press('Same speed at every temperature');
     assert.deepEqual(json(speeds()),Array(8).fill(3540));
     assert.deepEqual(json(graph().curve.map(([c])=>c)),temperatures,'Temperatures stay');
-    assert.equal(one.calls.filter(c=>c.name!=='fan_get_state').length,before,'Nothing is saved before Save');
-    graph().edit(1,0,0);t=one.render();graph().select(0);t=one.render();press();
+    assert.equal(full.calls.filter(c=>c.name!=='fan_get_state').length,before,'Nothing is saved before Save');
+    graph().edit(1,0,0);t=full.render(undefined,props);graph().select(0);t=full.render(undefined,props);press('Same speed at every temperature');
     assert.deepEqual(json(speeds()),[...Array(7).fill(1500),2000],'A stopped point gives the minimum running speed, and 100°C keeps its floor');
-    button(t,'Save global curve').props.onClick();await flush();
-    assert.deepEqual(one.getState().settings.global_curve.map(([,rpm])=>rpm),[...Array(7).fill(1500),2000]);
-    one.unmount();
-    const full=harness();const props={fullscreen:true};full.render(undefined,props);await flush();let f=full.render(undefined,props);
-    find(f,n=>n.type==='DialogButton'&&n.props.children==='Same speed at every temperature').props.onClick();f=full.render(undefined,props);
-    assert.deepEqual(json(find(f,n=>n.type===full.exports.CurveGraph).props.curve.map(([,rpm])=>rpm)),Array(8).fill(3000));
+    press('Save global curve');await flush();
+    assert.deepEqual(full.getState().settings.global_curve.map(([,rpm])=>rpm),[...Array(7).fill(1500),2000]);
     full.unmount();
   }
   editor.unmount();simple.unmount();
+  {
+    // Save and Discard changes are there only while they do something; a failed save stays, with its reason.
+    const h=harness();h.render();await flush();let t=h.render();
+    const shown=()=>['Save global curve','Assign curve to Silent','Discard changes'].filter(name=>button(t,name));
+    const edit=()=>{find(t,n=>n.type===h.exports.CurveGraph).props.edit(0,t0+=1,0);t=h.render();};let t0=50;
+    const press=async name=>{button(t,name).props.onClick();await flush();t=h.render();};
+    assert.deepEqual(shown(),[]);
+    edit();assert.deepEqual(shown(),['Save global curve','Discard changes']);
+    await press('Discard changes');assert.deepEqual(shown(),[]);
+    edit();h.failSave(true);await press('Save global curve');
+    assert.deepEqual(shown(),['Save global curve','Discard changes']);assert.match(button(t,'Save global curve').props.description,/save rejected/);
+    h.failSave(false);await press('Save global curve');assert.deepEqual(shown(),[]);
+    label(t,'Curve').props.onChange({data:'silent'});t=h.render();
+    assert.deepEqual(shown(),['Assign curve to Silent'],'an inheriting preset can take its own copy unchanged');
+    await press('Assign curve to Silent');assert.deepEqual(shown(),[]);
+    h.failSave(true);await press('Use global curve for Silent');
+    assert.match(button(t,'Use global curve for Silent').props.description,/save rejected/,'the reason is on the button that failed');
+    h.unmount();
+    const review=harness({...initial,needs_curve_review:true});review.render();await flush();t=review.render();
+    assert.deepEqual(shown(),['Save global curve'],'an unchanged curve confirms the review');
+    button(t,'Save global curve').props.onClick();await flush();t=review.render();assert.deepEqual(shown(),[]);review.unmount();
+    // The editor keeps both in place, disabled.
+    const full=harness(),props={fullscreen:true};full.render(undefined,props);await flush();t=full.render(undefined,props);
+    for(const name of ['Save global curve','Discard changes'])
+      assert.equal(find(t,n=>n.type==='DialogButton'&&n.props.children===name).props.disabled,true,name);
+    full.unmount();
+  }
+  for(const name of ['Save global curve','Discard changes']) for(const held of [true,false]){
+    // The pressed button leaves the page: the focus goes to the one above it, but never from somewhere else.
+    const h=harness();h.render();await flush();let t=h.render(),focused=0,inside=()=>held;
+    const wrapper=name=>nodes=>nodes.filter(n=>n.type==='div'&&n.props.ref&&!n.props['data-fan-page']&&button(n,name))[0].props.ref;
+    find(t,n=>n.type===h.exports.CurveGraph).props.edit(0,51,0);t=h.render();
+    wrapper('Discard changes')(walk(t)).current={ownerDocument:{},contains:()=>inside()};
+    wrapper('Full screen curve editor')(walk(t)).current={querySelector:()=>({focus(){focused++;}})};
+    button(t,name).props.onClick();
+    if(name==='Save global curve')for(const kept of ['Save global curve','Discard changes'])
+      assert.ok(!button(h.render(),kept).props.disabled,'a running save does not take the focus away');
+    await flush();assert.equal(focused,0);
+    // React takes the button out of the page between the drawing and the effects.
+    let looks=0;inside=()=>held&&looks++===0;t=h.render();
+    assert.equal(button(t,name),undefined);assert.equal(focused,held?1:0,name);
+    h.render();assert.equal(focused,held?1:0,'once');h.unmount();
+  }
   for(const [width,height] of [[1040,266],[900,220],[1600,480]]){
     const m=h.exports.graphLayout(true,width,height),scale=Math.min(width/m.width,height/m.height);
     assert.ok(Object.values(m).every(value=>Number.isFinite(value) && value>0),'Fullscreen transforms remain finite');
@@ -186,7 +226,7 @@ run(async()=>{
   assert.deepEqual(steps.getState().settings.global_curve,curve,'Changing edit steps and units never changes the curve');steps.unmount();
 
   let graph=find(tree,n=>n.type===h.exports.CurveGraph);graph.props.edit(0,51,0);tree=h.render();
-  assert.equal(button(tree,'Save global curve').props.disabled,false);
+  assert.ok(button(tree,'Save global curve'));
   label(tree,'Curve').props.onChange({data:'silent'});tree=h.render();
   graph=find(tree,n=>n.type===h.exports.CurveGraph);graph.props.edit(1,1501,2);tree=h.render();
   label(tree,'Curve').props.onChange({data:'global'});tree=h.render();
@@ -406,7 +446,7 @@ run(async()=>{
   kept.failSave(true);button(kt,'Assign curve to Silent').props.onClick();await flush();kept.failSave(false);
   kept.foreign(s=>{s.settings.presets.silent=refused;s.settings.enabled=false;s.settings.revision++;s.error='The fan refused the curve.';});
   kept.poll();await flush();kt=kept.render();
-  assert.equal(button(kt,'Assign curve to Silent').props.disabled,true,'what is saved is not a draft');
+  assert.equal(button(kt,'Assign curve to Silent'),undefined,'what is saved is not a draft');
   find(kt,n=>n.type===kept.exports.CurveGraph).props.edit(0,53,0);kt=kept.render();
   button(kt,'Assign curve to Silent').props.onClick();await flush();kt=kept.render();
   assert.equal(kept.getState().settings.presets.silent[0][0],53,'and can be edited and saved again');
@@ -450,7 +490,7 @@ run(async()=>{
     early.poll();change(drawn);await flush();const after=early.render();
     const points=json(find(after,n=>n.type===early.exports.CurveGraph).props.curve);
     assert.notDeepEqual(points,curve,'The edit stays');
-    assert.equal(button(after,'Save global curve').props.disabled,false);
+    assert.ok(button(after,'Save global curve'));
     button(after,'Save global curve').props.onClick();await flush();
     assert.deepEqual(early.getState().settings.global_curve,points);early.unmount();
   }

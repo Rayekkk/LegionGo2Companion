@@ -192,13 +192,15 @@ ColumnLayout {
         }
         Label { textFormat:Text.PlainText; visible:text.length>0; text:panel.draftNotice; color:theme.warning; wrapMode:Text.WordWrap; Layout.fillWidth:true }
         Flow {
-            Layout.fillWidth:true; spacing:10
+            objectName:"fanEdits"; Layout.fillWidth:true; spacing:10
+            Layout.minimumHeight:theme.target // the row keeps its place, so the page never jumps when its buttons come and go
+            // First, as it stays while the others come and go.
+            UiButton { objectName:"fanUseGlobal"; text:"Use global curve for "+Fan.curveName(panel.scope); visible:panel.hasOwnCurve; enabled:panel.editable && !panel.dirty; onClicked:backend.mutate("fan_save_curve",[panel.scope,null,Number(settings.revision)]) }
             // An unchanged curve can still be saved to confirm a review or to give an inheriting preset its own curve.
             UiButton { objectName:"fanSave"; text:Fan.saveLabel(panel.scope); tone:"primary"
-                enabled:panel.editable && panel.scopeAvailable && Number(settings.revision)===panel.revision
-                    && (panel.dirty || !!fanState.needs_curve_review || panel.scope!=="global" && !settings.presets?.[panel.scope]); onClicked:panel.save() }
-            UiButton { text:"Discard changes"; enabled:panel.dirty && !backend.busy; onClicked: { panel.dirty=false; panel.load(); } }
-            UiButton { objectName:"fanUseGlobal"; text:"Use global curve for "+Fan.curveName(panel.scope); visible:panel.hasOwnCurve; enabled:panel.editable && !panel.dirty; onClicked:backend.mutate("fan_save_curve",[panel.scope,null,Number(settings.revision)]) }
+                visible:panel.dirty || !!fanState.needs_curve_review || panel.scope!=="global" && !panel.hasOwnCurve
+                enabled:panel.editable && panel.scopeAvailable && Number(settings.revision)===panel.revision; onClicked:panel.save() }
+            UiButton { objectName:"fanDiscard"; text:"Discard changes"; visible:panel.dirty; enabled:!backend.busy; onClicked: { panel.dirty=false; panel.load(); } }
             Label { textFormat:Text.PlainText; visible:panel.dirty; text:"Unsaved changes"; color:theme.warning; height:theme.target; verticalAlignment:Text.AlignVCenter; font.pixelSize:theme.fontSmall }
         }
     }
@@ -257,11 +259,11 @@ ColumnLayout {
                 }
                 }
             }
-            RowLayout { Layout.fillWidth:true; spacing:10
+            RowLayout { Layout.fillWidth:true; Layout.minimumHeight:theme.target; spacing:10 // kept, so the chart stays put
                 Label { textFormat:Text.PlainText; visible:panel.dirty; text:"Unsaved changes"; color:theme.warning; font.pixelSize:theme.fontSmall; Layout.fillWidth:true }
                 Item { visible:!panel.dirty; Layout.fillWidth:true }
-                UiButton { objectName:"editorDiscard"; text:"Discard changes"; enabled:panel.dirty && !backend.busy; onClicked: { panel.dirty=false; panel.load(); } }
-                UiButton { objectName:"editorSave"; text:Fan.saveLabel(panel.scope); tone:"primary"; enabled:panel.editable && panel.scopeAvailable && panel.dirty && Number(settings.revision)===panel.revision; onClicked:panel.save() }
+                UiButton { objectName:"editorDiscard"; text:"Discard changes"; visible:panel.dirty; enabled:!backend.busy; onClicked: { panel.dirty=false; panel.load(); } }
+                UiButton { objectName:"editorSave"; text:Fan.saveLabel(panel.scope); tone:"primary"; visible:panel.dirty; enabled:panel.editable && panel.scopeAvailable && Number(settings.revision)===panel.revision; onClicked:panel.save() }
             }
         }
     }
