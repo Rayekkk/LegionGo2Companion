@@ -2,6 +2,12 @@
 
 All notable changes to Legion Go 2 Companion, newest first.
 
+## [Unreleased]
+
+### 🔧 Changed
+
+- **Memory:** the plugin takes about 25 MB less on Decky Loader 4.0.0.
+
 ## [3.1.0] - 2026-12-25
 
 ### ✨ Added
