@@ -497,6 +497,38 @@ fn an_updater_of_someone_else_does_not_hold_the_pad_and_the_buttons_back() {
     });
 }
 
+/// A stop, an update of the plugin or an uninstall may come in those 20 s.
+#[test]
+fn an_updater_of_someone_else_does_not_keep_the_pad_and_the_buttons_from_coming_back() {
+    run(async {
+        let a_macro = json!({"keys": ["a", "b"], "gap_ms": 20, "together": false});
+        for (button, action) in [("page", json!("f12")), ("m1", a_macro)] {
+            for uninstall in [false, true] {
+                let rig = Rig::with(EDGE).await;
+                rig.enable(true).await;
+                let args = vec![json!(button), action.clone()];
+                assert_eq!(rig.call("remap_set_action", args).await["ok"], true);
+                assert_ne!(rig.profile(), BASELINE_YAML);
+                rig.scratch.write("proc/77/comm", "fwupdmgr\n");
+                rig.env.clock.advance(Duration::from_secs(3));
+                assert!(rig.op().controller().is_err());
+                assert!(rig.env.shared.paused());
+                if uninstall {
+                    let op = rig.cleanup(Name::Remap);
+                    rig.module.uninstall(op).await.unwrap();
+                    let op = rig.cleanup(Name::Controller);
+                    rig.controller.uninstall(op).await.unwrap();
+                } else {
+                    rig.unload_both().await;
+                }
+                let left = (rig.pad(), rig.profile());
+                let original = (kind(DECK), BASELINE_YAML.to_owned());
+                assert_eq!(left, original, "{button}, uninstall: {uninstall}");
+            }
+        }
+    });
+}
+
 /// InputPlumber says yes before it does anything.
 #[test]
 fn only_the_kind_that_is_read_back_counts() {

@@ -653,7 +653,7 @@ impl Worker {
             Err(_) if w.hw.system_stopping() => Ok(false),
             given => given.map(|()| true),
         };
-        match op.blocking(restore).await {
+        match op.blocking_virtual(restore).await {
             Ok(true) => {}
             Ok(false) => op
                 .env
@@ -1159,7 +1159,7 @@ impl Module for Remap {
                 m.stop().await;
             }
             let w = worker.clone();
-            let res = op.blocking(move |op| w.give_back(&op.env)).await;
+            let res = op.blocking_virtual(move |op| w.give_back(&op.env)).await;
             worker.lock().service_watch.clear();
             if let Err(exc) = res {
                 op.env
